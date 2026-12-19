@@ -1,0 +1,114 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file algorithms_test.tc
+ * @brief Comparator composition, stable sorting and array transforms.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std.cmp import natural, reversed, byKey, thenBy, minOf, maxOf
+from std.sort import sort, sorted, sortBy, binarySearch, lowerBound, isSorted
+from std.iter import map, filter, reduce, forEach, any, all, find, count, flatten, flatMap, zip, take, drop, reverse, mapResult, mapOption, iterMap, iterFilter, collect, FilterIterator
+from std.common import Option, Result, isNone, isErr, unwrapOpt, unwrap
+from std.collections.list.arraylist import ArrayList
+
+fn twice(*x: int) -> int = x * 2
+fn even(x: int) -> bool = x % 2 == 0
+fn label(*x: int) -> string = "#" + x
+
+fn ordering(mut t: TestUnit) {
+    let a = [3, 1, 2, 1]
+    let empty: int[] = []
+    t.assertFalse(isSorted(a))
+    let copy = sorted(a)
+    t.assertEq(a[0u], 3)
+    t.assertTrue(isSorted(copy))
+    t.assertEq(binarySearch(copy, 2), 2)
+    t.assertEq(binarySearch(copy, 0), -1)
+    t.assertEq(lowerBound(copy, 1), 0u)
+    t.assertEq(lowerBound(copy, 2), 2u)
+    t.assertEq(lowerBound(copy, 4), 4u)
+    t.assertEq(lowerBound(empty, 0), 0u)
+    t.assertTrue(isNone(maxOf(empty)))
+    t.assertTrue(isNone(minOf(empty)))
+    t.assertEq(unwrapOpt(minOf(a)), 1)
+    t.assertEq(unwrapOpt(maxOf(a)), 3)
+    let byParity = byKey(fn(x: int) -> int = x % 2)
+    sortBy(a, byParity)
+    t.assertEq(a[0u], 2)
+    t.assertEq(a[1u], 3)
+    t.assertEq(a[2u], 1)
+    let asc = fn(x: int, y: int) -> int = natural(x, y)
+    let cmp = thenBy(byParity, asc)
+    t.assertTrue(cmp(1, 3) < 0)
+    t.assertTrue(cmp(2, 1) < 0)
+    t.assertEq(cmp(1, 1), 0)
+    let desc = reversed(asc)
+    t.assertTrue(desc(1, 3) > 0)
+    sort(a)
+    t.assertTrue(isSorted(a))
+    sort(empty)
+    t.assertTrue(isSorted(empty))
+}
+
+fn transforms(mut t: TestUnit) {
+    let a = [1, 2, 3]
+    let empty: int[] = []
+    t.assertEq(map(a, twice)[2u], 6)
+    t.assertEq(filter(a, even)[0u], 2)
+    t.assertEq(reduce(a, 0, fn(*sum: int, *x: int) -> int = sum + x), 6)
+    forEach(a, fn(x: int) { if x < 1 || x > 3 { throw "bad element" } })
+    t.assertTrue(any(a, even))
+    t.assertFalse(all(a, even))
+    t.assertTrue(all(empty, even))
+    t.assertFalse(any(empty, even))
+    t.assertEq(count(a, even), 1u)
+    t.assertEq(unwrapOpt(find(a, even)), 2)
+    t.assertTrue(isNone(find(empty, even)))
+    t.assertEq(flatten([a, empty, a])[3u], 1)
+    t.assertEq(flatMap(a, fn(*x: int) -> int[] = [x, -x])[3u], -2)
+    let pairs = zip(a, ["one", "two"])
+    t.assertEq(pairs.length, 2u)
+    t.assertEq(pairs[1u].first, 2)
+    t.assertEq(pairs[1u].second, "two")
+    t.assertEq(take(a, 9u).length, 3u)
+    t.assertEq(drop(a, 1u)[0u], 2)
+    t.assertEq(drop(a, 4u).length, 0u)
+    t.assertEq(reverse(a)[0u], 3)
+    t.assertEq(a[0u], 1)
+    let some: Option<int> = Option.Some(1)
+    let none: Option<int> = Option.None()
+    let ok: Result<int, int> = Result.Ok(2)
+    let err: Result<int, int> = Result.Err(7)
+    t.assertEq(unwrapOpt(mapOption(some, label)), "#1")
+    t.assertTrue(isNone(mapOption(none, label)))
+    t.assertEq(unwrap(mapResult(ok, label)), "#2")
+    t.assertTrue(isErr(mapResult(err, label)))
+}
+
+fn lazyValues(mut t: TestUnit) {
+    let a = new ArrayList<int>([1, 2, 3, 4])
+    let it = new FilterIterator<uint, int>(a.getIterator(), even)
+    it.fill()
+    t.assertTrue(it.hasNext())
+    t.assertTrue(it.hasNext())
+    let (idx, value) = it.next()
+    t.assertEq(idx, 1u)
+    t.assertEq(value, 2)
+    let stream = iterMap(iterFilter(a.getIterator(), even), twice)
+    let out = collect(stream)
+    t.assertEq(out.length, 2u)
+    t.assertEq(out[0u], 4)
+    t.assertEq(out[1u], 8)
+    t.assertFalse(stream.hasNext())
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("ordering", "Ordering and insertion boundaries", ordering)
+    let unit1 = new TestUnit("transforms", "Eager and optional values", transforms)
+    let unit2 = new TestUnit("lazyValues", "Lookahead and iterator composition", lazyValues)
+    let suite = new UnitSet("std.algorithms", "", [unit0, unit1, unit2])
+    return suite.run()
+}

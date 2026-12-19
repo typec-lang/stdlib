@@ -1,0 +1,162 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file os.tc
+ * @brief Process arguments, working directory and environment variables.
+ */
+
+from std.common import Option, Status
+from std._ffi.stdenv import env as envFFI
+from std._ffi.stdfs import fs as fsFFI
+
+/**
+ * @brief An environment variable name and its value.
+ */
+type StringMapEntry = struct {
+    /**
+     * @brief The variable name.
+     */
+    key: string,
+
+    /**
+     * @brief The variable's value.
+     */
+    value: string
+}
+
+/**
+ * @brief Process arguments, exit status and working directory.
+ */
+namespace os {
+
+    /**
+     * @brief The command-line arguments given to the process.
+     *
+     * @return The command-line arguments.
+     */
+    fn args() -> string[] {
+        return envFFI.get_args()
+    }
+
+    /**
+     * @brief Terminate the process with the given exit code. Never returns.
+     *
+     * @details The code is reduced modulo 256. From the main process it is the program's
+     * exit status; a spawned process ends as Crashed with that code and no
+     * message. Lowers to the VM's EXIT via `process.exit`.
+     *
+     * @param code The process exit code.
+     * @return Never returns.
+     */
+    fn exit(code: uint) -> never {
+        process.exit(code)
+    }
+
+    /**
+     * @brief The current working directory. Empty string on error.
+     *
+     * @return The current working directory.
+     */
+    fn cwd() -> string {
+        return fsFFI.fs_getcwd()
+    }
+
+    /**
+     * @brief Change the current working directory.
+     *
+     * @param path The filesystem path.
+     * @return `Done()` on success or `Failed` with the error code.
+     */
+    fn chdir(path: string) -> Status<int> {
+        let status = fsFFI.fs_chdir(path)
+        if status == 0 {
+            return Status.Done()
+        }
+        return Status.Failed(status)
+    }
+}
+
+/**
+ * @brief Access the process environment.
+ */
+namespace env {
+
+    /**
+     * @brief Get an environment variable's value, or None if it is not set.
+     *
+     * @details Uses env_has() to distinguish "not set" from "set to the empty string"
+     * (env_get returns "" for both).
+     *
+     * @param name The name to look up.
+     * @return The value in `Some` or `None()` for an unset variable.
+     */
+    fn get(name: string) -> Option<string> {
+        if envFFI.env_has(name) == 0 {
+            return Option.None()
+        }
+        return Option.Some(envFFI.env_get(name)!)
+    }
+
+    /**
+     * @brief Get an environment variable's value, or `fallback` if it is not set.
+     *
+     * @param name The name to look up.
+     * @param fallback The value to use when the lookup fails.
+     * @return The environment value or the supplied fallback.
+     */
+    fn getOr(name: string, fallback: string) -> string {
+        if envFFI.env_has(name) == 0 {
+            return fallback
+        }
+        return envFFI.env_get(name)!
+    }
+
+    /**
+     * @brief Set an environment variable (overwrites if already set).
+     *
+     * @param name The environment variable to assign.
+     * @param value The new environment value.
+     * @return `Done()` on success or `Failed` with the error code.
+     */
+    fn set(name: string, value: string) -> Status<int> {
+        let status = envFFI.env_set(name, value)
+        if status == 0 {
+            return Status.Done()
+        }
+        return Status.Failed(status)
+    }
+
+    /**
+     * @brief Remove a variable from the process environment.
+     *
+     * @param name The variable name.
+     * @return Done on success or the operating system error.
+     */
+    fn unset(name: string) -> Status<int> {
+        let rc = envFFI.env_unset(name)
+        return if rc == 0 => Status.Done() else Status.Failed(rc)
+    }
+
+    /**
+     * @brief Copy the current environment into name and value pairs.
+     *
+     * @return A snapshot in platform order. Values can contain equals signs.
+     * @see get
+     */
+    fn all() -> StringMapEntry[] {
+        let entries: StringMapEntry[] = []
+        foreach item in envFFI.env_all() {
+            let at = item.indexOf("=")
+            if at == 0u || at == 0xFFFFFFFFFFFFFFFFu { continue }
+            let entry: StringMapEntry = {
+                key: item.substring(0u, at),
+                value: item.substring(at + 1u, item.length())
+            }
+            entries.push(entry)
+        }
+        return entries
+    }
+}

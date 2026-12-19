@@ -1,0 +1,243 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file fmt.tc
+ * @brief Number formatting, alignment and string conversion.
+ */
+
+from std.core import ToString
+
+/**
+ * @brief Digit alphabet for integer formatting.
+ */
+let const DIGITS: string = "0123456789abcdefghijklmnopqrstuvwxyz"
+
+local fn digitChar(d: uint) -> string {
+    return DIGITS.substring(d, d + 1u)
+}
+
+local fn renderDigits(m: uint, radix: uint) -> string {
+    if m == 0u {
+        return "0"
+    }
+    let out: string = ""
+    let n = m
+    while n > 0u {
+        let d = n % radix
+        out = digitChar(d) + out
+        n = n / radix
+    }
+    return out
+}
+
+/**
+ * @brief Format a signed integer in the requested base.
+ *
+ * @param v The value to format.
+ * @param radix The number base.
+ * @return The digit string with a minus sign for negative values.
+ */
+fn intToStr(v: int, radix: uint) -> string {
+    let r = if radix < 2u || radix > 36u => 10u else radix
+
+    if v == 0 {
+        return "0"
+    }
+
+    if v < 0 {
+        // Negate into an unsigned magnitude so the most-negative value is safe
+        // to render (its positive twin overflows a signed int).
+        let mag = (-v) as uint
+        return "-" + renderDigits(mag, r)
+    }
+
+    return renderDigits(v as uint, r)
+}
+
+/**
+ * @brief Format an unsigned integer in the requested base.
+ *
+ * @param v The value to format.
+ * @param radix The number base.
+ * @return The digit string.
+ */
+fn uintToStr(v: uint, radix: uint) -> string {
+    let r = if radix < 2u || radix > 36u => 10u else radix
+    return renderDigits(v, r)
+}
+
+/**
+ * @brief Format a floating-point number in fixed-point notation.
+ *
+ * @param v The value to format.
+ * @param precision The number of fractional digits.
+ * @return The formatted decimal string.
+ */
+fn floatToStr(v: f64, precision: uint) -> string {
+    let neg = v < 0.0
+    let x = if neg => -v else v
+
+    // Integer part as a uint, and the fractional remainder in [0, 1).
+    let intPart = x as uint
+    let frac = x - (intPart as f64)
+
+    // Round the fractional part to `precision` digits half-up. Pull digits into
+    // a string; track carry so 0.999.. rounds up into the integer part.
+    let fracStr: string = ""
+    let rem = frac
+    let carry: uint = 0u
+
+    if precision == 0u {
+        // No decimals — round the integer part directly on the half.
+        let bumped = if rem >= 0.5 => intPart + 1u else intPart
+        let body = uintToStr(bumped, 10u)
+        return if neg => "-" + body else body
+    }
+
+    foreach _i in 0u, precision {
+        rem = rem * 10.0
+        let digit = rem as uint
+        rem = rem - (digit as f64)
+        fracStr = fracStr + uintToStr(digit, 10u)
+    }
+
+    // Half-up rounding decision on the leftover remainder.
+    if rem >= 0.5 {
+        carry = 1u
+    }
+
+    // Apply carry by re-reading fracStr as an integer, adding the carry, and
+    // re-padding to `precision` digits. If it overflows the decimal width, the
+    // overflow rolls into the integer part.
+    let intPartOut = intPart
+    if carry == 1u {
+        let fracVal = fracStr.toUInt() + 1u
+        // 10^precision as the rollover threshold.
+        let pow = pow10(precision)
+        if fracVal >= pow {
+            intPartOut = intPartOut + 1u
+            fracStr = padLeft(uintToStr(fracVal - pow, 10u), precision, "0")
+        } else {
+            fracStr = padLeft(uintToStr(fracVal, 10u), precision, "0")
+        }
+    }
+
+    let body = uintToStr(intPartOut, 10u) + "." + fracStr
+    return if neg => "-" + body else body
+}
+
+local fn pow10(n: uint) -> uint {
+    let p: uint = 1u
+    foreach _i in 0u, n {
+        p = p * 10u
+    }
+    return p
+}
+
+/**
+ * @brief Group decimal digits in threes.
+ *
+ * @param v The value to format.
+ * @param sep The separator string.
+ * @return The formatted integer with group separators.
+ */
+fn withThousands(v: int, sep: string) -> string {
+    let neg = v < 0
+    let digits = uintToStr(if neg => (-v) as uint else v as uint, 10u)
+
+    let n = digits.length()
+    let out: string = ""
+    let count: uint = 0u
+
+    // Walk the digits right-to-left, prepending and inserting `sep` after each
+    // run of three (but never before the first digit).
+    let i = n
+    while i > 0u {
+        i = i - 1u
+        let ch = digits.substring(i, i + 1u)
+        if count > 0u && count % 3u == 0u {
+            out = ch + sep + out
+        } else {
+            out = ch + out
+        }
+        count = count + 1u
+    }
+
+    return if neg => "-" + out else out
+}
+
+/**
+ * @brief Format a number in base 16.
+ *
+ * @param v The value to format.
+ * @return The hexadecimal digits.
+ */
+fn hex(v: uint) -> string {
+    return uintToStr(v, 16u)
+}
+
+/**
+ * @brief Format a number in base 2.
+ *
+ * @param v The value to format.
+ * @return The binary digits.
+ */
+fn bin(v: uint) -> string {
+    return uintToStr(v, 2u)
+}
+
+/**
+ * @brief Pad the beginning of a string.
+ *
+ * @param s The input string.
+ * @param width The target width.
+ * @param fill The padding string.
+ * @return The padded text or the original text if already wide enough.
+ */
+fn padLeft(s: string, width: uint, fill: string) -> string {
+    return s.padStart(width, fill)
+}
+
+/**
+ * @brief Pad the end of a string.
+ *
+ * @param s The input string.
+ * @param width The target width.
+ * @param fill The padding string.
+ * @return The padded text or the original text if already wide enough.
+ */
+fn padRight(s: string, width: uint, fill: string) -> string {
+    return s.padEnd(width, fill)
+}
+
+/**
+ * @brief Center text within a field.
+ *
+ * @param s The input string.
+ * @param width The target width.
+ * @param fill The padding string.
+ * @return The text padded on both sides as needed.
+ */
+fn center(s: string, width: uint, fill: string) -> string {
+    let len = s.length()
+    if len >= width {
+        return s
+    }
+    let total = width - len
+    let left = total / 2u
+
+    let out = s.padStart(len + left, fill)
+    return out.padEnd(width, fill)
+}
+
+/**
+ * @brief Format a value through its ToString implementation.
+ *
+ * @tparam T The type to format.
+ * @param x The input value.
+ * @return The display string.
+ */
+fn show<T: ToString>(x: T) -> string = x.toString()

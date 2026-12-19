@@ -1,0 +1,202 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file log.tc
+ * @brief Severity filtering and configurable log destinations.
+ *
+ * @details Use a custom LogSink to capture or redirect messages.
+ */
+
+from std.io import println, eprintln, flush as flushOut, flushErr
+
+/**
+ * @brief Severity of a log record, ordered low (Debug) to high (Error).
+ */
+type LogLevel = enum as byte {
+    /**
+     * @brief Detailed diagnostic output.
+     */
+    Debug = 0,
+
+    /**
+     * @brief Routine application events.
+     */
+    Info = 1,
+
+    /**
+     * @brief A condition that may require attention.
+     */
+    Warn = 2,
+
+    /**
+     * @brief A reported failure.
+     */
+    Error = 3
+}
+
+/*
+ * Human-readable bracketed label for a level, e.g. "[INFO]".
+ */
+local fn levelLabel(level: LogLevel) -> string {
+    return match level {
+        LogLevel.Debug => "[DEBUG]",
+        LogLevel.Info => "[INFO]",
+        LogLevel.Warn => "[WARN]",
+        LogLevel.Error => "[ERROR]"
+    }
+}
+
+/**
+ * @brief Sink contract — where log lines go.
+ *
+ * @details Users implement for files, network, buffers, etc. Every `std.log` API that needs an
+ * output target takes this interface, not a concrete class.
+ */
+type LogSink = interface {
+    /**
+     * @brief Emit one message at the specified severity.
+     *
+     * @param level The message severity.
+     * @param message The text to log.
+     */
+    mut fn write(level: LogLevel, message: string) -> void
+
+    /**
+     * @brief Flush pending log output.
+     */
+    mut fn flush() -> void
+}
+
+/**
+ * @brief Default sink: writes to stdout/stderr.
+ *
+ * @details Warn/Error go to stderr, Debug/Info to stdout. Each line is prefixed with its bracketed
+ * level label.
+ */
+type ConsoleSink = class LogSink {
+    /**
+     * @brief Create a sink for console messages.
+     */
+    mut fn init() {}
+
+    /**
+     * @brief Emit one message at the specified severity.
+     *
+     * @param level The message severity.
+     * @param message The text to log.
+     */
+    mut fn write(level: LogLevel, message: string) -> void {
+        let line = levelLabel(level) + " " + message
+        if (level as byte) >= (LogLevel.Warn as byte) {
+            eprintln(line)
+        } else {
+            println(line)
+        }
+    }
+
+    /**
+     * @brief Flush pending log output.
+     */
+    mut fn flush() -> void {
+        flushOut()
+        flushErr()
+    }
+}
+
+/**
+ * @brief Leveled logger.
+ *
+ * @details Holds a `LogSink` (the interface — any implementation slots in) and a minimum level;
+ * records below `minLevel` are dropped.
+ */
+type Logger = class {
+    /**
+     * @brief The destination for accepted messages.
+     */
+    let sink: LogSink
+
+    /**
+     * @brief The lowest severity to emit.
+     */
+    let minLevel: LogLevel
+
+    /**
+     * @brief Set the output destination and minimum severity.
+     *
+     * @param sink The destination for log messages.
+     * @param minLevel The lowest severity to emit.
+     */
+    mut fn init(*sink: LogSink, minLevel: LogLevel) {
+        this.sink = sink
+        this.minLevel = minLevel
+    }
+
+    /**
+     * @brief Check the threshold before constructing an expensive message.
+     *
+     * @param level The proposed message severity.
+     * @return True when the sink would receive the message.
+     */
+    fn enabled(level: LogLevel) -> bool = (level as byte) >= (this.minLevel as byte)
+
+    /**
+     * @brief Flush buffered messages through the configured sink.
+     */
+    mut fn flush() -> void {
+        this.sink.flush()
+    }
+
+    local mut fn log(level: LogLevel, message: string) -> void {
+        if this.enabled(level) {
+            this.sink.write(level, message)
+        }
+    }
+
+    /**
+     * @brief Emit a debug message if enabled.
+     *
+     * @param message The text to log.
+     */
+    mut fn debug(message: string) -> void {
+        this.log(LogLevel.Debug, message)
+    }
+
+    /**
+     * @brief Emit an informational message if enabled.
+     *
+     * @param message The text to log.
+     */
+    mut fn info(message: string) -> void {
+        this.log(LogLevel.Info, message)
+    }
+
+    /**
+     * @brief Emit a warning if enabled.
+     *
+     * @param message The text to log.
+     */
+    mut fn warn(message: string) -> void {
+        this.log(LogLevel.Warn, message)
+    }
+
+    /**
+     * @brief Emit an error message if enabled.
+     *
+     * @param message The text to log.
+     */
+    mut fn error(message: string) -> void {
+        this.log(LogLevel.Error, message)
+    }
+
+    /**
+     * @brief Change the minimum severity for subsequent messages.
+     *
+     * @param level The message severity.
+     */
+    mut fn setLevel(level: LogLevel) -> void {
+        this.minLevel = level
+    }
+}

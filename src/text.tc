@@ -1,0 +1,304 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file text.tc
+ * @brief String construction, number parsing and text layout.
+ */
+
+from std.common import Result
+from std.core import ToString
+
+/**
+ * @brief Accumulate string fragments before joining them.
+ */
+type StringBuilder = class ToString {
+    /**
+     * @brief The buffered string fragments.
+     */
+    let parts: string[]
+
+    /**
+     * @brief Create an empty string builder.
+     */
+    mut fn init() {
+        this.parts = []
+    }
+
+    /**
+     * @brief Create an empty builder with an initial capacity hint.
+     *
+     * @param initialCapacity The requested initial capacity.
+     */
+    mut fn init(initialCapacity: uint) {
+        this.parts = new string[](initialCapacity, "")
+        // new string[](n) yields a length-n array of empty slots; reset to a
+        // genuinely empty builder so length()/toString() start at zero.
+        this.parts.resize(0u)
+    }
+
+    /**
+     * @brief Append a string fragment.
+     *
+     * @param s The input string.
+     * @return This instance for chaining.
+     */
+    mut fn *append(s: string) -> Self {
+        this.parts.push(s)
+        return this
+    }
+
+    /**
+     * @brief Append a string followed by a newline.
+     *
+     * @param s The input string.
+     * @return This instance for chaining.
+     */
+    mut fn *appendLine(s: string) -> Self {
+        this.parts.push(s)
+        this.parts.push("\n")
+        return this
+    }
+
+    /**
+     * @brief Append a signed integer in decimal.
+     *
+     * @param v The value to append.
+     * @return This instance for chaining.
+     */
+    mut fn *appendInt(v: int) -> Self {
+        this.parts.push("" + v)
+        return this
+    }
+
+    /**
+     * @brief Append an unsigned integer in decimal.
+     *
+     * @param v The value to append.
+     * @return This instance for chaining.
+     */
+    mut fn *appendUint(v: uint) -> Self {
+        this.parts.push("" + v)
+        return this
+    }
+
+    /**
+     * @brief Append a floating-point number as text.
+     *
+     * @param v The value to append.
+     * @return This instance for chaining.
+     */
+    mut fn *appendFloat(v: f64) -> Self {
+        this.parts.push("" + v)
+        return this
+    }
+
+    /**
+     * @brief Append one Unicode scalar as UTF-8.
+     *
+     * @param codepoint The scalar value. Surrogates and values above U+10FFFF become U+FFFD.
+     * @return This instance for chaining.
+     */
+    mut fn *appendChar(codepoint: uint) -> Self {
+        let c = codepoint
+        if c > 0x10FFFFu || (c >= 0xD800u && c <= 0xDFFFu) {
+            return this.append("\u{FFFD}")
+        }
+        let bytes: byte[] = []
+        if c < 0x80u {
+            bytes.push(c as byte)
+        } else {
+            if c < 0x800u {
+                bytes.push((0xC0u | (c >> 6u)) as byte)
+            } else {
+                if c < 0x10000u {
+                    bytes.push((0xE0u | (c >> 12u)) as byte)
+                } else {
+                    bytes.push((0xF0u | (c >> 18u)) as byte)
+                    bytes.push((0x80u | ((c >> 12u) & 63u)) as byte)
+                }
+                bytes.push((0x80u | ((c >> 6u) & 63u)) as byte)
+            }
+            bytes.push((0x80u | (c & 63u)) as byte)
+        }
+        return this.append(string(bytes))
+    }
+
+    /**
+     * @brief Measure the accumulated text.
+     *
+     * @return The total length of the parts.
+     */
+    fn length() -> uint {
+        let total: uint = 0u
+        foreach part in this.parts {
+            total = total + part.length()
+        }
+        return total
+    }
+
+    /**
+     * @brief Discard all accumulated fragments.
+     */
+    mut fn clear() -> void {
+        this.parts.resize(0u)
+    }
+
+    /**
+     * @brief Join the accumulated parts.
+     *
+     * @return The complete string.
+     */
+    fn toString() -> string {
+        return "".join(this.parts)
+    }
+}
+
+/**
+ * @brief Parse a signed decimal integer.
+ *
+ * @param s The input string.
+ * @return The integer or a description of the parse failure.
+ *
+ * @see parseUint
+ */
+fn parseInt(s: string) -> Result<int, string> {
+    if s.isEmpty() {
+        return Result.Err("invalid int: empty string")
+    }
+    let digits = s
+    if s.startsWith("-") || s.startsWith("+") {
+        digits = s.substring(1u, s.length())
+    }
+    if digits.isEmpty() || !digits.isNumeric() {
+        return Result.Err("invalid int: " + s)
+    }
+    return Result.Ok(s.toInt())
+}
+
+/**
+ * @brief Parse an unsigned decimal integer.
+ *
+ * @param s The input string.
+ * @return The integer or a description of the parse failure.
+ *
+ * @see parseInt
+ */
+fn parseUint(s: string) -> Result<uint, string> {
+    if s.isEmpty() || !s.isNumeric() {
+        return Result.Err("invalid uint: " + s)
+    }
+    return Result.Ok(s.toUInt())
+}
+
+/**
+ * @brief Parse a floating-point number.
+ *
+ * @param s The input string.
+ * @return The number or a description of the parse failure.
+ *
+ * @note Exponent notation is unsupported.
+ */
+fn parseFloat(s: string) -> Result<f64, string> {
+    if s.isEmpty() {
+        return Result.Err("invalid float: empty string")
+    }
+    let body = s
+    if s.startsWith("-") || s.startsWith("+") {
+        body = s.substring(1u, s.length())
+    }
+    if body.isEmpty() {
+        return Result.Err("invalid float: " + s)
+    }
+    // Split on the decimal point: at most one dot, both sides numeric.
+    let dotCount: uint = body.count(".")
+    if dotCount == 0u {
+        if !body.isNumeric() {
+            return Result.Err("invalid float: " + s)
+        }
+        return Result.Ok(s.toFloat())
+    }
+    if dotCount > 1u {
+        return Result.Err("invalid float: " + s)
+    }
+    let idx: uint = body.indexOf(".")
+    let intPart = body.substring(0u, idx)
+    let fracPart = body.substring(idx + 1u, body.length())
+    // ".5" / "5." are accepted as long as the non-empty side is numeric and the
+    // empty side stays empty (a lone "." is rejected).
+    if intPart.isEmpty() && fracPart.isEmpty() {
+        return Result.Err("invalid float: " + s)
+    }
+    if !intPart.isEmpty() && !intPart.isNumeric() {
+        return Result.Err("invalid float: " + s)
+    }
+    if !fracPart.isEmpty() && !fracPart.isNumeric() {
+        return Result.Err("invalid float: " + s)
+    }
+    return Result.Ok(s.toFloat())
+}
+
+/**
+ * @brief Parse a lowercase boolean literal.
+ *
+ * @param s The input string.
+ * @return The boolean or a description of the parse failure.
+ *
+ * @note Only the lowercase strings `true` and `false` are accepted.
+ */
+fn parseBool(s: string) -> Result<bool, string> {
+    if s == "true" {
+        return Result.Ok(true)
+    }
+    if s == "false" {
+        return Result.Ok(false)
+    }
+    return Result.Err("invalid bool: " + s)
+}
+
+/**
+ * @brief Combine strings with a separator.
+ *
+ * @param parts The strings to join.
+ * @param sep The separator string.
+ * @return The joined text.
+ */
+fn join(parts: string[], sep: string) -> string {
+    return sep.join(parts)
+}
+
+/**
+ * @brief Pad text on the left.
+ *
+ * @param s The input string.
+ * @param width The target width.
+ * @param fill The padding string.
+ * @return The text extended to the target width if needed.
+ */
+fn padStart(s: string, width: uint, fill: string) -> string {
+    return s.padStart(width, fill)
+}
+
+/**
+ * @brief Pad text on the right.
+ *
+ * @param s The input string.
+ * @param width The target width.
+ * @param fill The padding string.
+ * @return The text extended to the target width if needed.
+ */
+fn padEnd(s: string, width: uint, fill: string) -> string {
+    return s.padEnd(width, fill)
+}
+
+/**
+ * @brief Split text into lines.
+ *
+ * @param s The input string.
+ * @return The lines in source order.
+ */
+fn lines(s: string) -> string[] {
+    return s.splitByLines()
+}

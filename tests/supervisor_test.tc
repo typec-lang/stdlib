@@ -1,0 +1,52 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file supervisor_test.tc
+ * @brief Supervisor startup, shutdown and restart limits.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std.supervisor import Supervisor, ChildSpec, RestartStrategy, RestartPolicy, superviseLoop, superviseAll
+from std.common import unwrapOpt
+from std.concurrent.primitives import ProcessStatus
+
+fn finish() -> void {}
+fn startChild() -> process<void> {
+    let child = spawn finish()
+    return child
+}
+
+fn shutdown(mut t: TestUnit) {
+    let child: ChildSpec = {name: "one", start: startChild, policy: RestartPolicy.Temporary}
+    let sup = new Supervisor(RestartStrategy.OneForOne, 2u, 5u)
+    sup.shutdown()
+    sup.addChild(child)
+    let loop = sup.start()
+    sup.shutdown()
+    let (_, status) = loop.await()
+    t.assertTrue(status == ProcessStatus.Ok)
+    sup.shutdown()
+    sup.shutdown()
+    let transient: ChildSpec = {name: "two", start: startChild, policy: RestartPolicy.Transient}
+    let group = superviseAll(RestartStrategy.RestForOne, [transient])
+    group.shutdown()
+    let (_, ended) = unwrapOpt(group.loopProc).await()
+    t.assertTrue(ended == ProcessStatus.Ok)
+}
+
+fn budget(mut t: TestUnit) {
+    let child: ChildSpec = {name: "restart", start: startChild, policy: RestartPolicy.Permanent}
+    let ctrl = channel<uint>(1u)
+    let loop = spawn superviseLoop([child], RestartStrategy.OneForAll, 1u, 60u, ctrl)
+    let (_, status) = loop.await()
+    t.assertTrue(status == ProcessStatus.Ok)
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("shutdown", "Shutdown requests are idempotent", shutdown)
+    let unit1 = new TestUnit("budget", "Stop after exhausting the restart budget", budget)
+    let suite = new UnitSet("std.supervisor", "", [unit0, unit1])
+    return suite.run()
+}

@@ -1,0 +1,288 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file random.tc
+ * @brief Pseudorandom sequences, sampling, UUIDs and NanoIDs.
+ */
+
+from std.common import Option
+from std._ffi.stdsys import sys
+from std._ffi.stdcrypto import crypto
+from std._ffi.stdrandom import rng as _nanoid
+
+/**
+ * @brief A callable source of pseudorandom unsigned integers.
+ */
+type Random = fn() -> uint
+
+local fn rngSeed() -> uint {
+    let t = sys.sys_monotonic_nanos()
+    let p = sys.sys_pid()
+    let mixed = t ^ (p * 0x9E3779B97F4A7C15u)
+    return if mixed == 0u => 0x9E3779B97F4A7C15u else mixed
+}
+
+local fn makeRng(seed: uint) -> coro() -> uint {
+    let s = if seed == 0u => 0x9E3779B97F4A7C15u else seed
+    return coro cfn() -> uint {
+        let state = s
+        while true {
+            state = state ^ (state << 13u)
+            state = state ^ (state >> 7u)
+            state = state ^ (state << 17u)
+            yield state
+        }
+    }
+}
+
+/**
+ * @brief Create a pseudorandom generator with an automatic seed.
+ *
+ * @return A callable stream of unsigned integers.
+ *
+ * @see rngNewSeeded
+ */
+fn rngNew() -> coro() -> uint = makeRng(rngSeed())
+
+/**
+ * @brief Create a reproducible pseudorandom sequence.
+ *
+ * @param seed The initial generator state.
+ * @return A generator initialized with the supplied seed.
+ *
+ * @see rngNew
+ */
+fn rngNewSeeded(seed: uint) -> coro() -> uint = makeRng(seed)
+
+/**
+ * @brief Draw a pseudorandom integer between two bounds.
+ *
+ * @param rng The random number source.
+ * @param lo The lower bound.
+ * @param hi The exclusive upper bound.
+ * @return A value in `[lo, hi)` or @p lo when the interval is empty.
+ */
+fn nextRange(rng: Random, lo: uint, hi: uint) -> uint {
+    if hi <= lo {
+        return lo
+    }
+    return lo + (rng() % (hi - lo))
+}
+
+/**
+ * @brief Draw a pseudorandom fraction.
+ *
+ * @param rng The random number source.
+ * @return A value in `[0, 1)`.
+ */
+fn nextFloat(rng: Random) -> f64 {
+    return (rng() >> 11u) as f64 / 9007199254740992.0
+}
+
+/**
+ * @brief Draw a boolean from the generator.
+ *
+ * @param rng The random number source.
+ * @return True when the generated integer is even.
+ */
+fn nextBool(rng: Random) -> bool {
+    return rng() % 2u == 0u
+}
+
+/**
+ * @brief Randomly permute the array in place.
+ *
+ * @tparam T The element type.
+ * @param rng The random number source.
+ * @param arr The input array.
+ */
+fn shuffle<T>(rng: Random, mut arr: T[]) -> void {
+    let n = arr.length
+    if n < 2u {
+        return
+    }
+    let i = n - 1u
+    while i > 0u {
+        let j = nextRange(rng, 0u, i + 1u)
+        let tmp = arr[i]
+        arr[i] = arr[j]
+        arr[j] = tmp
+        i = i - 1u
+    }
+}
+
+/**
+ * @brief Pick an array element at random.
+ *
+ * @tparam T The element type.
+ * @param rng The random number source.
+ * @param arr The input array.
+ * @return The selected value or `None()` for an empty array.
+ */
+fn choice<T>(rng: Random, *arr: T[]) -> Option<T> {
+    let n = arr.length
+    if n == 0u {
+        return Option.None()
+    }
+    return Option.Some(arr[nextRange(rng, 0u, n)])
+}
+
+local fn hexChar(n: uint) -> string {
+    if n < 10u {
+        return "" + (n as int)
+    }
+    return match n {
+        10u => "a",
+        11u => "b",
+        12u => "c",
+        13u => "d",
+        14u => "e",
+        _ => "f"
+    }
+}
+
+local fn bytesToHex(b: byte[]) -> string {
+    let s = ""
+    foreach i: uint in 0u, b.length {
+        let v = b[i] as uint
+        s = s + hexChar(v >> 4u) + hexChar(v & 0xFu)
+    }
+    return s
+}
+
+local fn formatUUID(b: byte[]) -> string {
+    let h = bytesToHex(b)
+    return h.substring(0u, 8u) + "-" +
+         h.substring(8u, 12u) + "-" +
+         h.substring(12u, 16u) + "-" +
+         h.substring(16u, 20u) + "-" +
+         h.substring(20u, 32u)
+}
+
+/**
+ * @brief Generate a random version 4 UUID.
+ *
+ * @return The UUID in hyphenated notation.
+ */
+fn uuid4() -> string {
+    let b = crypto.crypto_random_bytes(16u)!
+    // version 4: high nibble of byte 6 = 0100
+    b[6u] = (((b[6u] as uint) & 0x0Fu) | 0x40u) as byte
+    // variant 10xx: high two bits of byte 8
+    b[8u] = (((b[8u] as uint) & 0x3Fu) | 0x80u) as byte
+    return formatUUID(b)
+}
+
+/**
+ * @brief Derive a version 5 UUID from a namespace and name.
+ *
+ * @param ns The namespace UUID bytes.
+ * @param name The name within the namespace.
+ * @return The deterministic UUID in hyphenated notation.
+ */
+fn uuid5(ns: byte[], name: string) -> string {
+    let nameBytes = name.bytes()
+    let total = ns.length + nameBytes.length
+    let input = new byte[](total, 0)
+    foreach i: uint in 0u, ns.length {
+        input[i] = ns[i]
+    }
+    foreach i: uint in 0u, nameBytes.length {
+        input[ns.length + i] = nameBytes[i]
+    }
+    let hash = crypto.crypto_sha1(input)
+    let b = hash.slice(0u, 16u)
+    // version 5: high nibble of byte 6 = 0101
+    b[6u] = (((b[6u] as uint) & 0x0Fu) | 0x50u) as byte
+    // variant 10xx
+    b[8u] = (((b[8u] as uint) & 0x3Fu) | 0x80u) as byte
+    return formatUUID(b)
+}
+
+/**
+ * @brief Generate a time-ordered version 7 UUID.
+ *
+ * @return The UUID in hyphenated notation.
+ */
+fn uuid7() -> string {
+    let b = crypto.crypto_random_bytes(16u)!
+
+    // Wall-clock in milliseconds
+    let nanos = sys.sys_wallclock_nanos()
+    let ms = nanos / 1000000u
+
+    // Bytes 0-5: 48-bit millisecond timestamp (big-endian)
+    b[0u] = ((ms >> 40u) & 0xFFu) as byte
+    b[1u] = ((ms >> 32u) & 0xFFu) as byte
+    b[2u] = ((ms >> 24u) & 0xFFu) as byte
+    b[3u] = ((ms >> 16u) & 0xFFu) as byte
+    b[4u] = ((ms >> 8u)  & 0xFFu) as byte
+    b[5u] = (ms          & 0xFFu) as byte
+
+    // version 7: high nibble of byte 6 = 0111
+    b[6u] = (((b[6u] as uint) & 0x0Fu) | 0x70u) as byte
+    // variant 10xx
+    b[8u] = (((b[8u] as uint) & 0x3Fu) | 0x80u) as byte
+
+    return formatUUID(b)
+}
+
+/**
+ * @brief Standard UUID namespace for DNS names.
+ */
+let const UUID_NAMESPACE_DNS: byte[] = [
+    0x6b, 0xa7, 0xb8, 0x10, 0x9d, 0xad, 0x11, 0xd1,
+    0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8
+]
+
+/**
+ * @brief Standard UUID namespace for URLs.
+ */
+let const UUID_NAMESPACE_URL: byte[] = [
+    0x6b, 0xa7, 0xb8, 0x11, 0x9d, 0xad, 0x11, 0xd1,
+    0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8
+]
+
+/**
+ * @brief Standard UUID namespace for object identifiers.
+ */
+let const UUID_NAMESPACE_OID: byte[] = [
+    0x6b, 0xa7, 0xb8, 0x12, 0x9d, 0xad, 0x11, 0xd1,
+    0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8
+]
+
+/**
+ * @brief Generate a URL-safe NanoID.
+ *
+ * @return The identifier or an empty string on failure.
+ */
+fn nanoid() -> string {
+    let id = _nanoid.nanoid_simple()
+    return if id != null => id else ""
+}
+
+/**
+ * @brief Generate a URL-safe NanoID of the requested length.
+ *
+ * @param size The requested identifier length.
+ * @return The identifier or an empty string on failure.
+ */
+fn nanoidSize(size: uint) -> string {
+    let id = _nanoid.nanoid_generate(size)
+    return if id != null => id else ""
+}
+
+/**
+ * @brief Generate a NanoID with a custom alphabet.
+ *
+ * @param alphabet The characters available for the identifier.
+ * @param size The requested identifier length.
+ * @return The identifier or an empty string on failure.
+ */
+fn nanoidCustom(alphabet: string, size: uint) -> string {
+    let id = _nanoid.nanoid_custom(alphabet, size)
+    return if id != null => id else ""
+}

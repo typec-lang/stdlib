@@ -1,0 +1,484 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file subprocess.tc
+ * @brief Child processes, standard streams and exit status.
+ */
+
+from std.common import Result, Status
+from std._ffi.stdproc import proc, ChildHandle
+
+/**
+ * @brief Connect a pipe to the child's standard input.
+ */
+let const PIPE_STDIN: int = 0x01
+
+/**
+ * @brief Capture the child's standard output.
+ */
+let const PIPE_STDOUT: int = 0x02
+
+/**
+ * @brief Capture the child's standard error.
+ */
+let const PIPE_STDERR: int = 0x04
+
+/**
+ * @brief How a finished child terminated.
+ *
+ * @details   code     - exit code (signaled=false) or terminating signal (signaled=true)
+ *   signaled - true if killed by a signal, false if it exited normally
+ */
+type ExitStatus = struct {
+    /**
+     * @brief The child's exit code.
+     */
+    code: int,
+
+    /**
+     * @brief Whether a signal terminated the child.
+     */
+    signaled: bool
+}
+
+/**
+ * @brief Captured result of running a child to completion with piped stdout/stderr.
+ */
+type ProcOutput = struct {
+    /**
+     * @brief The child's termination status.
+     */
+    status: ExitStatus,
+
+    /**
+     * @brief Captured standard output bytes.
+     */
+    stdout: byte[],
+
+    /**
+     * @brief Captured standard error bytes.
+     */
+    stderr: byte[]
+}
+
+/**
+ * @brief A spawned child process.
+ *
+ * @details Holds the opaque, GC-traced child handle; the C side owns the pid + stdio fds behind it.
+ * Methods that touch the OS return a Result whose Err carries the negative errno from the FFI.
+ */
+type Child = class {
+    /**
+     * @brief The native child process handle.
+     */
+    let handle: ChildHandle
+
+    /**
+     * @brief Wrap a native child process handle.
+     *
+     * @param handle The native child process handle.
+     */
+    mut fn init(*handle: ChildHandle) {
+        this.handle = handle
+    }
+
+    /**
+     * @brief OS pid of the child.
+     *
+     * @details Returns 0 if the handle is invalid (FFI returned a negative errno rather than a
+     * positive pid).
+     *
+     * @return The process identifier.
+     */
+    mut fn pid() -> uint {
+        let p = proc.proc_pid(this.handle)
+        if p < 0 {
+            return 0u
+        }
+        return p as uint
+    }
+
+    /**
+     * @brief Wait for the child to exit (suspends until it terminates).
+     *
+     * @details Ok(status) on success, Err(errno) if the wait itself failed.
+     *
+     * @return The exit status or an error code.
+     */
+    mut fn wait() -> Result<ExitStatus, int> {
+        let (code, signaled, errno) = proc.proc_wait(this.handle)
+        if errno != 0 {
+            return Result.Err(errno)
+        }
+        let status: ExitStatus = {code: code, signaled: signaled == 1}
+        return Result.Ok(status)
+    }
+
+    /**
+     * @brief Check for completion without blocking.
+     *
+     * @return The exit status or null if no status is available yet.
+     * @see wait
+     */
+    mut fn tryWait() -> ExitStatus? {
+        let (exited, code, signaled) = proc.proc_try_wait(this.handle)
+        if exited == 0 { return null }
+        let status: ExitStatus = {code: code, signaled: signaled != 0}
+        return status
+    }
+
+    /**
+     * @brief Request termination using the platform's default mechanism.
+     *
+     * @return Done if the request was sent or a native error.
+     * @see wait
+     */
+    mut fn terminate() -> Status<int> {
+        let code = proc.proc_terminate(this.handle)
+        return if code == 0 => Status.Done() else Status.Failed(code)
+    }
+
+    /**
+     * @brief Send a signal to the child (e.g. 9 = SIGKILL, 15 = SIGTERM).
+     *
+     * @details Done() on success, Failed(errno) on error.
+     *
+     * @param signal The signal number.
+     * @return `Done()` on success or `Failed` with the error code.
+     */
+    mut fn kill(signal: int) -> Status<int> {
+        let r = proc.proc_signal(this.handle, signal)
+        if r < 0 {
+            return Status.Failed(r)
+        }
+        return Status.Done()
+    }
+
+    /**
+     * @brief Write up to `data.length` bytes to the child's stdin pipe (requires the child was
+     * spawned with PIPE_STDIN).
+     *
+     * @details Ok(n) = bytes written, Err(errno).
+     *
+     * @param data The input data.
+     * @return The byte count or an error code.
+     */
+    mut fn writeStdin(*data: byte[]) -> Result<uint, int> {
+        let n = proc.proc_write_stdin(this.handle, data, data.length)
+        if n < 0 {
+            return Result.Err(n)
+        }
+        return Result.Ok(n as uint)
+    }
+
+    /**
+     * @brief Read up to `len` bytes from the child's stdout into `buf`.
+     *
+     * @details Ok(n): n bytes read (0 = EOF). Err(errno) on failure.
+     *
+     * @param buf The byte buffer.
+     * @param len The number of bytes to process.
+     * @return The byte count, zero at end of stream, or an error code.
+     */
+    fn *readStdout(mut buf: byte[], len: uint) -> Result<uint, int> {
+        let n = proc.proc_read_stdout(this.handle, buf, len)
+        if n < 0 {
+            return Result.Err(n)
+        }
+        return Result.Ok(n as uint)
+    }
+
+    /**
+     * @brief Read up to `len` bytes from the child's stderr into `buf`.
+     *
+     * @details Ok(n): n bytes read (0 = EOF). Err(errno) on failure.
+     *
+     * @param buf The byte buffer.
+     * @param len The number of bytes to process.
+     * @return The byte count, zero at end of stream, or an error code.
+     */
+    fn *readStderr(mut buf: byte[], len: uint) -> Result<uint, int> {
+        let n = proc.proc_read_stderr(this.handle, buf, len)
+        if n < 0 {
+            return Result.Err(n)
+        }
+        return Result.Ok(n as uint)
+    }
+
+    /**
+     * @brief Close the parent's end of the child's stdin pipe (signals EOF to the child).
+     *
+     * @details No-op if stdin wasn't piped. Done() on success, Failed(errno).
+     *
+     * @return `Done()` on success or `Failed` with the error code.
+     */
+    mut fn closeStdin() -> Status<int> {
+        let r = proc.proc_close_stdin(this.handle)
+        if r < 0 {
+            return Status.Failed(r)
+        }
+        return Status.Done()
+    }
+
+    /**
+     * @brief Best-effort terminate: SIGKILL the child, ignoring any error.
+     *
+     * @details Use when you no longer care about the child and just want it gone.
+     */
+    mut fn close() -> void {
+        proc.proc_kill(this.handle)
+    }
+}
+
+/**
+ * @brief Builder for an OS subprocess: program + argv + env + cwd + stdio mode.
+ *
+ * @details Chain settings before calling `start()`, `run()` or `output()`.
+ *
+ * @code
+ * let out = new Command("echo").arg("hi").output()
+ * @endcode
+ */
+type Command = class {
+    /**
+     * @brief The executable name followed by its arguments.
+     */
+    let argv: string[]      // argv[0] is the program name
+
+    /**
+     * @brief The environment passed to the child.
+     */
+    let envp: string[]      // "KEY=VALUE" strings; empty = inherit parent env
+
+    /**
+     * @brief The child's working directory.
+     */
+    let workdir: string     // empty = inherit parent cwd
+
+    /**
+     * @brief The standard streams to connect to pipes.
+     */
+    let pipeFlags: int      // stdio PIPE_* bitmask
+
+    /**
+     * @brief Prepare a command for the given executable.
+     *
+     * @param program The executable to run.
+     */
+    mut fn init(program: string) {
+        this.argv = [program]
+        this.envp = []
+        this.workdir = ""
+        this.pipeFlags = 0
+    }
+
+    /**
+     * @brief Append one argument.
+     *
+     * @param a One argument to append.
+     * @return This instance for chaining.
+     */
+    mut fn *arg(a: string) -> Self {
+        this.argv.push(a)
+        return this
+    }
+
+    /**
+     * @brief Append several arguments.
+     *
+     * @param a The arguments to append in order.
+     * @return This instance for chaining.
+     */
+    mut fn *args(a: string[]) -> Self {
+        foreach item in a {
+            this.argv.push(item)
+        }
+        return this
+    }
+
+    /**
+     * @brief Set an environment variable (overrides inheriting the parent env).
+     *
+     * @param key The variable name.
+     * @param value The supplied value.
+     * @return This instance for chaining.
+     */
+    mut fn *envVar(key: string, value: string) -> Self {
+        this.envp.push(key + "=" + value)
+        return this
+    }
+
+    /**
+     * @brief Set the child's working directory.
+     *
+     * @param dir The working directory.
+     * @return This instance for chaining.
+     */
+    mut fn *cwd(dir: string) -> Self {
+        this.workdir = dir
+        return this
+    }
+
+    /**
+     * @brief Launch the child.
+     *
+     * @details Ok(Child) on success, Err(errno) if spawn failed (errno != 0 or the FFI handed back
+     * a null handle).
+     *
+     * NOTE: named `start` because `spawn` is a reserved keyword in Type-C and
+     * cannot be a method name. `run()`/`output()` are the common entry points.
+     *
+     * @return A handle to the child or an error code.
+     */
+    fn *start() -> Result<Child, int> {
+        let program = this.argv[0u]
+        let (handle, errno) = proc.proc_spawn(program, this.argv, this.envp, this.workdir, this.pipeFlags)
+        if errno != 0 {
+            return Result.Err(errno)
+        }
+        if handle is null {
+            return Result.Err(-1)
+        }
+        return Result.Ok(new Child(handle))
+    }
+
+    /**
+     * @brief Spawn with inherited stdio, then wait. Ok(status) / Err(errno).
+     *
+     * @return The exit status or an error code.
+     */
+    mut fn run() -> Result<ExitStatus, int> {
+        this.pipeFlags = 0
+        let spawned = this.start()
+        if spawned is Result.Err {
+            return Result.Err(errOf(spawned))
+        }
+        let child = okChild(spawned)
+        return child.wait()
+    }
+
+    /**
+     * @brief Spawn with stdout+stderr piped, drain both to EOF, then wait.
+     *
+     * @warning Output is drained one stream at a time. A child writing large
+     * amounts to both streams can block while its stderr pipe is full.
+     *
+     * @return The exit status and captured streams or an error code.
+     */
+    mut fn output() -> Result<ProcOutput, int> {
+        this.pipeFlags = PIPE_STDOUT | PIPE_STDERR
+        let spawned = this.start()
+        if spawned is Result.Err {
+            return Result.Err(errOf(spawned))
+        }
+        let child = okChild(spawned)
+
+        let outBytes = this.drain(child, true)
+        if outBytes is Result.Err {
+            return Result.Err(errBytesOf(outBytes))
+        }
+        let stdoutBuf = okBytes(outBytes)
+
+        let errBytes = this.drain(child, false)
+        if errBytes is Result.Err {
+            return Result.Err(errBytesOf(errBytes))
+        }
+        let stderrBuf = okBytes(errBytes)
+
+        let waited = child.wait()
+        if waited is Result.Err {
+            return Result.Err(errStatusOf(waited))
+        }
+        let status = okStatus(waited)
+
+        let result: ProcOutput = {status: status, stdout: stdoutBuf, stderr: stderrBuf}
+        return Result.Ok(result)
+    }
+
+    /**
+     * @brief Read one of the child's pipes to EOF, accumulating into a growing byte[].
+     *
+     * @details `useStdout` selects stdout (true) vs stderr (false).
+     *
+     * @param child The child process.
+     * @param useStdout Read standard output when true and standard error otherwise.
+     * @return The collected bytes or an error code.
+     */
+    fn drain(child: Child, useStdout: bool) -> Result<byte[], int> {
+        let acc: byte[] = new byte[](0u, 0)
+        let chunk: byte[] = new byte[](4096u, 0)
+        while true {
+            let r = if useStdout => child.readStdout(chunk, 4096u) else child.readStderr(chunk, 4096u)
+            if r is Result.Err {
+                return Result.Err(errUintOf(r))
+            }
+            let n = okUint(r)
+            if n == 0u {
+                break
+            }
+            foreach i in 0u, n {
+                acc.push(chunk[i])
+            }
+        }
+        return Result.Ok(acc)
+    }
+}
+
+local fn okChild(*r: Result<Child, int>) -> Child {
+    return match r {
+        Result.Ok(c) => c,
+        Result.Err(_) => unreachable
+    }
+}
+
+local fn okBytes(*r: Result<byte[], int>) -> byte[] {
+    return match r {
+        Result.Ok(b) => b,
+        Result.Err(_) => unreachable
+    }
+}
+
+local fn okStatus(*r: Result<ExitStatus, int>) -> ExitStatus {
+    return match r {
+        Result.Ok(s) => s,
+        Result.Err(_) => unreachable
+    }
+}
+
+local fn okUint(r: Result<uint, int>) -> uint {
+    return match r {
+        Result.Ok(n) => n,
+        Result.Err(_) => unreachable
+    }
+}
+
+local fn errOf(r: Result<Child, int>) -> int {
+    return match r {
+        Result.Ok(_) => 0,
+        Result.Err(e) => e
+    }
+}
+
+local fn errBytesOf(r: Result<byte[], int>) -> int {
+    return match r {
+        Result.Ok(_) => 0,
+        Result.Err(e) => e
+    }
+}
+
+local fn errStatusOf(r: Result<ExitStatus, int>) -> int {
+    return match r {
+        Result.Ok(_) => 0,
+        Result.Err(e) => e
+    }
+}
+
+local fn errUintOf(r: Result<uint, int>) -> int {
+    return match r {
+        Result.Ok(_) => 0,
+        Result.Err(e) => e
+    }
+}

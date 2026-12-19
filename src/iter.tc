@@ -1,0 +1,499 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file iter.tc
+ * @brief Array transformations, reductions and lazy iterators.
+ */
+
+from std.common import Result, Option
+from std.core import Iterator
+
+/**
+ * @brief Transform each array element in order.
+ *
+ * @tparam T The element type.
+ * @tparam U The transformed element type.
+ * @param arr The input array.
+ * @param f The operation to apply.
+ * @return A new array of transformed values.
+ *
+ * @see iterMap
+ */
+fn map<T, U>(*arr: T[], f: fn(*el: T) -> U) -> new U[] {
+    let out: U[] = []
+    foreach el in arr {
+        out.push(f(el))
+    }
+    return out
+}
+
+/**
+ * @brief Select elements matching a predicate.
+ *
+ * @tparam T The element type.
+ * @param arr The input array.
+ * @param pred The predicate to evaluate.
+ * @return A new array of matches in input order.
+ *
+ * @see iterFilter
+ */
+fn filter<T>(*arr: T[], pred: fn(el: T) -> bool) -> new T[] {
+    let out: T[] = []
+    foreach el in arr {
+        if pred(el) {
+            out.push(el)
+        }
+    }
+    return out
+}
+
+/**
+ * @brief Accumulate a value from left to right.
+ *
+ * @tparam T The element type.
+ * @tparam A The accumulator type.
+ * @param arr The input array.
+ * @param init The initial accumulator.
+ * @param f The operation to apply.
+ * @return The final accumulator or the initial value for empty input.
+ */
+fn reduce<T, A>(*arr: T[], *init: A, f: fn(*acc: A, *el: T) -> A) -> A {
+    if arr.length == 0u {
+        return init
+    }
+    // Seed from the first element; subsequent calls receive the preceding result.
+    let acc: A = f(init, arr[0u])
+    foreach i in 1u, arr.length {
+        acc = f(acc, arr[i])
+    }
+    return acc
+}
+
+/**
+ * @brief Invoke the callback once per element in input order.
+ *
+ * @tparam T The element type.
+ * @param arr The input array.
+ * @param f The operation to apply.
+ */
+fn forEach<T>(arr: T[], f: fn(el: T) -> void) -> void {
+    foreach el in arr {
+        f(el)
+    }
+}
+
+/**
+ * @brief Locate the first matching element.
+ *
+ * @tparam T The element type.
+ * @param arr The input array.
+ * @param pred The predicate to evaluate.
+ * @return The first match or `None()`.
+ */
+fn find<T>(*arr: T[], pred: fn(el: T) -> bool) -> Option<T> {
+    foreach el in arr {
+        if pred(el) {
+            return Option.Some(el)
+        }
+    }
+    return Option.None()
+}
+
+/**
+ * @brief Test whether an element matches.
+ *
+ * @tparam T The element type.
+ * @param arr The input array.
+ * @param pred The predicate to evaluate.
+ * @return True on the first match, false for empty input.
+ */
+fn any<T>(arr: T[], pred: fn(el: T) -> bool) -> bool {
+    foreach el in arr {
+        if pred(el) {
+            return true
+        }
+    }
+    return false
+}
+
+/**
+ * @brief Test whether every element matches.
+ *
+ * @tparam T The element type.
+ * @param arr The input array.
+ * @param pred The predicate to evaluate.
+ * @return True when no element fails the predicate, including for empty input.
+ */
+fn all<T>(arr: T[], pred: fn(el: T) -> bool) -> bool {
+    foreach el in arr {
+        if !pred(el) {
+            return false
+        }
+    }
+    return true
+}
+
+/**
+ * @brief Count matching elements.
+ *
+ * @tparam T The element type.
+ * @param arr The input array.
+ * @param pred The predicate to evaluate.
+ * @return The number of matches.
+ */
+fn count<T>(arr: T[], pred: fn(el: T) -> bool) -> uint {
+    let n: uint = 0u
+    foreach el in arr {
+        if pred(el) {
+            n = n + 1u
+        }
+    }
+    return n
+}
+
+/**
+ * @brief Concatenate nested arrays in order.
+ *
+ * @tparam T The element type.
+ * @param arr The input array.
+ * @return A new array containing the inner elements.
+ */
+fn flatten<T>(*arr: T[][]) -> new T[] {
+    let out: T[] = []
+    foreach inner in arr {
+        foreach el in inner {
+            out.push(el)
+        }
+    }
+    return out
+}
+
+/**
+ * @brief Transform each element into an array and concatenate the results.
+ *
+ * @tparam T The element type.
+ * @tparam U The transformed element type.
+ * @param arr The input array.
+ * @param f The operation to apply.
+ * @return A single array of transformed elements.
+ */
+fn flatMap<T, U>(*arr: T[], f: fn(*el: T) -> U[]) -> new U[] {
+    let out: U[] = []
+    foreach el in arr {
+        let part: U[] = f(el)
+        foreach inner in part {
+            out.push(inner)
+        }
+    }
+    return out
+}
+
+/**
+ * @brief A pair of elements at corresponding positions in two arrays.
+ *
+ * @tparam A The accumulator type.
+ * @tparam B The second element type.
+ */
+type ZipPair<A, B> = struct {
+    /**
+     * @brief The element from the first array.
+     */
+    first: A,
+
+    /**
+     * @brief The element from the second array.
+     */
+    second: B
+}
+
+/**
+ * @brief Pair corresponding elements of two arrays.
+ *
+ * @tparam A The first element type.
+ * @tparam B The second element type.
+ * @param a The first array.
+ * @param b The second array.
+ * @return Pairs up to the length of the shorter array.
+ */
+fn zip<A, B>(*a: A[], *b: B[]) -> new ZipPair<A, B>[] {
+    let out: ZipPair<A, B>[] = []
+    let n: uint = if a.length < b.length => a.length else b.length
+    foreach i in 0u, n {
+        let pair: ZipPair<A, B> = {first: a[i], second: b[i]}
+        out.push(pair)
+    }
+    return out
+}
+
+/**
+ * @brief Copy a prefix of an array.
+ *
+ * @tparam T The element type.
+ * @param arr The input array.
+ * @param n The number of elements.
+ * @return Up to the first @p n elements.
+ */
+fn take<T>(*arr: T[], n: uint) -> new T[] {
+    let out: T[] = []
+    let limit: uint = if n < arr.length => n else arr.length
+    foreach i in 0u, limit {
+        out.push(arr[i])
+    }
+    return out
+}
+
+/**
+ * @brief Skip a prefix of an array.
+ *
+ * @tparam T The element type.
+ * @param arr The input array.
+ * @param n The number of elements.
+ * @return The remaining elements or an empty array.
+ */
+fn drop<T>(*arr: T[], n: uint) -> new T[] {
+    let out: T[] = []
+    if n >= arr.length {
+        return out
+    }
+    foreach i in n, arr.length {
+        out.push(arr[i])
+    }
+    return out
+}
+
+/**
+ * @brief Copy elements in reverse order.
+ *
+ * @tparam T The element type.
+ * @param arr The input array.
+ * @return A new array in reverse order.
+ */
+fn reverse<T>(*arr: T[]) -> new T[] {
+    let out: T[] = []
+    let len: uint = arr.length
+    foreach i in 0u, len {
+        out.push(arr[len - 1u - i])
+    }
+    return out
+}
+
+/**
+ * @brief Transform a successful result.
+ *
+ * @tparam T The success value type.
+ * @tparam U The transformed element type.
+ * @tparam E The error type.
+ * @param r The result to transform.
+ * @param f The operation to apply.
+ * @return The mapped value in `Ok` or the original error.
+ *
+ * @see mapOption
+ */
+fn mapResult<T, U, E>(*r: Result<T, E>, f: fn(*v: T) -> U) -> Result<U, E> {
+    return match r {
+        Result.Err(_) => r,
+        Result.Ok(value) => Result.Ok(f(value))
+    }
+}
+
+/**
+ * @brief Transform a present value.
+ *
+ * @tparam T The contained value type.
+ * @tparam U The transformed element type.
+ * @param o The option to transform.
+ * @param f The operation to apply.
+ * @return The mapped value in `Some` or `None()`.
+ *
+ * @see mapResult
+ */
+fn mapOption<T, U>(*o: Option<T>, f: fn(*v: T) -> U) -> Option<U> {
+    return match o {
+        Option.None() => o,
+        Option.Some(value) => Option.Some(f(value))
+    }
+}
+
+/**
+ * @brief A lazy transformation of iterator values.
+ *
+ * @tparam U The iterator key type.
+ * @tparam V The value type.
+ * @tparam W The transformed value type.
+ */
+type MapIterator<U, V, W> = class Iterator<U, W> {
+    /**
+     * @brief The underlying iterator.
+     */
+    let source: Iterator<U, V>
+
+    /**
+     * @brief The function applied to each value.
+     */
+    let fn_: fn(*v: V) -> W
+
+    /**
+     * @brief Wrap a source iterator with a transformation.
+     *
+     * @param source The underlying iterator.
+     * @param fn_ The value transformation.
+     */
+    mut fn init(*source: Iterator<U, V>, *fn_: fn(*v: V) -> W) {
+        this.source = source
+        this.fn_ = fn_
+    }
+
+    /**
+     * @brief Check whether another entry is available.
+     *
+     * @return True when another call to `next` can yield an entry.
+     */
+    mut fn *hasNext() -> bool = this.source.hasNext()
+
+    /**
+     * @brief Advance the iterator.
+     *
+     * @return The next key and value.
+     */
+    mut fn *next() -> (U, W) {
+        let (key, value) = this.source.next()
+        return (key, this.fn_(value))
+    }
+}
+
+/**
+ * @brief A lazy iterator that skips entries failing a predicate.
+ *
+ * @tparam U The iterator key type.
+ * @tparam V The value type.
+ */
+type FilterIterator<U, V> = class Iterator<U, V> {
+    /**
+     * @brief The underlying iterator.
+     */
+    let source: Iterator<U, V>
+
+    /**
+     * @brief The selection predicate.
+     */
+    let pred: fn(v: V) -> bool
+
+    /**
+     * @brief Whether a matching entry is ready.
+     */
+    let hasBuffered: bool
+
+    /**
+     * @brief The key of the pending entry.
+     */
+    let bufKey: U?
+
+    /**
+     * @brief The value of the pending entry.
+     */
+    let bufVal: V?
+
+    /**
+     * @brief Wrap a source iterator with a selection predicate.
+     *
+     * @param source The underlying iterator.
+     * @param pred The predicate to evaluate.
+     */
+    mut fn init(*source: Iterator<U, V>, *pred: fn(v: V) -> bool) {
+        this.source = source
+        this.pred = pred
+        this.hasBuffered = false
+    }
+
+    /**
+     * @brief Advance until a matching entry is buffered or the input ends.
+     *
+     * @note Repeated calls preserve the pending entry.
+     */
+    mut fn *fill() -> void {
+        if this.hasBuffered {
+            return
+        }
+        while this.source.hasNext() {
+            let (key, value) = this.source.next()
+            if this.pred(value) {
+                this.bufKey = key
+                this.bufVal = value
+                this.hasBuffered = true
+                return
+            }
+        }
+    }
+
+    /**
+     * @brief Check whether another entry is available.
+     *
+     * @return True when another call to `next` can yield an entry.
+     */
+    mut fn *hasNext() -> bool {
+        this.fill()
+        return this.hasBuffered
+    }
+
+    /**
+     * @brief Advance the iterator.
+     *
+     * @return The next key and value.
+     */
+    mut fn *next() -> (U, V) {
+        this.fill()
+        this.hasBuffered = false
+        return (this.bufKey!, this.bufVal!)
+    }
+}
+
+/**
+ * @brief Transform values as the iterator advances.
+ *
+ * @tparam U The iterator key type.
+ * @tparam V The value type.
+ * @tparam W The transformed value type.
+ * @param it The iterator to consume.
+ * @param f The operation to apply.
+ * @return A lazy iterator preserving the original keys.
+ *
+ * @see collect
+ */
+fn iterMap<U, V, W>(*it: Iterator<U, V>, *f: fn(*v: V) -> W) -> Iterator<U, W> {
+    return new MapIterator<U, V, W>(it, f)
+}
+
+/**
+ * @brief Select matching values as the iterator advances.
+ *
+ * @tparam U The iterator key type.
+ * @tparam V The value type.
+ * @param it The iterator to consume.
+ * @param pred The predicate to evaluate.
+ * @return A lazy iterator over matching entries.
+ *
+ * @see collect
+ */
+fn iterFilter<U, V>(*it: Iterator<U, V>, *pred: fn(v: V) -> bool) -> Iterator<U, V> {
+    return new FilterIterator<U, V>(it, pred)
+}
+
+/**
+ * @brief Consume an iterator into an array.
+ *
+ * @tparam U The iterator key type.
+ * @tparam V The value type.
+ * @param it The iterator to consume.
+ * @return The values in iteration order.
+ */
+fn collect<U, V>(mut *it: Iterator<U, V>) -> new V[] {
+    let out: V[] = []
+    while it.hasNext() {
+        let (_, value) = it.next()
+        out.push(value)
+    }
+    return out
+}

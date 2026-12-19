@@ -1,0 +1,225 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file collections_test.tc
+ * @brief Sequence operations, interface dispatch and independent traversals.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std.collections.list.arraylist import ArrayList
+from std.collections.queue.arraydeque import ArrayDeque, ArrayDequeIterator
+from std.collections.stack.stack import Stack
+from std.collections.interfaces import List, Deque, Collection
+from std.core import Clone, Iterable
+
+fn checkList(mut t: TestUnit) {
+    let a = new ArrayList<int>()
+    let list: List<int> = a
+    t.assertTrue(list.isEmpty())
+    t.assertNull(list.indexOf(0))
+    t.assertEq(list.toArray().length, 0u)
+    list.add(2)
+    list.insertAt(0u, 1)
+    list.set(1u, 3)
+    t.assertEq(list.get(1u), 3)
+    t.assertEq(list.removeAt(0u), 1)
+    t.assertEq(list.size(), 1u)
+    t.assertFalse(list.contains(1))
+    t.assertNull(list.indexOf(1))
+    let first = list.indexOf(3)
+    t.assertTrue(first != null && first == 0u)
+    t.assertTrue(list.contains(3))
+    a.addAll([4, 5, 4])
+    let duplicate = list.indexOf(4)
+    t.assertTrue(duplicate != null && duplicate == 1u)
+    list.swap(0u, 2u)
+    a.swap(1u, 1u)
+    t.assertEq(a.first(), 5)
+    t.assertEq(a.last(), 4)
+    t.assertEq(a[2u], 3)
+    let copyable: Clone<ArrayList<int>> = a
+    let copy = copyable.clone()
+    a[0u] = 9
+    t.assertEq(copy.first(), 5)
+    a.reverse()
+    t.assertEq(a.removeLast(), 9)
+    t.assertNull(a.indexOf(9))
+    t.assertFalse(a.contains(9))
+    let elements = list.toArray()
+    t.assertEq(elements.length, 3u)
+    t.assertEq(elements[1u], 3)
+    elements[1u] = 99
+    t.assertEq(list.get(1u), 3)
+    let seq: Iterable<uint, int> = a
+    let left = seq.getIterator()
+    let right = seq.getIterator()
+    t.assertTrue(left.hasNext())
+    let (idx, value) = left.next()
+    t.assertEq(idx, 0u)
+    t.assertEq(value, 4)
+    let (other, _) = right.next()
+    t.assertEq(other, 0u)
+    let collection: Collection = a
+    collection.clear()
+    t.assertNull(list.indexOf(4))
+    t.assertEq(list.toArray().length, 0u)
+    t.assertEq(elements[0u], 4)
+    t.assertTrue(collection.isEmpty())
+    t.assertEq(collection.size(), 0u)
+    let texts = new ArrayList<string>(2u)
+    texts.add("abc")
+    t.assertTrue(texts.contains("a" + "bc"))
+    t.assertNull(texts.indexOf("missing"))
+    let snapshot = texts.toArray()
+    texts[0u] = "changed"
+    t.assertEq(snapshot[0u], "abc")
+}
+
+fn checkDeque(mut t: TestUnit) {
+    let a = new ArrayDeque<int>(2u)
+    let q: Deque<int> = a
+    t.assertTrue(q.isEmpty())
+    t.assertEq(q.size(), 0u)
+    q.addLast(1)
+    t.assertFalse(q.isEmpty())
+    q.addLast(2)
+    t.assertEq(q.removeFirst(), 1)
+    q.addLast(3)
+    q.addFirst(0)
+    t.assertEq(q.size(), 3u)
+    t.assertEq(q.peekFirst(), 0)
+    t.assertEq(q.peekLast(), 3)
+    t.assertEq(q.size(), 3u)
+    let it = a.getIterator()
+    t.assertTrue(it.hasNext())
+    let (i, v) = it.next()
+    t.assertEq(i, 0u)
+    t.assertEq(v, 0)
+    t.assertEq(q.removeLast(), 3)
+    t.assertEq(q.removeFirst(), 0)
+    t.assertEq(q.peekFirst(), 2)
+    t.assertEq(q.size(), 1u)
+    t.assertEq(q.removeLast(), 2)
+    t.assertTrue(q.isEmpty())
+    t.assertEq(q.size(), 0u)
+    q.addFirst(4)
+    q.clear()
+    t.assertTrue(q.isEmpty())
+    t.assertEq(q.size(), 0u)
+    let empty = new ArrayDeque<int>()
+    t.assertFalse(empty.getIterator().hasNext())
+
+    let raw = new ArrayDequeIterator<int>([2, 3, 1], 2u, 3u, 3u)
+    foreach n: uint in 0u, 3u {
+        let (index, item) = raw.next()
+        t.assertEq(index, n)
+        t.assertEq(item, (n as int) + 1)
+    }
+    t.assertFalse(raw.hasNext())
+}
+
+fn checkDequeReuse(mut t: TestUnit) {
+    let q = new ArrayDeque<string>(3u)
+    q.clear()
+    q.addFirst("front")
+    q.addLast("middle")
+    q.addLast("back")
+    t.assertEq(q.removeFirst(), "front")
+    q.addLast("wrap")
+    t.assertEq(q.removeLast(), "wrap")
+    q.addFirst("head")
+    q.clear()
+    t.assertTrue(q.isEmpty())
+    t.assertFalse(q.getIterator().hasNext())
+    q.addLast("reused")
+    q.addFirst("first")
+    t.assertEq(q.removeLast(), "reused")
+    t.assertEq(q.removeFirst(), "first")
+    t.assertTrue(q.isEmpty())
+}
+
+fn checkNullableDeque(mut t: TestUnit) {
+    let a = new ArrayDeque<int?>(3u)
+    let q: Deque<int?> = a
+    q.addFirst(null)
+    q.addLast(0)
+    q.addLast(null)
+    t.assertEq(q.size(), 3u)
+    t.assertNull(q.peekFirst())
+    t.assertNull(q.peekLast())
+    q.addLast(7)
+    let it = a.getIterator()
+    let (first, x) = it.next()
+    t.assertEq(first, 0u)
+    t.assertNull(x)
+    let (_, zero) = it.next()
+    t.assertEq(zero ?? -1, 0)
+    let (_, y) = it.next()
+    t.assertNull(y)
+    let (last, z) = it.next()
+    t.assertEq(last, 3u)
+    t.assertEq(z ?? -1, 7)
+    t.assertFalse(it.hasNext())
+    t.assertNull(q.removeFirst())
+    t.assertEq(q.removeLast() ?? -1, 7)
+    t.assertNull(q.removeLast())
+    t.assertEq(q.removeFirst() ?? -1, 0)
+    t.assertTrue(q.isEmpty())
+
+    let refs = new ArrayDeque<string?>(1u)
+    refs.addLast(null)
+    refs.addFirst("first")
+    t.assertNull(refs.removeLast())
+    t.assertEq(refs.peekFirst() ?? "", "first")
+    refs.clear()
+    refs.addFirst(null)
+    t.assertFalse(refs.isEmpty())
+    t.assertNull(refs.removeFirst())
+    t.assertTrue(refs.isEmpty())
+}
+
+fn accessEmptyDeque(remove: bool, first: bool) -> int {
+    let q: Deque<int> = new ArrayDeque<int>()
+    if remove {
+        return if first => q.removeFirst() else q.removeLast()
+    }
+    return if first => q.peekFirst() else q.peekLast()
+}
+
+fn checkEmptyDeque(mut t: TestUnit) {
+    foreach remove in [false, true] {
+        foreach first in [false, true] {
+            let task = spawn accessEmptyDeque(remove, first)
+            let (_, _) = task.await()
+            let (code, message) = task.getError()
+            t.assertNeq(code, 0u)
+            t.assertTrue(message == "ArrayDeque: empty deque")
+        }
+    }
+}
+
+fn checkStack(mut t: TestUnit) {
+    let stack = new Stack<int>()
+    t.assertTrue(stack.isEmpty())
+    stack.push(1)
+    stack.push(2)
+    t.assertEq(stack.peek(), 2)
+    t.assertEq(stack.size(), 2u)
+    t.assertEq(stack.pop(), 2)
+    t.assertEq(stack.peek(), 1)
+    stack.clear()
+    t.assertTrue(stack.isEmpty())
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("checkList", "List mutation and cloning", checkList)
+    let unit1 = new TestUnit("checkDeque", "Wraparound and growth", checkDeque)
+    let unit2 = new TestUnit("checkStack", "Last in first out", checkStack)
+    let unit3 = new TestUnit("checkEmptyDeque", "Empty peeks and removals throw at both ends", checkEmptyDeque)
+    let unit4 = new TestUnit("checkDequeReuse", "Clear a wrapped buffer and reuse both ends", checkDequeReuse)
+    let unit5 = new TestUnit("checkNullableDeque", "Stored nulls survive growth and iteration", checkNullableDeque)
+    let suite = new UnitSet("std.collections", "", [unit0, unit1, unit2, unit3, unit4, unit5])
+    return suite.run()
+}

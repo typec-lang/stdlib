@@ -1,0 +1,427 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file supervisor.tc
+ * @brief Child process supervision and restart limits.
+ *
+ * @details Each child has its own restart policy. The strategy selects which other children restart with it.
+ */
+
+from std.time import Instant, time
+from std.common import Option
+from std.concurrent.primitives import ChannelStatus, Exit, exitOf
+
+/**
+ * @brief Which children to restart after a failure.
+ */
+type RestartStrategy = enum {
+    /**
+     * @brief Restart only the crashed child.
+     */
+    OneForOne,
+
+    /**
+     * @brief Stop and restart all children after a failure.
+     */
+    OneForAll,
+
+    /**
+     * @brief Restart the crashed child and those started after it.
+     */
+    RestForOne
+}
+
+/**
+ * @brief When a child should restart after exiting.
+ */
+type RestartPolicy = enum {
+    /**
+     * @brief Always restart.
+     */
+    Permanent,
+
+    /**
+     * @brief Restart only on abnormal exit (exitStatus != 0).
+     */
+    Transient,
+
+    /**
+     * @brief Never restart.
+     */
+    Temporary
+}
+
+/**
+ * @brief The factory and restart policy for a named child.
+ */
+type ChildSpec = struct {
+    /**
+     * @brief The child's diagnostic name.
+     */
+    name: string,
+
+    /**
+     * @brief The function that spawns a new instance.
+     */
+    start: fn() -> process<void>,
+
+    /**
+     * @brief The child's restart conditions.
+     */
+    policy: RestartPolicy
+}
+
+local type ChildState = class {
+    let specs: ChildSpec[]
+    let handles: process<void>[]
+    let pids: uint[]
+    // Restart-intensity window: timestamps (monotonic nanos) of recent restarts.
+    let restartTimes: uint[]
+
+    /**
+     * @brief Prepare the supervisor's process tracking tables.
+     *
+     * @param specs The child specifications in startup order.
+     */
+    mut fn init(*specs: ChildSpec[]) {
+        this.specs = specs
+        this.handles = []
+        this.pids = []
+        this.restartTimes = []
+    }
+}
+
+local fn startChild(spec: ChildSpec, exitChan: channel<uint>) -> process<void> {
+    let const startThunk: fn() -> process<void> = spec.start
+    let h: process<void> = startThunk()
+    let _: uint = h.notify(exitChan)
+    return h
+}
+
+local fn slotForPid(state: ChildState, pid: uint) -> Option<uint> {
+    let n: uint = state.pids.length
+    foreach i in 0u, n {
+        if state.pids[i] == pid {
+            return Option.Some(i)
+        }
+    }
+    return Option.None()
+}
+
+local fn pidInList(pids: uint[], pid: uint) -> bool {
+    let n: uint = pids.length
+    foreach i in 0u, n {
+        if pids[i] == pid {
+            return true
+        }
+    }
+    return false
+}
+
+local fn slotInList(slots: uint[], i: uint) -> bool {
+    let n: uint = slots.length
+    foreach k in 0u, n {
+        if slots[k] == i {
+            return true
+        }
+    }
+    return false
+}
+
+local fn shouldRestart(policy: RestartPolicy, exitStatus: uint) -> bool {
+    let abnormal: bool = exitStatus != 0u
+    return match policy {
+        RestartPolicy.Permanent => true,
+        RestartPolicy.Transient => abnormal,
+        RestartPolicy.Temporary => false
+    }
+}
+
+local fn withinRestartBudget(mut state: ChildState, maxRestarts: uint, withinSecs: uint) -> bool {
+    let now: Instant = time.monotonic()
+    let nowNanos: uint = now.nanos
+    let windowNanos: uint = withinSecs * 1000000000u
+
+    // Keep only restart timestamps inside the window, then add this one.
+    let kept: uint[] = []
+    let total: uint = state.restartTimes.length
+    foreach i in 0u, total {
+        let t: uint = state.restartTimes[i]
+        // Guard the subtraction against underflow on the monotonic clock.
+        if nowNanos >= t {
+            if (nowNanos - t) <= windowNanos {
+                kept.push(t)
+            }
+        }
+    }
+    kept.push(nowNanos)
+    state.restartTimes = kept
+
+    // maxRestarts is the number of restarts tolerated within the window. One
+    // more than that means we've blown the budget.
+    return kept.length <= (maxRestarts + 1u)
+}
+
+local fn respawnSlot(mut state: ChildState, i: uint, exitChan: channel<uint>) -> void {
+    let spec: ChildSpec = state.specs[i]
+    let h: process<void> = startChild(spec, exitChan)
+    state.handles[i] = h
+    state.pids[i] = h.pid()
+}
+
+local fn restartSet(
+    mut state: ChildState,
+    mut targets: uint[],
+    crashed: uint,
+    exitChan: channel<uint>
+) -> void {
+    let killedPids: uint[] = []
+    let n: uint = targets.length
+    foreach ti in 0u, n {
+        let slot: uint = targets[ti]
+        if slot != crashed {
+            state.handles[slot].kill(1u)
+            killedPids.push(state.pids[slot])
+        }
+    }
+
+    let pending: uint = killedPids.length
+    while pending > 0u {
+        let (v, st) = exitChan.recv()
+        if st != ChannelStatus.Ok {
+            pending = 0u
+        } else {
+            let e: Exit = exitOf(v)
+            if pidInList(killedPids, e.pid) {
+                pending = pending - 1u
+            } else {
+                let s: Option<uint> = slotForPid(state, e.pid)
+                match s {
+                    Option.Some(i) {
+                        if !slotInList(targets, i) {
+                            targets.push(i)
+                        }
+                    }
+                    Option.None() {
+                    }
+                }
+            }
+        }
+    }
+
+    let m: uint = targets.length
+    foreach ti in 0u, m {
+        respawnSlot(state, targets[ti], exitChan)
+    }
+}
+
+local fn applyStrategy(
+    mut state: ChildState,
+    strategy: RestartStrategy,
+    crashed: uint,
+    exitChan: channel<uint>
+) -> void {
+    let n: uint = state.specs.length
+    let targets: uint[] = []
+    match strategy {
+        RestartStrategy.OneForOne {
+            targets.push(crashed)
+        }
+        RestartStrategy.OneForAll {
+            foreach i in 0u, n {
+                targets.push(i)
+            }
+        }
+        RestartStrategy.RestForOne {
+            foreach i in crashed, n {
+                targets.push(i)
+            }
+        }
+    }
+    restartSet(state, targets, crashed, exitChan)
+}
+
+/**
+ * @brief Monitor exits and apply the restart strategy until shutdown.
+ *
+ * @param specs The child process specifications.
+ * @param strategy The restart strategy.
+ * @param maxRestarts The maximum restarts allowed in one window.
+ * @param withinSecs The restart window in seconds.
+ * @param ctrlChan The supervisor control channel.
+ */
+fn superviseLoop(
+    specs: ChildSpec[],
+    strategy: RestartStrategy,
+    maxRestarts: uint,
+    withinSecs: uint,
+    ctrlChan: channel<uint>
+) -> void {
+    let state: ChildState = new ChildState(specs)
+
+    // One reserved slot per live child; a coordinated restart drains its kills
+    // before re-registering, so occupancy never exceeds the child count.
+    let count: uint = specs.length
+    let cap: uint = if count == 0u => 1u else count
+    let exitChan = channel<uint>(cap)
+
+    // Start every child in declaration order, recording handle and pid.
+    foreach i in 0u, count {
+        let spec: ChildSpec = specs[i]
+        let h: process<void> = startChild(spec, exitChan)
+        state.handles.push(h)
+        state.pids.push(h.pid())
+    }
+
+    // Supervision loop: block until either a child Exit arrives or shutdown is
+    // requested. A control message kills every live child in reverse start order
+    // and stops the loop.
+    let running: bool = true
+    while running {
+        select {
+            v << exitChan {
+                let e: Exit = exitOf(v)
+                let slot: Option<uint> = slotForPid(state, e.pid)
+                match slot {
+                    Option.Some(i) {
+                        let spec: ChildSpec = state.specs[i]
+                        let xs: uint = if e.crashed => e.code else 0u
+                        if shouldRestart(spec.policy, xs) {
+                            if withinRestartBudget(state, maxRestarts, withinSecs) {
+                                applyStrategy(state, strategy, i, exitChan)
+                            } else {
+                                // Restart intensity exceeded — give up.
+                                running = false
+                            }
+                        }
+                        // Temporary / normal-exit Transient children are not
+                        // restarted; no further Exit names the dead pid.
+                    }
+                    Option.None() {
+                        // A stale Exit from a killed prior incarnation — ignore.
+                    }
+                }
+            }
+            c << ctrlChan {
+                let k: uint = state.handles.length
+                while k > 0u {
+                    k = k - 1u
+                    state.handles[k].kill(1u)
+                }
+                running = false
+            }
+        }
+    }
+}
+
+/**
+ * @brief Manage child processes and limit repeated restarts.
+ */
+type Supervisor = class {
+    /**
+     * @brief The registered child specifications.
+     */
+    let children: ChildSpec[]
+
+    /**
+     * @brief The restart strategy for the group.
+     */
+    let strategy: RestartStrategy
+
+    /**
+     * @brief The restart budget for one window.
+     */
+    let maxRestarts: uint
+
+    /**
+     * @brief Length of the restart window in seconds.
+     */
+    let withinSecs: uint
+    /**
+     * @brief The running supervision process, when started.
+     */
+    let loopProc: Option<process<void>>
+
+    /**
+     * @brief The control channel used to request shutdown.
+     */
+    let ctrl: Option<channel<uint>>
+
+    /**
+     * @brief Configure the restart strategy and budget.
+     *
+     * @param strategy The restart strategy.
+     * @param maxRestarts The maximum restarts allowed in one window.
+     * @param withinSecs The restart window in seconds.
+     */
+    mut fn init(strategy: RestartStrategy, maxRestarts: uint, withinSecs: uint) {
+        this.children = []
+        this.strategy = strategy
+        this.maxRestarts = maxRestarts
+        this.withinSecs = withinSecs
+        this.loopProc = Option.None()
+        this.ctrl = Option.None()
+    }
+
+    /**
+     * @brief Register a child before starting supervision.
+     *
+     * @param spec The child specification.
+     */
+    mut fn addChild(mut *spec: ChildSpec) -> void {
+        this.children.push(spec)
+    }
+
+    /**
+     * @brief Start the supervision loop.
+     *
+     * @return The process running the supervisor.
+     */
+    mut fn *start() -> process<void> {
+        let ctrlChan = channel<uint>(1u)
+        let p: process<void> = spawn superviseLoop(
+            this.children,
+            this.strategy,
+            this.maxRestarts,
+            this.withinSecs,
+            ctrlChan
+        )
+        this.loopProc = Option.Some(p)
+        this.ctrl = Option.Some(ctrlChan)
+        return p
+    }
+
+    /**
+     * @brief Request shutdown of the supervisor and its children. Repeated requests do not block.
+     */
+    mut fn shutdown() -> void {
+        match this.ctrl {
+            Option.Some(ch) {
+                let _: ChannelStatus = ch.trySend(1u)
+            }
+            Option.None() {
+                // Never started — nothing to do.
+            }
+        }
+    }
+}
+
+/**
+ * @brief Start a supervisor with the supplied children.
+ *
+ * @param strategy The restart strategy.
+ * @param specs The child process specifications.
+ * @return The running supervisor.
+ */
+fn superviseAll(strategy: RestartStrategy, *specs: ChildSpec[]) -> Supervisor {
+    let sup: Supervisor = new Supervisor(strategy, 3u, 5u)
+    let n: uint = specs.length
+    foreach i in 0u, n {
+        sup.addChild(specs[i])
+    }
+    let _: process<void> = sup.start()
+    return sup
+}

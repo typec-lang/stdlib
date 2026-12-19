@@ -1,0 +1,120 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file cmp.tc
+ * @brief Ordering functions, comparator composition and extrema.
+ */
+
+from std.common import Option
+
+/**
+ * @brief Compare two values using only the less-than operator.
+ *
+ * @tparam T The element type.
+ * @param a The first operand.
+ * @param b The second operand.
+ * @return A negative number, zero or a positive number for less, equal or greater.
+ */
+fn natural<T || (T < T) -> bool>(a: T, b: T) -> int {
+    if a < b {
+        return -1
+    }
+    if b < a {
+        return 1
+    }
+    return 0
+}
+
+/**
+ * @brief Invert a comparison order.
+ *
+ * @tparam T The element type.
+ * @param cmp A comparator returning a negative, zero or positive integer.
+ * @return A comparator with the operands reversed.
+ */
+fn reversed<T>(*cmp: fn(a: T, b: T) -> int) -> fn(a: T, b: T) -> int {
+    return fn(a: T, b: T) -> int = cmp(b, a)
+}
+
+/**
+ * @brief Order values by a derived key.
+ *
+ * @tparam T The element type.
+ * @tparam K The comparison key type.
+ * @param key The function that extracts each comparison key.
+ * @return A comparator that extracts a key from each input.
+ */
+fn byKey<T, K || (K < K) -> bool>(*key: fn(item: T) -> K) -> fn(a: T, b: T) -> int {
+    return fn(a: T, b: T) -> int {
+        let ka = key(a)
+        let kb = key(b)
+        if ka < kb {
+            return -1
+        }
+        if kb < ka {
+            return 1
+        }
+        return 0
+    }
+}
+
+/**
+ * @brief Break ties in a primary ordering.
+ *
+ * @tparam T The element type.
+ * @param first The primary comparator.
+ * @param second The tie-breaking comparator.
+ * @return A comparator that uses the second ordering only on ties.
+ */
+fn thenBy<T>(*first: fn(a: T, b: T) -> int, *second: fn(a: T, b: T) -> int) -> fn(a: T, b: T) -> int {
+    return fn(a: T, b: T) -> int {
+        let c = first(a, b)
+        if c != 0 {
+            return c
+        }
+        return second(a, b)
+    }
+}
+
+/**
+ * @brief Find the smallest element.
+ *
+ * @tparam T The element type.
+ * @param arr The input array.
+ * @return The minimum or `None()` for an empty array.
+ */
+fn minOf<T || (T < T) -> bool>(*arr: T[]) -> Option<T> {
+    if arr.length == 0u {
+        return Option.None()
+    }
+    let best = arr[0u]
+    foreach i in 1u, arr.length {
+        if arr[i] < best {
+            best = arr[i]
+        }
+    }
+    return Option.Some(best)
+}
+
+/**
+ * @brief Find the largest element.
+ *
+ * @tparam T The element type.
+ * @param arr The input array.
+ * @return The maximum or `None()` for an empty array.
+ */
+fn maxOf<T || (T < T) -> bool>(*arr: T[]) -> Option<T> {
+    if arr.length == 0u {
+        return Option.None()
+    }
+    let best = arr[0u]
+    foreach i in 1u, arr.length {
+        if best < arr[i] {
+            best = arr[i]
+        }
+    }
+    return Option.Some(best)
+}

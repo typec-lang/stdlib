@@ -1,0 +1,106 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file json_test.tc
+ * @brief Typed navigation, persistent edits and streaming JSON output.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std.json import parse, ParseResult, Json, JsonEntry, JsonValue, JsonWriter, Kind, stringify, writeTo, PathSegment, getPath, setPath, setMany, merge, push, removeKey, removeAt
+
+fn document(s: string) -> Json {
+    return match parse(s) {
+        ParseResult.Ok(j) => j,
+        ParseResult.Err(e) => throw e.message,
+        ParseResult.OutOfMemory() => throw "out of memory"
+    }
+}
+
+fn navigation(mut t: TestUnit) {
+    match parse("{") {
+        ParseResult.Err(e) {
+            t.assertTrue(e.position <= 1u)
+            t.assertFalse(e.message.isEmpty())
+        },
+        _ { t.fail("accepted incomplete JSON") }
+    }
+    let raw = "{\"a\":[null,true,-4,7,1.5,\"hi\"]}"
+    let j = document(raw)
+    t.assertTrue(j.kind() == Kind.Object)
+    t.assertTrue(j.isObject())
+    t.assertTrue(j.has("a"))
+    t.assertTrue(j.get("bad") == null)
+    t.assertEq(j.size(), 1)
+    let arr = j["a"]!
+    t.assertTrue(arr.isArray())
+    t.assertTrue(arr.at(6) == null)
+    t.assertTrue(arr[0]!.isNull())
+    t.assertTrue(arr[1]!.isBool())
+    t.assertTrue(arr.at(1)!.asBool()!)
+    t.assertTrue(arr[2]!.isNumber())
+    t.assertEq(arr[2]!.asInt()!, -4)
+    t.assertEq(arr[3]!.asUint()!, 7u)
+    t.assertEq(arr[4]!.asFloat()!, 1.5)
+    t.assertTrue(arr[5]!.isString())
+    t.assertEq(arr[5]!.asString()!, "hi")
+    t.assertTrue(arr[5]!.asBool() == null)
+    t.assertEq(j.toString()!, raw)
+    t.assertEq(stringify(j.toValue()), raw)
+    let obj = j.entries()!.getIterator()
+    t.assertTrue(obj.hasNext())
+    let (key, child) = obj.next()
+    t.assertEq(key, "a")
+    t.assertFalse(obj.hasNext())
+    let values = child.values()!.getIterator()
+    let count = 0u
+    while values.hasNext() {
+        let (i, _) = values.next()
+        t.assertEq(i, count)
+        count = count + 1u
+    }
+    t.assertEq(count, 6u)
+}
+
+fn edits(mut t: TestUnit) {
+    let v = document("{\"x\":[1,2]}").toValue()
+    let path: PathSegment[] = [PathSegment.Key("x"), PathSegment.Index(1u)]
+    t.assertEq(stringify(getPath(v, path)!), "2")
+    let next = setPath(v, path, JsonValue.Bool(true))
+    t.assertEq(stringify(next), "{\"x\":[1,true]}")
+    t.assertEq(stringify(v), "{\"x\":[1,2]}")
+    let bad: PathSegment[] = [PathSegment.Key("x"), PathSegment.Index(3u)]
+    t.assertTrue(getPath(v, bad) == null)
+    t.assertEq(stringify(setPath(v, bad, JsonValue.Null())), stringify(v))
+    let entry: JsonEntry = {key: "x", value: JsonValue.Int(-1)}
+    let changed = setMany(v, [entry])
+    t.assertEq(stringify(merge(v, changed)), "{\"x\":-1}")
+    t.assertEq(stringify(removeKey(changed, "x")), "{}")
+    let a = document("[1]").toValue()
+    t.assertEq(stringify(removeAt(push(a, JsonValue.Uint(2u)), 0u)), "[2]")
+    let buf: byte[] = []
+    t.assertEq(writeTo(v, buf, 0u), 11u)
+    t.assertTrue(stringify(v, true).contains("\n"))
+}
+
+fn streaming(mut t: TestUnit) {
+    let buf: byte[] = []
+    let w = new JsonWriter(buf, 0u)
+    w.beginObject().key("k").beginArray().str("a").uint(1u).int(-2).float(1.5).bool(true).null().value(JsonValue.Str("b")).endArray().endObject()
+    let expected = "{\"k\":[\"a\",1,-2,1.5,true,null,\"b\"]}"
+    t.assertEq(w.toString(), expected)
+    t.assertEq(w.offset(), expected.bytesLength())
+    t.assertTrue(w.buffer().length >= w.offset())
+    w.reset(0u)
+    w.value(JsonValue.Float(2.5))
+    t.assertEq(w.toString(), "2.5")
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("navigation", "Nodes and iterators", navigation)
+    let unit1 = new TestUnit("edits", "Path updates preserve input", edits)
+    let unit2 = new TestUnit("streaming", "Streaming and reuse", streaming)
+    let suite = new UnitSet("std.json", "", [unit0, unit1, unit2])
+    return suite.run()
+}

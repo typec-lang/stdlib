@@ -1,0 +1,140 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file stdcrypto.tc
+ * @brief Native digest, message authentication and random byte operations.
+ */
+
+/**
+ * @brief Low-level cryptography API.
+ *
+ * @details This is the FFI floor for `std.random`. User code never imports this —
+ * it goes through the `std.crypto` wrappers which add hex/base64 helpers
+ * and ergonomic types on top.
+ *
+ * Vendors:
+ *   SHA-256/HMAC-SHA-256  — Brad Conte (public domain)
+ *   SHA-512/HMAC-SHA-512  — FIPS 180-4 (inline implementation)
+ *   SHA-1                 — Brad Conte (public domain, legacy)
+ *   MD5                   — Brad Conte (public domain, legacy)
+ *   Constant-time compare — Monocypher (BSD/CC0)
+ *   XXH3                  — xxHash (BSD 2-clause)
+ *   CSPRNG                — platform (arc4random_buf / getrandom / BCryptGenRandom)
+ *
+ * Return conventions:
+ *   - All hash/HMAC functions return byte[] of fixed length.
+ *   - XXH3 functions return uint (64-bit).
+ *   - crypto_constant_eq returns bool.
+ *   - crypto_random_bytes returns byte[]?, null only on platform RNG failure.
+ *
+ * Output lengths:
+ *   SHA-256 / HMAC-SHA-256  →  32 bytes
+ *   SHA-512 / HMAC-SHA-512  →  64 bytes
+ *   SHA-1                   →  20 bytes  (legacy — not collision-resistant)
+ *   MD5                     →  16 bytes  (legacy — not collision-resistant)
+ */
+extern crypto from "stdcrypto" = {
+
+    /**
+     * @brief Fill a byte array of length `n` with cryptographically secure random bytes.
+     *
+     * @details Uses arc4random_buf (macOS/BSD), getrandom (Linux), or BCryptGenRandom (Windows).
+     *
+     * @param n The number of bytes.
+     * @return Null only on catastrophic platform RNG failure (treat as fatal).
+     */
+    fn crypto_random_bytes(n: uint) -> byte[]?
+
+    /**
+     * @brief SHA-256 digest of `data`. Returns 32 bytes.
+     *
+     * @param data The input data.
+     * @return The SHA256 digest.
+     */
+    fn crypto_sha256(data: byte[]) -> byte[]
+
+    /**
+     * @brief SHA-512 digest of `data`. Returns 64 bytes.
+     *
+     * @details Faster than SHA-256 on 64-bit hardware.
+     *
+     * @param data The input data.
+     * @return The SHA512 digest.
+     */
+    fn crypto_sha512(data: byte[]) -> byte[]
+
+    /**
+     * @brief SHA-1 digest of `data`. Returns 20 bytes.
+     *
+     * @details LEGACY — collision-broken. Use only for compatibility (Git, old APIs).
+     *
+     * @param data The input data.
+     * @return The SHA1 digest.
+     */
+    fn crypto_sha1(data: byte[]) -> byte[]
+
+    /**
+     * @brief MD5 digest of `data`. Returns 16 bytes.
+     *
+     * @details LEGACY — collision-broken. Use only for compatibility (ETags, Gravatar, old APIs).
+     *
+     * @param data The input data.
+     * @return The MD5 digest.
+     */
+    fn crypto_md5(data: byte[]) -> byte[]
+
+    /**
+     * @brief HMAC-SHA-256. Returns 32 bytes.
+     *
+     * @param key Secret key bytes.
+     * @param data Message bytes.
+     * @return The HMAC-SHA256 digest.
+     */
+    fn crypto_hmac_sha256(key: byte[], data: byte[]) -> byte[]
+
+    /**
+     * @brief HMAC-SHA-512. Returns 64 bytes.
+     *
+     * @param key Secret key bytes.
+     * @param data Message bytes.
+     * @return The HMAC-SHA512 digest.
+     */
+    fn crypto_hmac_sha512(key: byte[], data: byte[]) -> byte[]
+
+    /**
+     * @brief XXH3 64-bit hash of a byte array.
+     *
+     * @details Extremely fast, NOT cryptographic — use for hash maps, checksums, caches.
+     * Do NOT use where collision resistance against adversaries is required.
+     *
+     * @param data The input data.
+     * @return The XXH3 digest.
+     */
+    fn crypto_xxh3(data: byte[]) -> uint
+
+    /**
+     * @brief XXH3 64-bit hash of a string.
+     *
+     * @details Convenience wrapper — avoids a byte[] allocation for the common case of hashing
+     * string keys (e.g. HashMap<string, V>).
+     *
+     * @param s The input string.
+     * @return The XXH3 digest.
+     */
+    fn crypto_xxh3_str(s: string) -> uint
+
+    /**
+     * @brief Constant-time equality check for two byte arrays.
+     *
+     * @details Timing is independent of the contents — safe for comparing MACs and digests.
+     * Returns false immediately if lengths differ (length itself is not secret).
+     *
+     * @param a The first operand.
+     * @param b The second operand.
+     * @return True iff both arrays have the same length and identical contents.
+     */
+    fn crypto_constant_eq(a: byte[], b: byte[]) -> bool
+}

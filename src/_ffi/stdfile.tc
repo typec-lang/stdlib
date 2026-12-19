@@ -1,0 +1,90 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file stdfile.tc
+ * @brief Native file descriptor operations.
+ */
+
+/**
+ * @brief Low-level async file I/O API.
+ *
+ * @details Uses fd-based pread/pwrite with explicit offsets.
+ * All read/write/fsync operations are async — the process suspends
+ * until the operation completes (other processes keep running).
+ *
+ * Portable open flags (combine with bitwise OR):
+ *   RDONLY=0x00, WRONLY=0x01, RDWR=0x02,
+ *   CREATE=0x10, TRUNCATE=0x20, APPEND=0x40, EXCL=0x80
+ *
+ * Return conventions:
+ *   - File descriptors: >= 0 on success, negative errno on error
+ *   - Byte counts: > 0 on success, 0 = EOF, negative errno on error
+ *   - Status codes: 0 on success, negative errno on error
+ */
+extern file from "stdfile" = {
+
+    /**
+     * @brief Open a file.
+     *
+     * @param path File path.
+     * @param flags Portable open flags (TV_FILE_* constants, combine with |).
+     * @param mode Unix permission bits (e.g. 0o644), ignored on Windows.
+     * @return The file descriptor, or negative errno on error.
+     */
+    fn file_open(path: string, flags: int, mode: int) -> int
+
+    /**
+     * @brief Read from a file at a specific offset (pread).
+     *
+     * @details Does not advance any internal cursor — the offset is explicit.
+     *
+     * @param fd File descriptor.
+     * @param buf Buffer to read into.
+     * @param len Maximum bytes to read (clamped to buf.length).
+     * @param offset Byte offset in the file to read from.
+     * @return Bytes read, 0 on EOF, or negative errno on error.
+     */
+    fn file_read(fd: int, mut buf: byte[], len: uint, offset: uint) -> int
+
+    /**
+     * @brief Write to a file at a specific offset (pwrite).
+     *
+     * @details Does not advance any internal cursor — the offset is explicit.
+     *
+     * @param fd File descriptor.
+     * @param buf Buffer to write from.
+     * @param len Bytes to write (clamped to buf.length).
+     * @param offset Byte offset in the file to write at.
+     * @return Bytes written, or negative errno on error.
+     */
+    fn file_write(fd: int, buf: byte[], len: uint, offset: uint) -> int
+
+    /**
+     * @brief Close a file descriptor.
+     *
+     * @param fd File descriptor.
+     * @return 0 on success, negative errno on error.
+     */
+    fn file_close(fd: int) -> int
+
+    /**
+     * @brief Flush file data to disk (fsync).
+     *
+     * @param fd File descriptor.
+     * @return 0 on success, negative errno on error.
+     */
+    fn file_fsync(fd: int) -> int
+
+    /**
+     * @brief Get the size of an open file (fstat).
+     *
+     * @details On success: error_code = 0. On error: size = 0, error_code = negative errno.
+     *
+     * @param fd File descriptor.
+     * @return (size_in_bytes, error_code).
+     */
+    fn file_stat(fd: int) -> (uint, int)
+}

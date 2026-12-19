@@ -1,0 +1,36 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file signal_test.tc
+ * @brief Signal handling inside an isolated test process.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std.signal import Signal, notify, ignore, reset
+from std._ffi.stdsignal import signal
+from std.common import expectDone
+from std.concurrent.primitives import ChannelStatus
+
+fn delivery(mut t: TestUnit) {
+    expectDone(ignore(Signal.User1))
+    t.assertEq(signal.signal_raise(10), 0)
+    t.assertEq(signal.signal_try_poll(), 0)
+    expectDone(reset(Signal.User1))
+    let events = notify([Signal.User2])
+    t.assertEq(signal.signal_raise(12), 0)
+    let (event, status) = events.recv()
+    if status != ChannelStatus.Ok { throw "missing user signal" }
+    t.assertTrue(event == Signal.User2)
+    events.close()
+    // Wake the poller so it observes the closed receiver.
+    t.assertEq(signal.signal_raise(12), 0)
+    expectDone(reset(Signal.User2))
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("delivery", "Ignore, reset and receive a local notification", delivery)
+    let suite = new UnitSet("std.signal", "", [unit0])
+    return suite.run()
+}

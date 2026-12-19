@@ -1,0 +1,69 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file stdio.tc
+ * @brief Native standard input and output streams.
+ */
+
+/**
+ * @brief Standard I/O API — stdout, stderr, and stdin.
+ *
+ * @details All output functions write UTF-8 strings.
+ * Use string interpolation or .toString() to convert values before printing.
+ *
+ * Buffering: stdout is line-buffered by default, stderr is unbuffered.
+ * Call flush() / flush_stderr() to force output when needed.
+ */
+extern io from "stdio" = {
+
+    /**
+     * @brief Print a string to stdout (no newline).
+     *
+     * @param s The text to write.
+     */
+    fn print_str(s: string) -> void
+
+    /**
+     * @brief Print a string to stdout followed by a newline.
+     *
+     * @param s The text to write.
+     */
+    fn println_str(s: string) -> void
+
+    /**
+     * @brief Print a string to stderr (no newline).
+     *
+     * @param s The text to write.
+     */
+    fn eprint_str(s: string) -> void
+
+    /**
+     * @brief Print a string to stderr followed by a newline.
+     *
+     * @param s The text to write.
+     */
+    fn eprintln_str(s: string) -> void
+
+    /**
+     * @brief Flush stdout. Forces any buffered output to be written.
+     */
+    fn flush() -> void
+
+    /**
+     * @brief Flush stderr. Forces any buffered output to be written.
+     */
+    fn flush_stderr() -> void
+
+    /**
+     * @brief Read a line from stdin (up to newline or EOF).
+     *
+     * @details Strips the trailing newline character.
+     * Offloaded to IO thread pool — does not block the worker thread.
+     *
+     * @return The line, or empty string on EOF.
+     */
+    fn read_line() -> string
+}

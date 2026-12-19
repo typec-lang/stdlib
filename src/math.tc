@@ -1,0 +1,249 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file math.tc
+ * @brief Mathematical constants, numeric bounds and floating-point functions.
+ */
+
+from std._ffi.stdmath import MathAPI
+
+/**
+ * @brief The ratio of a circle's circumference to its diameter.
+ */
+let const PI: f64 = 3.141592653589793
+
+/**
+ * @brief The base of the natural logarithm.
+ */
+let const E: f64 = 2.718281828459045
+
+/**
+ * @brief The angle of one full turn in radians.
+ */
+let const TAU: f64 = 6.283185307179586
+
+/**
+ * @brief Construct positive infinity.
+ *
+ * @return Positive infinity.
+ */
+fn inf() -> f64 = MathAPI.infd()
+
+/**
+ * @brief Construct a NaN value.
+ *
+ * @return A floating-point NaN.
+ */
+fn nan() -> f64 = MathAPI.nand()
+
+/**
+ * @brief Compute the absolute value.
+ *
+ * @param x The input value.
+ * @return The magnitude of the input.
+ */
+fn absI(x: int) -> int = if x < 0 => -x else x
+
+/**
+ * @brief Compute the absolute value.
+ *
+ * @param x The input value.
+ * @return The magnitude of the input.
+ */
+fn absF(x: f64) -> f64 = if x < 0.0 => -x else x
+
+/**
+ * @brief Select the smaller value.
+ *
+ * @param a The first operand.
+ * @param b The second operand.
+ * @return The lesser of the two operands.
+ */
+fn minI(a: int, b: int) -> int = if a < b => a else b
+
+/**
+ * @brief Select the larger value.
+ *
+ * @param a The first operand.
+ * @param b The second operand.
+ * @return The greater of the two operands.
+ */
+fn maxI(a: int, b: int) -> int = if a > b => a else b
+
+/**
+ * @brief Select the smaller value.
+ *
+ * @param a The first operand.
+ * @param b The second operand.
+ * @return The lesser of the two operands.
+ */
+fn minF(a: f64, b: f64) -> f64 = if a < b => a else b
+
+/**
+ * @brief Select the larger value.
+ *
+ * @param a The first operand.
+ * @param b The second operand.
+ * @return The greater of the two operands.
+ */
+fn maxF(a: f64, b: f64) -> f64 = if a > b => a else b
+
+/**
+ * @brief Limit a value to an inclusive interval.
+ *
+ * @param x The input value.
+ * @param lo The lower bound.
+ * @param hi The upper bound.
+ * @return The input constrained to the supplied bounds.
+ */
+fn clampI(x: int, lo: int, hi: int) -> int = if x < lo => lo else if x > hi => hi else x
+
+/**
+ * @brief Limit a value to an inclusive interval.
+ *
+ * @param x The input value.
+ * @param lo The lower bound.
+ * @param hi The upper bound.
+ * @return The input constrained to the supplied bounds.
+ */
+fn clampF(x: f64, lo: f64, hi: f64) -> f64 = if x < lo => lo else if x > hi => hi else x
+
+/**
+ * @brief Round toward negative infinity.
+ *
+ * @param x The input value.
+ * @return The largest integer less than or equal to the input.
+ */
+fn floor(x: f64) -> f64 = MathAPI.floord(x)
+
+/**
+ * @brief Round toward positive infinity.
+ *
+ * @param x The input value.
+ * @return The smallest integer greater than or equal to the input.
+ */
+fn ceil(x: f64) -> f64 = MathAPI.ceild(x)
+
+/**
+ * @brief Round to the nearest integer.
+ *
+ * @param x The input value.
+ * @return The rounded value.
+ */
+fn round(x: f64) -> f64 = MathAPI.roundd(x)
+/**
+ * @brief Remove the fractional part.
+ *
+ * @param x The input value.
+ * @return The value rounded toward zero.
+ */
+fn trunc(x: f64) -> f64 = if x < 0.0 => MathAPI.ceild(x) else MathAPI.floord(x)
+
+/**
+ * @brief Compute the principal square root.
+ *
+ * @param x The input value.
+ * @return The nonnegative root or NaN for negative input.
+ */
+fn sqrt(x: f64) -> f64 = MathAPI.sqrtd(x)
+
+/**
+ * @brief Raise a number to a power.
+ *
+ * @param base The base to raise.
+ * @param exp The exponent.
+ * @return The base raised to the exponent.
+ */
+fn pow(base: f64, exp: f64) -> f64 = MathAPI.powd(base, exp)
+
+/**
+ * @brief Compute the natural exponential.
+ *
+ * @param x The input value.
+ * @return Euler's number raised to the input power.
+ */
+fn exp(x: f64) -> f64 = MathAPI.expd(x)
+
+/**
+ * @brief Compute the natural logarithm.
+ *
+ * @param x The input value.
+ * @return The logarithm to base e.
+ */
+fn log(x: f64) -> f64 = MathAPI.logd(x)
+
+/**
+ * @brief Compute the binary logarithm.
+ *
+ * @param x The input value.
+ * @return The logarithm to base two.
+ */
+fn log2(x: f64) -> f64 = MathAPI.log2d(x)
+
+/**
+ * @brief Compute the decimal logarithm.
+ *
+ * @param x The input value.
+ * @return The logarithm to base ten.
+ */
+fn log10(x: f64) -> f64 = MathAPI.log10d(x)
+
+/**
+ * @brief Compute the sine of an angle in radians.
+ *
+ * @param x The input value.
+ * @return The sine of the input angle.
+ */
+fn sin(x: f64) -> f64 = MathAPI.sind(x)
+
+/**
+ * @brief Compute the cosine of an angle in radians.
+ *
+ * @param x The input value.
+ * @return The cosine of the input angle.
+ */
+fn cos(x: f64) -> f64 = MathAPI.cosd(x)
+
+/**
+ * @brief Compute the tangent of an angle in radians.
+ *
+ * @param x The input value.
+ * @return The tangent of the input angle.
+ */
+fn tan(x: f64) -> f64 = MathAPI.tand(x)
+
+/**
+ * @brief Determine the angle from Cartesian coordinates.
+ *
+ * @param y The vertical coordinate.
+ * @param x The horizontal coordinate.
+ * @return The signed angle in radians from the positive x-axis.
+ */
+fn atan2(y: f64, x: f64) -> f64 = MathAPI.atan2d(y, x)
+
+/**
+ * @brief Test for a NaN value.
+ *
+ * @param x The input value.
+ * @return True if the input is NaN.
+ */
+fn isNaN(x: f64) -> bool = MathAPI.isnand(x)
+
+/**
+ * @brief Test for either infinity.
+ *
+ * @param x The input value.
+ * @return True for positive or negative infinity.
+ */
+fn isInf(x: f64) -> bool = MathAPI.isinfd(x)
+
+/**
+ * @brief Check whether a floating-point value is finite.
+ *
+ * @param x The value to classify.
+ * @return False for NaN and either infinity.
+ */
+fn isFinite(x: f64) -> bool = MathAPI.isfinited(x)

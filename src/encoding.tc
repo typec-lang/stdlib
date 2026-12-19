@@ -1,0 +1,330 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file encoding.tc
+ * @brief Base64, hexadecimal and URL encoding and decoding.
+ */
+
+from std.common import Result
+
+/**
+ * @brief Digit alphabet for hexadecimal output.
+ */
+let const HEX_DIGITS: string = "0123456789abcdef"
+
+/**
+ * @brief Standard Base64 alphabet.
+ */
+let const B64_STD: string =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+/**
+ * @brief URL-safe Base64 alphabet.
+ */
+let const B64_URL: string =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+local fn charOf(alphabet: string, i: uint) -> string =
+    alphabet.substring(i, i + 1u)
+
+local fn indexIn(alphabet: string, c: string) -> uint = alphabet.indexOf(c)
+
+local fn notFound(idx: uint) -> bool = idx == (0u - 1u)
+
+local fn nibbleHex(n: uint) -> string = charOf(HEX_DIGITS, n)
+
+local fn hexDigit(b: uint) -> uint {
+    if b >= 48u && b <= 57u { return b - 48u }
+    if b >= 65u && b <= 70u { return b - 55u }
+    if b >= 97u && b <= 102u { return b - 87u }
+    return 16u
+}
+
+/**
+ * @brief Convert between byte arrays and Base64 text.
+ *
+ * @details Decoders accept padded and unpadded input. Incomplete groups,
+ * misplaced padding and nonzero unused bits are errors.
+ */
+namespace base64 {
+    // Core encoder: 3 input bytes -> 4 output chars (6 bits each). `pad`
+    // controls whether the final group is padded to a multiple of 4 with '='.
+    local fn encodeWith(data: byte[], alphabet: string, pad: bool) -> string {
+        let parts: string[] = []
+        let n = data.length
+        let i = 0u
+
+        while i + 3u <= n {
+            let b0 = data[i] as uint
+            let b1 = data[i + 1u] as uint
+            let b2 = data[i + 2u] as uint
+
+            parts.push(charOf(alphabet, (b0 >> 2u) & 0x3Fu))
+            parts.push(charOf(alphabet, ((b0 << 4u) | (b1 >> 4u)) & 0x3Fu))
+            parts.push(charOf(alphabet, ((b1 << 2u) | (b2 >> 6u)) & 0x3Fu))
+            parts.push(charOf(alphabet, b2 & 0x3Fu))
+            i = i + 3u
+        }
+
+        let rem = n - i
+        if rem == 1u {
+            let b0 = data[i] as uint
+            parts.push(charOf(alphabet, (b0 >> 2u) & 0x3Fu))
+            parts.push(charOf(alphabet, (b0 << 4u) & 0x3Fu))
+            if pad {
+                parts.push("=")
+                parts.push("=")
+            }
+        } else if rem == 2u {
+            let b0 = data[i] as uint
+            let b1 = data[i + 1u] as uint
+            parts.push(charOf(alphabet, (b0 >> 2u) & 0x3Fu))
+            parts.push(charOf(alphabet, ((b0 << 4u) | (b1 >> 4u)) & 0x3Fu))
+            parts.push(charOf(alphabet, (b1 << 2u) & 0x3Fu))
+            if pad {
+                parts.push("=")
+            }
+        }
+
+        return "".join(parts)
+    }
+
+    local fn decodeWith(s: string, alphabet: string) -> Result<byte[], string> {
+        let out: byte[] = []
+        let acc = 0u          // bit accumulator
+        let bits = 0u         // number of valid bits currently in `acc`
+        let len = s.length()
+
+        let i = 0u
+        while i < len {
+            let c = s.substring(i, i + 1u)
+            i = i + 1u
+
+            if c == "=" {
+                let padding = len - i + 1u
+                if len % 4u != 0u || padding > 2u || (padding == 2u && !s.endsWith("==")) {
+                    return Result.Err("invalid base64 padding")
+                }
+                break
+            }
+
+            let v = indexIn(alphabet, c)
+            if notFound(v) {
+                return Result.Err("invalid base64 character: '" + c + "'")
+            }
+
+            acc = (acc << 6u) | v
+            bits = bits + 6u
+            if bits >= 8u {
+                bits = bits - 8u
+                out.push(((acc >> bits) & 0xFFu) as byte)
+            }
+        }
+
+        if bits == 6u || (acc & ((1u << bits) - 1u)) != 0u {
+            return Result.Err("invalid base64 tail")
+        }
+        return Result.Ok(out)
+    }
+
+    /**
+     * @brief Encode bytes with the standard Base64 alphabet.
+     *
+     * @param data The input data.
+     * @return Base64 text with padding.
+     */
+    fn encode(data: byte[]) -> string = base64.encodeWith(data, B64_STD, true)
+
+    /**
+     * @brief Decode standard Base64 text.
+     *
+     * @param s The input string.
+     * @return The decoded bytes or an error description.
+     */
+    fn decode(s: string) -> Result<byte[], string> =
+        base64.decodeWith(s, B64_STD)
+
+    /**
+     * @brief Encode bytes with the URL-safe Base64 alphabet.
+     *
+     * @param data The input data.
+     * @return URL-safe Base64 text.
+     */
+    fn encodeUrl(data: byte[]) -> string =
+        base64.encodeWith(data, B64_URL, false)
+
+    /**
+     * @brief Decode URL-safe Base64 text.
+     *
+     * @param s The input string.
+     * @return The decoded bytes or an error description.
+     */
+    fn decodeUrl(s: string) -> Result<byte[], string> =
+        base64.decodeWith(s, B64_URL)
+}
+
+/**
+ * @brief Convert between byte arrays and hexadecimal text.
+ */
+namespace hex {
+    /**
+     * @brief Render bytes as pairs of hexadecimal digits.
+     *
+     * @param data The input data.
+     * @return Two hexadecimal digits per input byte.
+     */
+    fn encode(data: byte[]) -> string {
+        let parts: string[] = []
+        let n = data.length
+        foreach i in 0u, n {
+            let b = data[i] as uint
+            parts.push(nibbleHex((b >> 4u) & 0xFu))
+            parts.push(nibbleHex(b & 0xFu))
+        }
+        return "".join(parts)
+    }
+
+    /**
+     * @brief Decode pairs of hexadecimal digits.
+     *
+     * @param s The input string.
+     * @return The bytes or an error for an odd length or invalid digit.
+     */
+    fn decode(s: string) -> Result<byte[], string> {
+        let len = s.length()
+        if (len % 2u) != 0u {
+            return Result.Err("hex string has odd length")
+        }
+
+        let out: byte[] = []
+        let i = 0u
+        while i < len {
+            let hi = hexDigit(s.charCodeAt(i))
+            let lo = hexDigit(s.charCodeAt(i + 1u))
+            if hi > 15u || lo > 15u {
+                return Result.Err("invalid hex character at index " + i)
+            }
+            out.push(((hi << 4u) | lo) as byte)
+            i = i + 2u
+        }
+        return Result.Ok(out)
+    }
+}
+
+/**
+ * @brief Percent encoding for URL paths and individual components.
+ */
+namespace url {
+    // Unreserved set (RFC 3986 §2.3): A-Z a-z 0-9 - _ . ~ — never encoded.
+    local fn isUnreserved(c: uint) -> bool {
+        let isUpper = c >= 65u && c <= 90u     // A-Z
+        let isLower = c >= 97u && c <= 122u    // a-z
+        let isDigit = c >= 48u && c <= 57u     // 0-9
+        let isMark = c == 45u || c == 95u || c == 46u || c == 126u  // - _ . ~
+        return isUpper || isLower || isDigit || isMark
+    }
+
+    // For `encode` (path-style), these sub-delim / reserved chars are left as
+    // literals; `encodeComponent` encodes them too.
+    local fn isPathSafe(c: uint) -> bool {
+        // / ? & = : @ + $ , ; ! * ' ( )
+        return c == 47u || c == 63u || c == 38u || c == 61u || c == 58u
+            || c == 64u || c == 43u || c == 36u || c == 44u || c == 59u
+            || c == 33u || c == 42u || c == 39u || c == 40u || c == 41u
+    }
+
+    // %XX for a single byte (uppercase hex, per RFC 3986 §2.1).
+    local fn percentByte(b: uint) -> string {
+        let hi = HEX_DIGITS.substring((b >> 4u) & 0xFu, ((b >> 4u) & 0xFu) + 1u)
+        let lo = HEX_DIGITS.substring(b & 0xFu, (b & 0xFu) + 1u)
+        return "%" + hi.toUpperCase() + lo.toUpperCase()
+    }
+
+    /**
+     * @brief Printable ASCII characters indexed relative to space.
+     */
+    let const ASCII_PRINTABLE: string =
+        " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+
+    // Shared encoder. Iterates the input by codepoint: unreserved (and, for
+    // path-style `encode`, reserved path) characters pass through verbatim;
+    // everything else is replaced by the percent-encoding of its UTF-8 bytes.
+    local fn encodeWith(s: string, keepPathSafe: bool) -> string {
+        let parts: string[] = []
+        let n = s.length()
+        let i = 0u
+        while i < n {
+            let cp = s.charCodeAt(i)
+            let ch = s.substring(i, i + 1u)
+            if url.isUnreserved(cp) || (keepPathSafe && url.isPathSafe(cp)) {
+                // ASCII single-byte character — pass through unchanged.
+                parts.push(ch)
+            } else {
+                // Percent-encode every UTF-8 byte of this character.
+                let raw = ch.bytes()
+                let m = raw.length
+                foreach j in 0u, m {
+                    parts.push(url.percentByte(raw[j] as uint))
+                }
+            }
+            i = i + 1u
+        }
+        return "".join(parts)
+    }
+
+    /**
+     * @brief Percent-encode text while preserving path separators.
+     *
+     * @param s The input string.
+     * @return The encoded path.
+     */
+    fn encode(s: string) -> string = url.encodeWith(s, true)
+
+    /**
+     * @brief Percent-encode a single URL component.
+     *
+     * @param s The input string.
+     * @return Text with reserved separators escaped.
+     */
+    fn encodeComponent(s: string) -> string = url.encodeWith(s, false)
+
+    /**
+     * @brief Decode percent escapes as UTF-8, treating plus as a space.
+     *
+     * @param s The encoded text. Use %2B for a literal plus.
+     * @return The decoded text or an error for malformed escapes or invalid UTF-8.
+     */
+    fn decode(s: string) -> Result<string, string> {
+        if !s.contains("%") && !s.contains("+") { return Result.Ok(s) }
+        let raw = s.bytes()
+        let i = 0u
+        let n = 0u
+        while i < raw.length {
+            let b = raw[i] as uint
+            if b == 37u {
+                if i + 2u >= raw.length {
+                    return Result.Err("truncated percent-escape at byte " + i)
+                }
+                let hi = hexDigit(raw[i + 1u] as uint)
+                let lo = hexDigit(raw[i + 2u] as uint)
+                if hi > 15u || lo > 15u {
+                    return Result.Err("invalid percent-escape at byte " + i)
+                }
+                b = (hi << 4u) | lo
+                i = i + 2u
+            } else if b == 43u {
+                b = 32u
+            }
+            raw[n] = b as byte
+            n = n + 1u
+            i = i + 1u
+        }
+        raw.resize(n)
+        let decoded = string.validate(raw)
+        if decoded == null { return Result.Err("invalid UTF-8 in URL") }
+        return Result.Ok(decoded)
+    }
+}

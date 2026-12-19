@@ -1,0 +1,93 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file time_test.tc
+ * @brief Calendar conversion, duration units and timer delivery.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std.time import time, Instant, NANOS_PER_MILLI, NANOS_PER_SEC, MILLIS_PER_SEC, SECS_PER_MIN, SECS_PER_HOUR, SECS_PER_DAY, fromMillis, fromSecs, millis, secs, elapsed, elapsedMonotonic, isValidTimezone, loadTimezone, toDateTimeUTC, toDateTimeLocal, fromDateTimeLocal, diffDays, formatISO8601, parseISO8601
+from std.timer import after, every, afterChan, tickChan, timeout, TICK
+from std.common import unwrap, isErr, unwrapOpt, isNone
+from std.concurrent.primitives import ChannelStatus
+
+fn clocks(mut t: TestUnit) {
+    t.assertEq(NANOS_PER_MILLI * MILLIS_PER_SEC, NANOS_PER_SEC)
+    t.assertEq(SECS_PER_HOUR, 60u * SECS_PER_MIN)
+    t.assertEq(SECS_PER_DAY, 24u * SECS_PER_HOUR)
+    t.assertEq(secs(fromMillis(1250u)), 1.25)
+    t.assertEq(millis(fromSecs(3u)), 3000u)
+    let start = time.monotonic()
+    time.sleep(fromMillis(1u))
+    t.assertTrue(elapsedMonotonic(start).nanos > 0u)
+    let future: Instant = {nanos: 0xFFFFFFFFFFFFFFFFu}
+    t.assertEq(elapsed(future).nanos, 0u)
+    t.assertEq(elapsedMonotonic(future).nanos, 0u)
+    t.assertTrue(time.now().nanos > NANOS_PER_SEC)
+}
+
+fn calendar(mut t: TestUnit) {
+    let stamp = "2024-02-29T12:34:56Z"
+    let instant = unwrap(parseISO8601(stamp))
+    t.assertEq(formatISO8601(instant), stamp)
+    t.assertTrue(isErr(parseISO8601("yesterday")))
+    let tomorrow = unwrap(parseISO8601("2024-03-01T12:34:56Z"))
+    t.assertEq(diffDays(instant, tomorrow), 1)
+    let utc = toDateTimeUTC(instant)
+    t.assertEq(utc.year, 2024)
+    t.assertEq(utc.day, 29u)
+    t.assertTrue(isValidTimezone("Europe/Berlin"))
+    t.assertFalse(isValidTimezone("No/Such_Zone"))
+    t.assertTrue(loadTimezone("No/Such_Zone") == null)
+    let zone = loadTimezone("Europe/Berlin")!
+    let (dt, offset) = toDateTimeLocal(instant, zone)
+    t.assertEq(offset, 3600)
+    t.assertEq(dt.hour, 13u)
+    t.assertEq(unwrap(fromDateTimeLocal(dt, zone)).nanos, instant.nanos)
+}
+
+fn timers(mut t: TestUnit) {
+    let d = fromMillis(1u)
+    let (once, status) = afterChan(d).recv()
+    if status != ChannelStatus.Ok { throw "missing one-shot tick" }
+    t.assertEq(once, TICK)
+    let stream = tickChan(d)
+    let (first, firstStatus) = stream.recv()
+    if firstStatus != ChannelStatus.Ok { throw "missing first" }
+    let (second, secondStatus) = stream.recv()
+    if secondStatus != ChannelStatus.Ok { throw "missing second" }
+    stream.close()
+    t.assertEq(first, 1u)
+    t.assertEq(second, 2u)
+    let ch = channel<int>(2u)
+    let tx = ch.getSender()
+    let one = after(d, fn() { tx.send(7) })
+    let (value, valueStatus) = ch.recv()
+    if valueStatus != ChannelStatus.Ok { throw "missing value" }
+    t.assertEq(value, 7)
+    one.cancel()
+    let repeat = every(d, fn() { tx.send(8) })
+    t.assertTrue(repeat.isActive())
+    let (next, nextStatus) = ch.recv()
+    if nextStatus != ChannelStatus.Ok { throw "missing next" }
+    repeat.cancel()
+    repeat.cancel()
+    ch.close()
+    t.assertFalse(repeat.isActive())
+    t.assertEq(next, 8)
+    t.assertEq(unwrapOpt(timeout(fromMillis(200u), fn() -> int = 42)), 42)
+    t.assertTrue(isNone(timeout(d, fn() -> int {
+        time.sleep(fromMillis(50u))
+        return 1
+    })))
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("clocks", "Time sources", clocks)
+    let unit1 = new TestUnit("calendar", "Leap day and timezone conversion", calendar)
+    let unit2 = new TestUnit("timers", "Delivery and cancellation", timers)
+    let suite = new UnitSet("std.time", "", [unit0, unit1, unit2])
+    return suite.run()
+}

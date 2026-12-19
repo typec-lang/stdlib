@@ -1,0 +1,514 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file common.tc
+ * @brief Optional values and recoverable errors.
+ *
+ * @details Choose the type that describes what the caller needs.
+ *
+ * - @ref Result carries a value on success and an error on failure.
+ * - @ref Option represents a value that may be absent.
+ * - @ref Status reports success or failure without a success value.
+ */
+
+/**
+ * @brief The outcome of an operation that can fail.
+ *
+ * @details Match on `Ok(value)` to use the result or `Err(error)` to handle
+ * the failure. Use @ref Status when success carries no value.
+ *
+ * @tparam T The value type on success.
+ * @tparam E The error type on failure.
+ * @see unwrapOr
+ * @see okOr
+ */
+type Result<T, E> = variant {
+    /**
+     * @brief Carries the value returned on success.
+     * @param value The value to store.
+     */
+    Ok(value: T),
+    /**
+     * @brief Carries the error that explains the failure.
+     * @param error The error to store.
+     */
+    Err(error: E)
+}
+
+/**
+ * @brief A value that may be absent.
+ *
+ * @details Use `Some(value)` for a present value and `None()` for absence.
+ * For example, an empty string is still a value.
+ *
+ * @tparam T The type of the contained value.
+ * @see fromNullable
+ * @see toNullable
+ */
+type Option<T> = variant {
+    /**
+     * @brief Wraps a present value.
+     * @param value The value to store.
+     */
+    Some(value: T),
+    /**
+     * @brief Indicates that no value is present.
+     */
+    None()
+}
+
+/**
+ * @brief The outcome of an operation with no success value.
+ *
+ * @details Creating a directory, for example, can succeed with `Done()`
+ * or report a failure with `Failed(error)`.
+ *
+ * @tparam E The error type on failure.
+ * @see expectDone
+ * @see statusError
+ */
+type Status<E> = variant {
+    /**
+     * @brief Indicates success.
+     */
+    Done(),
+    /**
+     * @brief Carries the error from a failed operation.
+     * @param error The error to store.
+     */
+    Failed(error: E)
+}
+
+/**
+ * @brief Checks whether an operation succeeded.
+ *
+ * @tparam T The type of the contained value.
+ * @tparam E The error type.
+ * @param r The result to inspect.
+ * @return @c true for `Ok`, @c false for `Err`.
+ *
+ * @see isErr
+ */
+fn isOk<T, E>(r: Result<T, E>) -> bool = r is Result.Ok
+
+/**
+ * @brief Checks whether an operation failed.
+ *
+ * @tparam T The type of the contained value.
+ * @tparam E The error type.
+ * @param r The result to inspect.
+ * @return @c true for `Err`, @c false for `Ok`.
+ *
+ * @see isOk
+ */
+fn isErr<T, E>(r: Result<T, E>) -> bool = r is Result.Err
+
+/**
+ * @brief Extracts the success value.
+ *
+ * @tparam T The type of the contained value.
+ * @tparam E The error type.
+ * @param r The result to inspect.
+ * @return The value carried by `Ok`.
+ * @throws If @p r is @c Result.Err.
+ *
+ * @warning The thrown message discards the original error. Match on @p r to inspect it.
+ *
+ * @see unwrapOr
+ */
+fn unwrap<T, E>(*r: Result<T, E>) -> T {
+    return match r {
+        Result.Ok(value) => value,
+        Result.Err(_) => throw "called unwrap on a Result.Err value"
+    }
+}
+
+/**
+ * @brief Extracts the success value or uses a default.
+ *
+ * @tparam T The type of the contained value.
+ * @tparam E The error type.
+ * @param r The result to inspect.
+ * @param fallback The default value to use on failure.
+ * @return The value carried by `Ok`, or @p fallback on error.
+ *
+ * @code
+ * from std.common import unwrapOr
+ * from std.text import parseInt
+ *
+ * fn main() -> int {
+ *     let count = unwrapOr(parseInt("unknown"), 3)
+ *     return count - 3
+ * }
+ * @endcode
+ *
+ * @see unwrap
+ */
+fn unwrapOr<T, E>(*r: Result<T, E>, *fallback: T) -> T {
+    return match r {
+        Result.Ok(value) => value,
+        Result.Err(_) => fallback
+    }
+}
+
+/**
+ * @brief Converts a result to an option, discarding any error.
+ *
+ * @tparam T The type of the contained value.
+ * @tparam E The error type.
+ * @param r The result to inspect.
+ * @return `Some(value)` on success or `None()` on failure.
+ *
+ * @note Use @ref unwrapOr instead if you need a default value.
+ *
+ * @see Option
+ */
+fn okOr<T, E>(*r: Result<T, E>) -> Option<T> {
+    return match r {
+        Result.Ok(value) => Option.Some(value),
+        Result.Err(_) => Option.None()
+    }
+}
+
+/**
+ * @brief Checks whether a value is present.
+ *
+ * @tparam T The type of the contained value.
+ * @param o The option to inspect.
+ * @return @c true for `Some`, @c false for `None`.
+ *
+ * @see isNone
+ */
+fn isSome<T>(o: Option<T>) -> bool = o is Option.Some
+
+/**
+ * @brief Checks whether a value is absent.
+ *
+ * @tparam T The type of the contained value.
+ * @param o The option to inspect.
+ * @return @c true for `None`, @c false for `Some`.
+ *
+ * @see isSome
+ */
+fn isNone<T>(o: Option<T>) -> bool = o is Option.None
+
+/**
+ * @brief Extracts the contained value.
+ *
+ * @tparam T The type of the contained value.
+ * @param o The option to inspect.
+ * @return The value carried by `Some`.
+ * @throws If @p o is @c Option.None.
+ *
+ * @see unwrapOptOr
+ */
+fn unwrapOpt<T>(*o: Option<T>) -> T {
+    return match o {
+        Option.Some(value) => value,
+        Option.None() => throw "called unwrapOpt on an Option.None value"
+    }
+}
+
+/**
+ * @brief Extracts the contained value or uses a default.
+ *
+ * @tparam T The type of the contained value.
+ * @param o The option to inspect.
+ * @param fallback The default value to use when empty.
+ * @return The value carried by `Some`, or @p fallback for `None`.
+ *
+ * @see unwrapOpt
+ */
+fn unwrapOptOr<T>(*o: Option<T>, *fallback: T) -> T {
+    return match o {
+        Option.Some(value) => value,
+        Option.None() => fallback
+    }
+}
+
+/**
+ * @brief Converts a nullable value to an option.
+ *
+ * @tparam T The type of the contained value.
+ * @param x The nullable value to convert.
+ * @return `None()` for `null`, otherwise `Some(x)`.
+ *
+ * @see toNullable
+ */
+fn fromNullable<T>(*x: T?) -> Option<T> {
+    if x == null {
+        return Option.None()
+    }
+    return Option.Some(x!)
+}
+
+/**
+ * @brief Converts an option to a nullable value.
+ *
+ * @tparam T The type of the contained value.
+ * @param o The option to inspect.
+ * @return The contained value or `null` for `None`.
+ *
+ * @see fromNullable
+ */
+fn toNullable<T>(*o: Option<T>) -> T? {
+    return match o {
+        Option.Some(value) => value,
+        Option.None() => null
+    }
+}
+
+/**
+ * @brief Checks whether an operation completed successfully.
+ *
+ * @tparam E The error type.
+ * @param s The operation status.
+ * @return @c true for `Done`, @c false for `Failed`.
+ *
+ * @see isFailed
+ */
+fn isDone<E>(s: Status<E>) -> bool = s is Status.Done
+
+/**
+ * @brief Checks whether an operation failed.
+ *
+ * @tparam E The error type.
+ * @param s The operation status.
+ * @return @c true for `Failed`, @c false for `Done`.
+ *
+ * @see isDone
+ */
+fn isFailed<E>(s: Status<E>) -> bool = s is Status.Failed
+
+/**
+ * @brief Requires the operation to have succeeded.
+ *
+ * @tparam E The error type.
+ * @param s The operation status.
+ * @throws If @p s is @c Status.Failed.
+ *
+ * @see statusError
+ */
+fn expectDone<E>(s: Status<E>) -> void {
+    match s {
+        Status.Done() { }
+        Status.Failed(_) { throw "called expectDone on a Status.Failed value" }
+    }
+}
+
+/**
+ * @brief Extracts the error from a failed operation.
+ *
+ * @tparam E The error type.
+ * @param s The operation status.
+ * @return `Some(error)` on failure or `None()` on success.
+ *
+ * @see expectDone
+ */
+fn statusError<E>(*s: Status<E>) -> Option<E> {
+    return match s {
+        Status.Done() => Option.None(),
+        Status.Failed(error) => Option.Some(error)
+    }
+}
+
+/**
+ * @brief Recover from errors or chain operations that return @ref Result.
+ */
+namespace result {
+    /**
+     * @brief Extract the value or throw a custom message.
+     *
+     * @tparam T The success value type.
+     * @tparam E The error type.
+     * @param r The result to inspect.
+     * @param message The message to throw if @p r contains an error.
+     * @return The value carried by `Result.Ok`.
+     * @throws The supplied message if @p r contains an error.
+     *
+     * @see unwrap
+     */
+    fn expect<T, E>(*r: Result<T, E>, message: string) -> T {
+        return match r {
+            Result.Ok(value) => value,
+            Result.Err(_) => throw message
+        }
+    }
+
+    /**
+     * @brief Check whether the result contains a value that satisfies a predicate.
+     *
+     * @tparam T The success value type.
+     * @tparam E The error type.
+     * @param r The result to inspect.
+     * @param predicate Called once for `Result.Ok` and skipped otherwise.
+     * @return The predicate's result, or `false` if @p r contains an error.
+     */
+    fn isOkAnd<T, E>(r: Result<T, E>, predicate: fn(value: T) -> bool) -> bool {
+        return match r {
+            Result.Ok(value) => predicate(value),
+            Result.Err(_) => false
+        }
+    }
+
+    /**
+     * @brief Compute a fallback only when the operation fails.
+     *
+     * @tparam T The success value type.
+     * @tparam E The error type.
+     * @param r The result to inspect.
+     * @param recover Called once with the error on failure.
+     * @return The success value or the value produced by @p recover.
+     *
+     * @see unwrapOr
+     */
+    fn unwrapOrElse<T, E>(*r: Result<T, E>, recover: fn(*error: E) -> T) -> T {
+        return match r {
+            Result.Ok(value) => value,
+            Result.Err(error) => recover(error)
+        }
+    }
+
+    /**
+     * @brief Convert an error to another type while preserving success.
+     *
+     * @tparam T The success value type.
+     * @tparam E The original error type.
+     * @tparam F The new error type.
+     * @param r The result to transform.
+     * @param convert Called once with the error on failure.
+     * @return The original value in `Ok` or the converted error in `Err`.
+     */
+    fn mapErr<T, E, F>(*r: Result<T, E>, convert: fn(*error: E) -> F) -> Result<T, F> {
+        return match r {
+            Result.Ok(_) => r,
+            Result.Err(error) => Result.Err(convert(error))
+        }
+    }
+
+    /**
+     * @brief Run a second fallible operation only if the first succeeded.
+     *
+     * @tparam T The first success value type.
+     * @tparam U The second success value type.
+     * @tparam E The error type shared by both operations.
+     * @param r The first result.
+     * @param next Called once with the success value.
+     * @return The result of @p next or the first error.
+     */
+    fn andThen<T, U, E>(*r: Result<T, E>, next: fn(*value: T) -> Result<U, E>) -> Result<U, E> {
+        return match r {
+            Result.Ok(value) => next(value),
+            Result.Err(_) => r
+        }
+    }
+}
+
+/**
+ * @brief Combine optional lookups or supply a value or error on absence.
+ */
+namespace option {
+    /**
+     * @brief Extract the value or throw a custom message.
+     *
+     * @tparam T The contained value type.
+     * @param o The option to inspect.
+     * @param message The message to throw if @p o is empty.
+     * @return The value carried by `Option.Some`.
+     * @throws The supplied message if @p o is empty.
+     *
+     * @see unwrapOpt
+     */
+    fn expect<T>(*o: Option<T>, message: string) -> T {
+        return match o {
+            Option.Some(value) => value,
+            Option.None() => throw message
+        }
+    }
+
+    /**
+     * @brief Check whether the option contains a value that satisfies a predicate.
+     *
+     * @tparam T The contained value type.
+     * @param o The option to inspect.
+     * @param predicate Called once for `Option.Some` and skipped otherwise.
+     * @return The predicate's result, or `false` if @p o is empty.
+     */
+    fn isSomeAnd<T>(o: Option<T>, predicate: fn(value: T) -> bool) -> bool {
+        return match o {
+            Option.Some(value) => predicate(value),
+            Option.None() => false
+        }
+    }
+
+    /**
+     * @brief Try another optional lookup only when the first is empty.
+     *
+     * @tparam T The contained value type.
+     * @param o The first lookup's result.
+     * @param fallback Called once for `None`. The second lookup may also return `None`.
+     * @return The original option when present, otherwise the result of @p fallback.
+     *
+     * @see option.unwrapOrElse
+     */
+    fn orElse<T>(*o: Option<T>, fallback: fn() -> Option<T>) -> Option<T> {
+        return match o {
+            Option.Some(_) => o,
+            Option.None() => fallback()
+        }
+    }
+
+    /**
+     * @brief Compute a fallback only when the option is empty.
+     *
+     * @tparam T The contained value type.
+     * @param o The option to inspect.
+     * @param fallback Called once for `None` and skipped for `Some`.
+     * @return The contained value or the value produced by @p fallback.
+     *
+     * @see unwrapOptOr
+     */
+    fn unwrapOrElse<T>(*o: Option<T>, fallback: fn() -> T) -> T {
+        return match o {
+            Option.Some(value) => value,
+            Option.None() => fallback()
+        }
+    }
+
+    /**
+     * @brief Chain two optional lookups without nesting their options.
+     *
+     * @tparam T The first value type.
+     * @tparam U The second value type.
+     * @param o The first lookup's result.
+     * @param next Called once if @p o contains a value.
+     * @return The option produced by @p next or `None()` if @p o is empty.
+     */
+    fn andThen<T, U>(*o: Option<T>, next: fn(*value: T) -> Option<U>) -> Option<U> {
+        return match o {
+            Option.Some(value) => next(value),
+            Option.None() => o
+        }
+    }
+
+    /**
+     * @brief Treat a missing value as a recoverable error.
+     *
+     * @tparam T The contained value type.
+     * @tparam E The error type.
+     * @param o The option to convert.
+     * @param makeError Called once only if @p o is empty.
+     * @return `Ok(value)` when present or `Err` with the generated error.
+     *
+     * @see okOr
+     */
+    fn toResult<T, E>(*o: Option<T>, makeError: fn() -> E) -> Result<T, E> {
+        return match o {
+            Option.Some(value) => Result.Ok(value),
+            Option.None() => Result.Err(makeError())
+        }
+    }
+}

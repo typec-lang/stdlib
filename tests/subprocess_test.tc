@@ -1,0 +1,65 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file subprocess_test.tc
+ * @brief Exit codes, environment overrides and child process pipes.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std.subprocess.subprocess import Command, PIPE_STDIN, PIPE_STDOUT, PIPE_STDERR
+from std.common import unwrap, expectDone, isErr
+from std.sys import sys
+from std.os import os
+
+fn commands(mut t: TestUnit) {
+    t.assertTrue(isErr(new Command("typec_missing_executable_8351").start()))
+    if sys.platform() == "windows" {
+        let win = unwrap(new Command("cmd.exe").args(["/c", "exit", "7"]).run())
+        t.assertEq(win.code, 7)
+        return
+    }
+    let status = unwrap(new Command("/bin/sh").arg("-c").arg("exit 7").run())
+    t.assertEq(status.code, 7)
+    t.assertFalse(status.signaled)
+    let cmd = new Command("/bin/sh")
+    cmd.args(["-c", "printf %s \"$TEST_VALUE\"; printf bad >&2"]).envVar("TEST_VALUE", "hello").cwd(os.cwd())
+    let output = unwrap(cmd.output())
+    t.assertEq(output.status.code, 0)
+    t.assertEq(string(output.stdout), "hello")
+    t.assertEq(string(output.stderr), "bad")
+}
+
+fn pipes(mut t: TestUnit) {
+    if sys.platform() == "windows" { return }
+    let cmd = new Command("/bin/cat")
+    cmd.pipeFlags = PIPE_STDIN | PIPE_STDOUT | PIPE_STDERR
+    let child = unwrap(cmd.start())
+    t.assertTrue(child.tryWait() == null)
+    t.assertTrue(child.pid() > 0u)
+    t.assertEq(unwrap(child.writeStdin("test".bytes())), 4u)
+    expectDone(child.closeStdin())
+    let buf = new byte[](4u, 0)
+    t.assertEq(unwrap(child.readStdout(buf, 4u)), 4u)
+    t.assertEq(string(buf), "test")
+    t.assertEq(unwrap(child.readStderr(buf, 4u)), 0u)
+    t.assertEq(unwrap(child.wait()).code, 0)
+    t.assertEq(child.tryWait()!.code, 0)
+    let polite = unwrap(new Command("/bin/sleep").arg("10").start())
+    expectDone(polite.terminate())
+    t.assertTrue(unwrap(polite.wait()).signaled)
+    let sleeper = unwrap(new Command("/bin/sleep").arg("10").start())
+    expectDone(sleeper.kill(15))
+    t.assertTrue(unwrap(sleeper.wait()).signaled)
+    let another = unwrap(new Command("/bin/sleep").arg("10").start())
+    another.close()
+    t.assertTrue(unwrap(another.wait()).signaled)
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("commands", "Collect status and separate streams", commands)
+    let unit1 = new TestUnit("pipes", "Write, read and terminate owned children", pipes)
+    let suite = new UnitSet("std.subprocess", "", [unit0, unit1])
+    return suite.run()
+}

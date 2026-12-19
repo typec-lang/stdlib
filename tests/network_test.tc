@@ -1,0 +1,79 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file network_test.tc
+ * @brief IPv4 parsing and local TCP and UDP transfers.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std.net.net import ANY_ADDR, parseIPv4, ipv4ToString, endpoint, listenPort, listenTcp, connectTcp, connectHost, bindUdp, bindUdpPort
+from std.common import unwrapOpt, unwrap, isNone, isErr, expectDone
+
+fn addresses(mut t: TestUnit) {
+    t.assertEq(unwrapOpt(parseIPv4("0.0.0.0")), ANY_ADDR)
+    t.assertEq(ipv4ToString(0x7f000001u), "127.0.0.1")
+    t.assertTrue(isNone(parseIPv4("999.0.0.0")))
+    t.assertTrue(isNone(endpoint("127.0.0.1", 65536u)))
+    t.assertTrue(isErr(connectHost("invalid", 0u)))
+    t.assertTrue(isErr(connectHost("127.0.0.1", 65536u)))
+    t.assertTrue(isErr(listenPort(65536u, 1u)))
+    t.assertTrue(isErr(bindUdpPort(65536u)))
+}
+
+fn tcp(mut t: TestUnit) {
+    let loopback = unwrapOpt(endpoint("127.0.0.1", 0u))
+    let listener = unwrap(listenTcp(loopback, 2u))
+    let addr = listener.localAddr()
+    t.assertTrue(addr.port != 0u)
+    let client = unwrap(connectTcp(addr))
+    let server = unwrap(listener.accept())
+    t.assertEq(client.peer().port, addr.port)
+    t.assertEq(server.peer().port, client.localAddr().port)
+    expectDone(client.setNoDelay(true))
+    expectDone(client.setKeepAlive(true))
+    expectDone(client.writeAll("a".bytes()))
+    client.flush()
+    let buf = new byte[](1u, 0)
+    t.assertEq(unwrap(server.read(buf, 1u)), 1u)
+    t.assertEq(string(buf), "a")
+    t.assertEq(unwrap(server.write("b".bytes(), 1u)), 1u)
+    t.assertEq(unwrap(client.read(buf, 1u)), 1u)
+    t.assertEq(string(buf), "b")
+    expectDone(client.shutdown(1u))
+    t.assertEq(unwrap(server.read(buf, 1u)), 0u)
+    client.close()
+    client.close()
+    t.assertTrue(isErr(client.write("a".bytes(), 1u)))
+    server.close()
+    let second = unwrap(connectHost("127.0.0.1", addr.port))
+    let accepted = unwrap(listener.accept())
+    second.close()
+    accepted.close()
+    listener.close()
+    let wildcard = unwrap(listenPort(0u, 1u))
+    t.assertTrue(wildcard.localAddr().port > 0u)
+    wildcard.close()
+}
+
+fn udp(mut t: TestUnit) {
+    let dest = unwrap(bindUdp(unwrapOpt(endpoint("127.0.0.1", 0u))))
+    let source = unwrap(bindUdpPort(0u))
+    t.assertEq(unwrap(source.sendTo("abc".bytes(), 3u, dest.localAddr())), 3u)
+    let buf = new byte[](3u, 0)
+    let packet = unwrap(dest.recvFrom(buf, 3u))
+    t.assertEq(packet.len, 3u)
+    t.assertEq(packet.source.port, source.localAddr().port)
+    t.assertEq(string(buf), "abc")
+    dest.close()
+    source.close()
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("addresses", "IPv4 boundaries", addresses)
+    let unit1 = new TestUnit("tcp", "Local stream and shutdown", tcp)
+    let unit2 = new TestUnit("udp", "Datagram source and payload", udp)
+    let suite = new UnitSet("std.network", "", [unit0, unit1, unit2])
+    return suite.run()
+}

@@ -1,0 +1,72 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file io.tc
+ * @brief Console input and output.
+ *
+ * @details Use flush() and flushErr() before waiting for interactive input.
+ */
+
+from std._ffi.stdio import io
+
+/**
+ * @brief Print a string to stdout (no newline).
+ *
+ * @param s The text to write.
+ */
+fn print(s: string) -> void {
+    io.print_str(s)
+}
+
+/**
+ * @brief Print a string to stdout followed by a newline.
+ *
+ * @param s The text to write.
+ */
+fn println(s: string) -> void {
+    io.println_str(s)
+}
+
+/**
+ * @brief Print a string to stderr (no newline).
+ *
+ * @param s The text to write.
+ */
+fn eprint(s: string) -> void {
+    io.eprint_str(s)
+}
+
+/**
+ * @brief Print a string to stderr followed by a newline.
+ *
+ * @param s The text to write.
+ */
+fn eprintln(s: string) -> void {
+    io.eprintln_str(s)
+}
+
+/**
+ * @brief Read a line from stdin (trailing newline stripped). Returns "" on EOF.
+ *
+ * @return The line without its newline or an empty string at end of input.
+ */
+fn readLine() -> string {
+    return io.read_line()
+}
+
+/**
+ * @brief Flush stdout, forcing any buffered output to be written.
+ */
+fn flush() -> void {
+    io.flush()
+}
+
+/**
+ * @brief Flush stderr, forcing any buffered output to be written.
+ */
+fn flushErr() -> void {
+    io.flush_stderr()
+}

@@ -1,0 +1,103 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file debug.tc
+ * @brief Assertions and diagnostic helpers.
+ */
+
+from std._ffi.stdio import io
+
+/**
+ * @brief Assert a runtime invariant.
+ *
+ * @details If `cond` is false, throws `message` to propagate the failure. Intended to be left in
+ * production builds to catch contract violations at the point they occur.
+ *
+ * @param cond The condition to test.
+ * @param message The diagnostic message.
+ *
+ * @throws If @p cond is false.
+ */
+fn assert(cond: bool, message: string) -> void {
+    if !cond {
+        throw "assertion failed: " + message
+    }
+}
+
+/**
+ * @brief Assert that two values are equal.
+ *
+ * @details Compares with `!=` and includes the caller's message on failure.
+ *
+ * @tparam T The type of the compared values.
+ * @param actual The observed value.
+ * @param expected The expected value.
+ * @param message The diagnostic message.
+ *
+ * @throws If the values differ.
+ */
+fn assertEq<T>(actual: T, expected: T, message: string) -> void {
+    if actual != expected {
+        throw "assertEq failed: " + message
+    }
+}
+
+/**
+ * @brief Unrecoverable failure.
+ *
+ * @details Throws `message` and never returns — the `never` return type marks every path after a
+ * `panic` call as unreachable.
+ *
+ * @param message The diagnostic message.
+ * @return Never returns.
+ *
+ * @throws Always, with the supplied message.
+ */
+fn panic(message: string) -> never {
+    throw "panic: " + message
+}
+
+/**
+ * @brief Print a labelled diagnostic line to stderr, prefixed for easy grepping.
+ *
+ * @details Cheap to leave in production code. Writes to stderr (not stdout) so it does
+ * not interleave with a program's real output.
+ *
+ * @param label The diagnostic label.
+ * @param value The supplied value.
+ */
+fn debugPrint(label: string, value: string) -> void {
+    io.eprintln_str("[debug] " + label + ": " + value)
+}
+
+/**
+ * @brief Marks a not-yet-implemented code path.
+ *
+ * @details Throws and never returns, so a `todo()` placeholder satisfies any return type while
+ * making the gap explicit at runtime.
+ *
+ * @return Never returns.
+ *
+ * @throws Always, indicating an unimplemented path.
+ */
+fn todo() -> never {
+    throw "not implemented yet"
+}
+
+/**
+ * @brief Marks a documented-impossible path with an explanatory message.
+ *
+ * @details Use where the native `unreachable` keyword would do but a runtime message aids debugging
+ * if the "impossible" actually happens.
+ *
+ * @param message The diagnostic message.
+ * @return Never returns.
+ *
+ * @throws Always, with the supplied diagnostic.
+ */
+fn unreachableMsg(message: string) -> never {
+    throw "unreachable: " + message
+}

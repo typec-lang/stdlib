@@ -1,0 +1,274 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file interfaces.tc
+ * @brief Common contracts for lists, sets, maps and double-ended queues.
+ */
+
+/**
+ * @brief Base interface for all collections.
+ *
+ * @details `size` and `isEmpty` read the collection. Only `clear` changes it.
+ */
+type Collection = interface {
+    /**
+     * @brief Returns the number of elements.
+     *
+     * @return The number of stored elements.
+     */
+    fn size() -> uint
+
+    /**
+     * @brief Returns true if the collection has no elements.
+     *
+     * @return True when the collection has no elements.
+     */
+    fn isEmpty() -> bool
+
+    /**
+     * @brief Removes all elements.
+     */
+    mut fn clear() -> void
+}
+
+/**
+ * @brief Ordered, indexed collection.
+ *
+ * @details Supports positional access, insertion and removal. Inherits the `Collection` contract.
+ *
+ * @tparam T The element type.
+ */
+type List<T> = interface Collection {
+    /**
+     * @brief Append an element to the end.
+     *
+     * @param element The element to use.
+     */
+    mut fn add(*element: T) -> void
+
+    /**
+     * @brief Insert an element at the given index, shifting subsequent elements right.
+     *
+     * @param index The zero-based position.
+     * @param element The element to use.
+     */
+    mut fn insertAt(index: uint, *element: T) -> void
+
+    /**
+     * @brief Get the element at the given index. Throws if out of bounds.
+     *
+     * @param index The zero-based position.
+     * @return The element at the given position.
+     */
+    fn *get(index: uint) -> T
+
+    /**
+     * @brief Set the element at the given index.
+     *
+     * @param index The zero-based position.
+     * @param element The element to use.
+     */
+    mut fn set(index: uint, *element: T) -> void
+
+    /**
+     * @brief Remove and return the element at the given index.
+     *
+     * @param index The zero-based position.
+     * @return The removed element.
+     */
+    mut fn *removeAt(index: uint) -> T
+
+    /**
+     * @brief Find the first occurrence of @p element.
+     *
+     * @param element The value to search for.
+     * @return The zero-based index of the first match, or `null` if absent.
+     */
+    fn indexOf(element: T) -> uint?
+
+    /**
+     * @brief Check whether the list contains @p element.
+     *
+     * @param element The value to search for.
+     * @return True if at least one element matches.
+     */
+    fn contains(element: T) -> bool
+
+    /**
+     * @brief Exchange two elements in place. Equal indices leave the list unchanged.
+     *
+     * @param i The first index.
+     * @param j The second index.
+     * @throws If either index is outside the list.
+     */
+    mut fn swap(i: uint, j: uint) -> void
+
+    /**
+     * @brief Copy elements to a new array.
+     *
+     * @return A new array containing the elements.
+     */
+    fn *toArray() -> new T[]
+}
+
+/**
+ * @brief Unordered collection of unique elements. Inherits `Collection`.
+ *
+ * @tparam T The element type.
+ */
+type Set<T> = interface Collection {
+    /**
+     * @brief Add an element. Returns true if it was newly added.
+     *
+     * @param element The element to use.
+     * @return True when a new element was inserted.
+     */
+    mut fn add(*element: T) -> bool
+
+    /**
+     * @brief Remove an element. Returns true if it was present.
+     *
+     * @param element The element to use.
+     * @return True if an entry was removed.
+     */
+    mut fn remove(element: T) -> bool
+
+    /**
+     * @brief Returns true if the element is present.
+     *
+     * @param element The element to use.
+     * @return True if the element is present.
+     */
+    fn contains(element: T) -> bool
+
+    /**
+     * @brief Copy all elements to a new array.
+     *
+     * @return A new array containing the elements.
+     */
+    fn *toArray() -> new T[]
+}
+
+/**
+ * @brief A collection of key-value pairs with one value per key.
+ *
+ * @details `size()` counts distinct keys. Replacing the value for an existing
+ * key leaves the size unchanged.
+ *
+ * @tparam K The key type.
+ * @tparam V The value type.
+ */
+type Map<K, V> = interface Collection {
+    /**
+     * @brief Look up a value by key.
+     *
+     * @param key The lookup key.
+     * @return The stored value, which can be `null` when `V` is nullable.
+     * @throws If the key is absent, even when `V` is nullable.
+     * @warning Check `has(key)` first if the key might be missing.
+     * @see has
+     */
+    fn *get(key: K) -> V
+
+    /**
+     * @brief Associates value with key. Returns the value.
+     *
+     * @param key The lookup key.
+     * @param value The supplied value.
+     * @return The value stored under the key.
+     */
+    mut fn set(*key: K, *value: V) -> V
+
+    /**
+     * @brief Returns true if the key is present.
+     *
+     * @param key The lookup key.
+     * @return True when the key is present, even if its value is `null`.
+     */
+    fn has(key: K) -> bool
+
+    /**
+     * @brief Removes a key. Returns true if it was present.
+     *
+     * @param key The lookup key.
+     * @return True if an entry was removed.
+     */
+    mut fn remove(key: K) -> bool
+
+    /**
+     * @brief Returns all keys as a new array.
+     *
+     * @return A new array of keys.
+     */
+    fn *keys() -> new K[]
+
+    /**
+     * @brief Returns all values as a new array.
+     *
+     * @return A new array of values.
+     */
+    fn *values() -> new V[]
+}
+
+/**
+ * @brief Double-ended queue.
+ *
+ * @details Use `size()` for the element count. Check `isEmpty()` before
+ * peeking or removing at either end if the deque might be empty.
+ *
+ * @tparam T The element type.
+ */
+type Deque<T> = interface Collection {
+    /**
+     * @brief Add an element to the front.
+     *
+     * @param element The new front element.
+     */
+    mut fn addFirst(*element: T) -> void
+
+    /**
+     * @brief Add an element to the back.
+     *
+     * @param element The new back element.
+     */
+    mut fn addLast(*element: T) -> void
+
+    /**
+     * @brief Remove and return the front element.
+     *
+     * @return The removed front element.
+     * @throws If the deque is empty.
+     * @see isEmpty
+     */
+    mut fn *removeFirst() -> T
+
+    /**
+     * @brief Remove and return the back element.
+     *
+     * @return The removed back element.
+     * @throws If the deque is empty.
+     * @see isEmpty
+     */
+    mut fn *removeLast() -> T
+
+    /**
+     * @brief Return the front element without removing it.
+     *
+     * @return The front element.
+     * @throws If the deque is empty.
+     * @see isEmpty
+     */
+    fn *peekFirst() -> T
+
+    /**
+     * @brief Return the back element without removing it.
+     *
+     * @return The back element.
+     * @throws If the deque is empty.
+     * @see isEmpty
+     */
+    fn *peekLast() -> T
+}

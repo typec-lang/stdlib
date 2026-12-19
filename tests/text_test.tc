@@ -1,0 +1,68 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file text_test.tc
+ * @brief Unicode construction, parsing and numeric formatting.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std.text import StringBuilder, parseBool, parseInt, parseUint, parseFloat, padStart, padEnd, lines, join
+from std.fmt import DIGITS, show, bin, hex, intToStr, uintToStr, floatToStr, withThousands, padLeft, padRight, center
+from std.common import unwrap, isErr
+
+fn builder(mut t: TestUnit) {
+    let b = new StringBuilder(4u)
+    t.assertEq(b.length(), 0u)
+    b.append("x").appendInt(-3).appendUint(2u).appendLine("!")
+    t.assertEq(show(b), "x-32!\n")
+    b.clear()
+    b.appendChar(65u).appendChar(233u).appendChar(0x20ACu).appendChar(0x1F680u)
+    t.assertEq(b.toString(), "Aé€🚀")
+    t.assertEq(b.length(), 4u)
+    b.appendChar(0xD800u).appendChar(0x110000u)
+    t.assertEq(b.toString(), "Aé€🚀\u{FFFD}\u{FFFD}")
+    let f = new StringBuilder()
+    f.appendFloat(1.25)
+    t.assertEq(unwrap(parseFloat(f.toString())), 1.25)
+}
+
+fn parsing(mut t: TestUnit) {
+    t.assertEq(unwrap(parseInt("-42")), -42)
+    t.assertEq(unwrap(parseUint("42")), 42u)
+    t.assertEq(unwrap(parseFloat("-0.125")), -0.125)
+    t.assertTrue(unwrap(parseBool("true")))
+    t.assertFalse(unwrap(parseBool("false")))
+    t.assertTrue(isErr(parseBool("True")))
+    t.assertTrue(isErr(parseUint("-1")))
+    t.assertTrue(isErr(parseInt("+")))
+    t.assertTrue(isErr(parseFloat("1..0")))
+    t.assertTrue(isErr(parseFloat("")))
+    t.assertEq(join(lines("a\nb"), ","), "a,b")
+    t.assertEq(padStart("x", 3u, "."), "..x")
+    t.assertEq(padEnd("x", 3u, "."), "x..")
+}
+
+fn formats(mut t: TestUnit) {
+    t.assertEq(DIGITS.length(), 36u)
+    t.assertEq(intToStr(-42, 16u), "-2a")
+    t.assertEq(uintToStr(35u, 36u), "z")
+    t.assertEq(uintToStr(12u, 1u), "12")
+    t.assertEq(floatToStr(1.999, 2u), "2.00")
+    t.assertEq(floatToStr(-1.5, 0u), "-2")
+    t.assertEq(withThousands(-1234567, ","), "-1,234,567")
+    t.assertEq(hex(255u), "ff")
+    t.assertEq(bin(10u), "1010")
+    t.assertEq(padLeft("x", 2u, "0"), "0x")
+    t.assertEq(padRight("x", 2u, "0"), "x0")
+    t.assertEq(center("x", 4u, "_"), "_x__")
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("builder", "Unicode and chaining", builder)
+    let unit1 = new TestUnit("parsing", "Numbers and text", parsing)
+    let unit2 = new TestUnit("formats", "Radices, rounding and padding", formats)
+    let suite = new UnitSet("std.text", "", [unit0, unit1, unit2])
+    return suite.run()
+}

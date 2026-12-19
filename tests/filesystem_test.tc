@@ -1,0 +1,93 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file filesystem_test.tc
+ * @brief Path handling and file operations in a private test directory.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std.fs.path import path
+from std.fs.fs import Reader, Writer, fs, open, readText, writeText, appendText, readBytes, writeBytes, RDONLY, WRONLY, RDWR, CREATE, TRUNCATE, APPEND, DEFAULT_MODE, SEEK_SET, SEEK_CUR, SEEK_END
+from std.common import unwrap, isDone, isFailed, isErr, expectDone
+from std.sys import sys
+
+fn paths(mut t: TestUnit) {
+    t.assertEq(path.split("/a//b/").length, 2u)
+    t.assertTrue(path.isAbsolute("/home"))
+    t.assertFalse(path.isAbsolute(""))
+    t.assertEq(path.join(["/home/", "/tmp", "a"]), "/home/tmp/a")
+    t.assertEq(path.dirname("/a/b/"), "/a")
+    t.assertEq(path.basename("a/b/"), "b")
+    t.assertEq(path.extname("ä.tar.gz"), ".gz")
+    t.assertEq(path.extname(".profile"), "")
+    t.assertEq(path.extname("dir/file"), "")
+    t.assertEq(path.normalize("a//b/.././c"), "a/c")
+    t.assertEq(path.normalize("/../x"), "/x")
+    t.assertEq(path.normalize("../x"), "../x")
+}
+
+fn files(mut t: TestUnit) {
+    let root = ".typec-stdlib-test-" + sys.pid()
+    expectDone(fs.mkdir(root))
+    let dir = root + "/nested/data"
+    expectDone(fs.mkdirAll(dir))
+    t.assertTrue(isDone(fs.mkdirAll(dir)))
+    t.assertTrue(fs.isDir(dir))
+    let name = dir + "/sample"
+    let renamed = name + ".txt"
+    t.assertFalse(fs.exists(name))
+    t.assertTrue(isErr(open(name, RDONLY)))
+    t.assertTrue(isErr(fs.stat(name)))
+    expectDone(writeText(name, "hé"))
+    t.assertTrue(isFailed(fs.mkdirAll(name)))
+    expectDone(appendText(name, "!"))
+    t.assertEq(unwrap(readText(name)), "hé!")
+    t.assertTrue(fs.isFile(name))
+    let info = unwrap(fs.stat(name))
+    t.assertEq(info.size, 4u)
+    t.assertFalse(info.isDir)
+    t.assertEq(unwrap(fs.listDir(dir))[0u], "sample")
+    expectDone(fs.rename(name, renamed))
+    expectDone(writeBytes(renamed, "abc".bytes()))
+    t.assertEq(string(unwrap(readBytes(renamed))), "abc")
+    let f = unwrap(open(renamed, RDWR))
+    let reader: Reader = f
+    let writer: Writer = f
+    t.assertEq(unwrap(f.size()), 3u)
+    t.assertEq(unwrap(f.seek(-1, SEEK_END)), 2u)
+    t.assertEq(unwrap(f.writeText("Z")), 1u)
+    t.assertEq(f.tell(), 3u)
+    t.assertEq(unwrap(f.seek(-2, SEEK_CUR)), 1u)
+    t.assertEq(unwrap(writer.write("Q".bytes(), 1u)), 1u)
+    writer.flush()
+    t.assertEq(unwrap(f.seek(0, SEEK_SET)), 0u)
+    t.assertTrue(isErr(f.seek(-1, SEEK_SET)))
+    t.assertTrue(isErr(f.seek(0, 99u)))
+    let buf = new byte[](3u, 0)
+    t.assertEq(unwrap(reader.read(buf, 3u)), 3u)
+    t.assertEq(string(buf), "aQZ")
+    t.assertEq(unwrap(reader.read(buf, 3u)), 0u)
+    t.assertEq(unwrap(f.readText()), "aQZ")
+    reader.close()
+    writer.close()
+    let fresh = unwrap(open(renamed, WRONLY | CREATE | TRUNCATE))
+    t.assertTrue(isErr(f.size()))
+    t.assertTrue(isErr(f.seek(0, SEEK_SET)))
+    fresh.close()
+    t.assertEq(unwrap(readText(renamed)), "")
+    t.assertTrue(APPEND != TRUNCATE && DEFAULT_MODE != 0)
+    expectDone(fs.remove(renamed))
+    expectDone(fs.remove(dir))
+    expectDone(fs.remove(root + "/nested"))
+    expectDone(fs.remove(root))
+    t.assertFalse(fs.exists(root))
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("paths", "Slash-separated paths", paths)
+    let unit1 = new TestUnit("files", "Text, bytes, metadata and seeking", files)
+    let suite = new UnitSet("std.filesystem", "", [unit0, unit1])
+    return suite.run()
+}

@@ -1,0 +1,12 @@
+{
+    "name": "std",
+    "version": "0.1.0",
+    "author": "praisethemoon",
+    "description": "Type-C Standard Library",
+    "source": "src",
+    "test": "tests",
+    "compiler": {
+        "target": "library",
+        "entry": "core.tc"
+    }
+}

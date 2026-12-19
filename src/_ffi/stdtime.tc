@@ -1,0 +1,103 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file stdtime.tc
+ * @brief Native calendar and time zone conversion.
+ */
+
+/**
+ * @brief A native handle to a time zone in the bundled database.
+ *
+ * @details FFI floor for `std.time`. User code never imports this directly.
+ *
+ * Timezone handles are GC-traced opaque<ptr> values wrapping timelib_tzinfo*.
+ * The C finalizer calls timelib_tzinfo_dtor on collection.
+ *
+ * All wall-clock instants are Unix timestamps in **seconds** (not nanoseconds).
+ * The public `std.time` layer converts to/from `Instant.nanos`.
+ *
+ * Return conventions:
+ *   - Nullable opaque: null on lookup/parse failure
+ *   - Tuple returns: multiple output registers (see per-function docs)
+ *   - errno slot in time_local_to_unix: 0 = ok, -1 = bad handle, -2 = DST fold
+ */
+type TimezoneHandle = opaque<ptr>
+
+/**
+ * @brief Native calendar and time zone conversion.
+ */
+extern time from "stdtime" = {
+
+    /**
+     * @brief Resolve an IANA timezone id (e.g. "America/New_York") to a handle.
+     *
+     * @details Uses the bundled IANA TZif database. Returns null if unknown.
+     *
+     * @param name The IANA time zone identifier.
+     * @return A time zone handle or `null` for an unknown name.
+     */
+    fn time_tz_lookup(name: string) -> TimezoneHandle?
+
+    /**
+     * @brief Check whether `name` is a valid IANA timezone id in the bundled database.
+     *
+     * @param name The IANA time zone identifier.
+     * @return True if the time zone is recognized.
+     */
+    fn time_tz_valid(name: string) -> bool
+
+    /**
+     * @brief Convert a Unix timestamp to local civil time in `tz`.
+     *
+     * @details offset_secs is the UTC offset for this instant (may include DST).
+     *
+     * @param ts Unix seconds since epoch (UTC).
+     * @param tz Timezone handle from time_tz_lookup.
+     * @return (year, month, day, hour, min, sec, offset_secs).
+     */
+    fn time_unix_to_local(ts: int, tz: TimezoneHandle) -> (int, int, int, int, int, int, int)
+
+    /**
+     * @brief Convert a Unix timestamp to UTC civil time.
+     *
+     * @param ts Unix seconds since epoch.
+     * @return (year, month, day, hour, min, sec).
+     */
+    fn time_unix_to_utc(ts: int) -> (int, int, int, int, int, int)
+
+    /**
+     * @brief Convert local civil time in `tz` to a Unix timestamp.
+     *
+     * @param y The calendar year.
+     * @param m The month.
+     * @param d The day of the month.
+     * @param h The hour.
+     * @param min The minute.
+     * @param s The second within the minute.
+     * @param tz Timezone handle.
+     * @return (ts, errno). errno: 0 = ok, -1 = bad handle, -2 = ambiguous DST fold.
+     */
+    fn time_local_to_unix(y: int, m: int, d: int, h: int, min: int, s: int, tz: TimezoneHandle) -> (int, int)
+
+    /**
+     * @brief Parse an ISO-8601 datetime string (format "Y-m-dTH:i:sP").
+     *
+     * @details ts is Unix seconds; offset_secs is the parsed UTC offset in seconds.
+     *
+     * @param str The timestamp text.
+     * @return (ts, offset_secs, ok). ok = 1 on success, 0 on parse error.
+     */
+    fn time_parse_iso8601(str: string) -> (int, int, int)
+
+    /**
+     * @brief Whole days between two Unix timestamps (sign: positive if ts2 > ts1).
+     *
+     * @param ts1 The first Unix timestamp.
+     * @param ts2 The second Unix timestamp.
+     * @return The signed difference in whole days.
+     */
+    fn time_diff_days(ts1: int, ts2: int) -> int
+}

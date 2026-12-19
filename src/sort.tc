@@ -1,0 +1,147 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file sort.tc
+ * @brief In-place sorting, sorted copies and binary search.
+ */
+
+/**
+ * @brief Sort in ascending order, preserving the order of equal elements.
+ *
+ * @note Insertion sort uses constant extra space and quadratic time in the worst case.
+ *
+ * @tparam T The element type.
+ * @param arr The input array.
+ *
+ * @see sorted
+ * @see sortBy
+ */
+fn sort<T || (T < T) -> bool>(mut arr: T[]) -> void {
+    let n = arr.length
+    if n < 2u {
+        return
+    }
+    foreach i in 1u, n {
+        let key = arr[i]
+        let j = i
+        // Shift elements strictly greater than `key` one slot to the right.
+        // Using `key < arr[j - 1]` (strict, key on the left) keeps the sort
+        // stable: equal elements never get shifted past `key`.
+        while j > 0u && key < arr[j - 1u] {
+            arr[j] = arr[j - 1u]
+            j = j - 1u
+        }
+        arr[j] = key
+    }
+}
+
+/**
+ * @brief Sort the array in place with a custom comparator.
+ *
+ * @tparam T The element type.
+ * @param arr The input array.
+ * @param cmp A comparator returning a negative, zero or positive integer.
+ */
+fn sortBy<T>(mut arr: T[], cmp: fn(a: T, b: T) -> int) -> void {
+    let n = arr.length
+    if n < 2u {
+        return
+    }
+    foreach i in 1u, n {
+        let key = arr[i]
+        let j = i
+        // Shift elements greater than `key` one slot to the right. Strict `> 0`
+        // (not `>= 0`) preserves stability for equal elements.
+        while j > 0u && cmp(arr[j - 1u], key) > 0 {
+            arr[j] = arr[j - 1u]
+            j = j - 1u
+        }
+        arr[j] = key
+    }
+}
+
+/**
+ * @brief Sort a copy of the input.
+ *
+ * @tparam T The element type.
+ * @param arr The input array.
+ * @return A new array in ascending order.
+ *
+ * @see sort
+ */
+fn sorted<T || (T < T) -> bool>(*arr: T[]) -> T[] {
+    let copy = arr.slice(0u, arr.length)
+    sort<T>(copy)
+    return copy
+}
+
+/**
+ * @brief Search an ascending array by halving the search interval.
+ *
+ * @tparam T The element type.
+ * @param arr The input array.
+ * @param target The value to locate.
+ * @return A matching index or `-1` when absent.
+ *
+ * @note The input must already be sorted in ascending order.
+ */
+fn binarySearch<T || (T < T) -> bool>(arr: T[], target: T) -> int {
+    let lo = 0u
+    let hi = arr.length
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2u
+        let probe = arr[mid]
+        if probe < target {
+            lo = mid + 1u
+        } else if target < probe {
+            hi = mid
+        } else {
+            return mid as int
+        }
+    }
+    return -1
+}
+
+/**
+ * @brief Test for ascending order.
+ *
+ * @tparam T The element type.
+ * @param arr The input array.
+ * @return True when no adjacent pair is out of order.
+ */
+fn isSorted<T || (T < T) -> bool>(arr: T[]) -> bool {
+    let n = arr.length
+    if n < 2u {
+        return true
+    }
+    foreach i in 1u, n {
+        // Out of order iff a later element is strictly less than its predecessor.
+        if arr[i] < arr[i - 1u] {
+            return false
+        }
+    }
+    return true
+}
+
+/**
+ * @brief Find the first insertion position for a value in an ascending array.
+ *
+ * @tparam T The element type.
+ * @param arr The sorted input.
+ * @param target The value to insert or locate.
+ * @return The first index whose element is not less than @p target, or the array length.
+ * @see binarySearch
+ */
+fn lowerBound<T || (T < T) -> bool>(arr: T[], target: T) -> uint {
+    let lo = 0u
+    let hi = arr.length
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2u
+        if arr[mid] < target { lo = mid + 1u }
+        else { hi = mid }
+    }
+    return lo
+}

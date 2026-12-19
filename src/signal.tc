@@ -1,0 +1,109 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file signal.tc
+ * @brief Operating system signal subscriptions and dispositions.
+ */
+
+from std.common import Status
+from std.concurrent.primitives import ChannelStatus
+from std._ffi.stdsignal import signal
+
+/**
+ * @brief Operating system signals supported by this module.
+ */
+type Signal = enum {
+    /**
+     * @brief Interrupt from the terminal (Ctrl-C).
+     */
+    Interrupt,
+
+    /**
+     * @brief Request for graceful termination.
+     */
+    Terminate,
+
+    /**
+     * @brief Terminal hangup.
+     */
+    Hangup,
+
+    /**
+     * @brief First application-defined signal.
+     */
+    User1,
+
+    /**
+     * @brief Second application-defined signal.
+     */
+    User2
+}
+
+local fn signalToId(sig: Signal) -> int = match sig {
+    Signal.Interrupt => 2,
+    Signal.Terminate => 15,
+    Signal.Hangup    => 1,
+    Signal.User1     => 10,
+    Signal.User2     => 12
+}
+
+local fn idToSignal(id: int) -> Signal = match id {
+    2  => Signal.Interrupt,
+    15 => Signal.Terminate,
+    1  => Signal.Hangup,
+    10 => Signal.User1,
+    12 => Signal.User2,
+    _  => Signal.Interrupt
+}
+
+local fn signalPoller(tx: sender<Signal>) -> void {
+    while true {
+        let id = signal.signal_poll()
+        if id < 0 {
+            tx.close()
+            return
+        }
+        if tx.send(idToSignal(id)) == ChannelStatus.Closed { return }
+    }
+}
+
+/**
+ * @brief Subscribe to operating system signals.
+ *
+ * @param signals The signals to subscribe to.
+ * @return A receiver for the selected signals.
+ */
+fn notify(signals: Signal[]) -> receiver<Signal> {
+    foreach sig in signals {
+        signal.signal_notify(signalToId(sig))
+    }
+
+    let ch: channel<Signal> = channel<Signal>()
+    spawn signalPoller(ch.getSender())
+    return ch.getReceiver()
+}
+
+/**
+ * @brief Ignore subsequent deliveries of the signal.
+ *
+ * @param sig The signal to configure.
+ * @return `Done()` on success or `Failed` with the error code.
+ */
+fn ignore(sig: Signal) -> Status<int> {
+    let rc = signal.signal_ignore(signalToId(sig))
+    return if rc == 0 => Status.Done() else Status.Failed(rc)
+}
+
+/**
+ * @brief Restore the default signal disposition.
+ *
+ * @param sig The signal to configure.
+ * @return `Done()` on success or `Failed` with the error code.
+ */
+fn reset(sig: Signal) -> Status<int> {
+    let rc = signal.signal_reset(signalToId(sig))
+    return if rc == 0 => Status.Done() else Status.Failed(rc)
+}

@@ -1,0 +1,198 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file timer.tc
+ * @brief Delayed calls, periodic timers and timeouts.
+ *
+ * @details Callbacks run in separate processes. Cancel repeating timers when their work is complete.
+ */
+
+from std.time import Duration, time
+from std.common import Option
+from std.concurrent.primitives import ChannelStatus
+
+/**
+ * @brief The value sent by timer channels.
+ */
+let const TICK: uint = 1u
+
+local fn isCancelled(cancel: receiver<bool>) -> bool {
+    let (_, status) = cancel.tryRecv()
+    // A value (Ok) or a closed channel both mean "cancel requested".
+    return status == ChannelStatus.Ok || status == ChannelStatus.Closed
+}
+
+local fn runAfter(d: Duration, f: fn() -> void, cancel: receiver<bool>) -> void {
+    time.sleep(d)
+    if isCancelled(cancel) {
+        return
+    }
+    f()
+}
+
+local fn runEvery(d: Duration, f: fn() -> void, cancel: receiver<bool>) -> void {
+    while true {
+        time.sleep(d)
+        if isCancelled(cancel) {
+            return
+        }
+        f()
+    }
+}
+
+local fn runAfterChan(d: Duration, out: sender<uint>) -> void {
+    time.sleep(d)
+    out.send(TICK)
+}
+
+local fn runTickChan(d: Duration, out: sender<uint>) -> void {
+    let n = 0u
+    while true {
+        time.sleep(d)
+        n = n + 1u
+        let status = out.send(n)
+        // If the consumer closed the receiver, stop ticking.
+        if status == ChannelStatus.Closed {
+            return
+        }
+    }
+}
+
+/**
+ * @brief A cancellation handle for a scheduled callback.
+ */
+type Timer = class {
+    /**
+     * @brief The channel used to request cancellation.
+     */
+    let cancelCh: channel<bool>
+    /**
+     * @brief Whether cancellation has yet to be requested.
+     */
+    let active: bool
+
+    /**
+     * @brief Connect a timer handle to its cancellation channel.
+     *
+     * @param cancelCh The channel used to request cancellation.
+     */
+    mut fn init(*cancelCh: channel<bool>) {
+        this.cancelCh = cancelCh
+        this.active = true
+    }
+
+    /**
+     * @brief Request cancellation of future callbacks.
+     */
+    mut fn cancel() -> void {
+        if this.active {
+            this.cancelCh.close()
+            this.active = false
+        }
+    }
+
+    /**
+     * @brief Inspect the timer's active flag.
+     *
+     * @return True while the timer is marked active.
+     *
+     * @note A one-shot callback completing does not clear the cancellation flag.
+     */
+    fn isActive() -> bool = this.active
+}
+
+/**
+ * @brief Schedule one callback after a delay.
+ *
+ * @param d The duration.
+ * @param f The operation to run.
+ * @return A handle for cancelling the timer.
+ *
+ * @see every
+ */
+fn after(*d: Duration, *f: fn() -> void) -> Timer {
+    let cancelCh = channel<bool>(1u)
+    spawn runAfter(d, f, cancelCh.getReceiver())
+    return new Timer(cancelCh)
+}
+
+/**
+ * @brief Schedule a callback at repeated intervals.
+ *
+ * @param d The duration.
+ * @param f The operation to run.
+ * @return A handle for cancelling the timer.
+ *
+ * @see after
+ */
+fn every(*d: Duration, *f: fn() -> void) -> Timer {
+    let cancelCh = channel<bool>(1u)
+    spawn runEvery(d, f, cancelCh.getReceiver())
+    return new Timer(cancelCh)
+}
+
+/**
+ * @brief Deliver a single tick after a delay.
+ *
+ * @param d The duration.
+ * @return The receiving end of the timer channel.
+ */
+fn afterChan(*d: Duration) -> receiver<uint> {
+    let ch = channel<uint>(1u)
+    spawn runAfterChan(d, ch.getSender())
+    return ch.getReceiver()
+}
+
+/**
+ * @brief Deliver ticks at repeated intervals.
+ *
+ * @param d The duration.
+ * @return The receiving end of the tick channel.
+ */
+fn tickChan(*d: Duration) -> receiver<uint> {
+    let ch = channel<uint>(1u)
+    spawn runTickChan(d, ch.getSender())
+    return ch.getReceiver()
+}
+
+local fn runTimeoutBody<R>(f: fn() -> R, out: sender<R>) -> void {
+    let r = f()
+    out.send(r)
+}
+
+/**
+ * @brief Limit how long to wait for an operation.
+ *
+ * @tparam R The operation's return type.
+ * @param d The duration.
+ * @param f The operation to run.
+ * @return The result in `Some` or `None()` on timeout.
+ */
+fn timeout<R>(*d: Duration, *f: fn() -> R) -> Option<R> {
+    let resultCh = channel<R>(1u)
+    let timeoutCh = afterChan(d)
+
+    spawn runTimeoutBody<R>(f, resultCh.getSender())
+
+    let rx: receiver<R> = resultCh.getReceiver()
+
+    // Block until exactly one side is ready. The default arm must not steal the
+    // race, so we loop until a real branch fires.
+    while true {
+        select {
+            v << rx {
+                return Option.Some(v)
+            }
+            t << timeoutCh {
+                return Option.None()
+            }
+            _ {
+                // Neither ready yet — yield and retry rather than busy-spin hard.
+                process.yield()
+            }
+        }
+    }
+}

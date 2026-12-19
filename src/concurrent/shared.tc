@@ -1,0 +1,64 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file shared.tc
+ * @brief Process-owned state and its lifecycle.
+ *
+ * @details An owner processes `when` requests one at a time. Closing its mailbox drains queued work before the owner returns its value.
+ */
+
+/**
+ * @brief A handle to a value managed by an owner process.
+ *
+ * @tparam T The value managed by the owner.
+ */
+type Shared<T> = class {
+    let local mb: sender<fn(mut T) -> void>   /* only a `when` posts here: a body's captures are checked */
+
+    /**
+     * @brief The process that owns the value.
+     */
+    let p: process<T>
+
+    local mut fn init(*mb: sender<fn(mut T) -> void>, *p: process<T>) {
+        this.mb = mb
+        this.p = p
+    }
+
+    /**
+     * @brief Close the mailbox so the owner can return its value.
+     */
+    mut fn close() -> void {
+        this.mb.close()
+    }
+
+    /**
+     * @brief Start a process to own the shared value.
+     *
+     * @tparam U The type created by the initializer.
+     * @param th The initializer for the shared value.
+     * @return A handle to the new owner.
+     */
+    static fn start<U>(*th: fn() -> U) -> Shared<U> {
+        let (tx, rx) = inbox<fn(mut U) -> void>(256u)
+        /* SHARED_SPAWN: the owner, the VM's own entry, owns rx's ring before it starts; it builds its
+         * value with th in its own heap, then serves the bodies (SERVE) until the ring is closed, and
+         * returns the value */
+        let p = process.sharedSpawn(rx, th)
+        let h = new Shared<U>(tx, p)
+        process.closeOnDrop(h, tx)      /* the last handle gone: the mailbox closes and the owner ends */
+        return h
+    }
+}
+
+/**
+ * @brief Start a shared owner for a compiler-generated spawn.
+ *
+ * @tparam T The value managed by the owner.
+ * @param th The initializer for the shared value.
+ * @return The shared handle.
+ */
+fn __sharedSpawn<T>(*th: fn() -> T) -> Shared<T> = Shared.start<T>(th)

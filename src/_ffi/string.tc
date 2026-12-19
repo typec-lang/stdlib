@@ -1,0 +1,577 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file string.tc
+ * @brief Native string operations and byte-buffer formatting.
+ */
+
+/**
+ * @brief Native string prototype methods and byte-buffer helpers.
+ *
+ * @details Binding order must match the string plugin, including padding slots
+ * used by the VM. Buffer writers return the next offset or zero if space runs out.
+ */
+extern __str from "string" = {
+
+    /**
+     * @brief Extract characters between two positions.
+     *
+     * @param s The input string.
+     * @param start The inclusive start position.
+     * @param end The exclusive end position.
+     * @return The selected substring.
+     */
+    fn substring(s: string, start: uint, end: uint) -> string
+
+    /**
+     * @brief Slice between signed positions.
+     *
+     * @param s The input string.
+     * @param start The inclusive start position.
+     * @param end The exclusive end position.
+     * @return The selected substring.
+     */
+    fn slice2(s: string, start: int, end: int) -> string
+
+    /**
+     * @brief Slice from a signed position to the end.
+     *
+     * @param s The input string.
+     * @param start The inclusive start position.
+     * @return The remaining text.
+     */
+    fn slice1(s: string, start: int) -> string
+
+    /**
+     * @brief Extract up to the requested length.
+     *
+     * @param s The input string.
+     * @param start The inclusive start position.
+     * @param length The requested length.
+     * @return The selected substring.
+     */
+    fn substr2(s: string, start: uint, length: uint) -> string
+
+    /**
+     * @brief Access a character by position.
+     *
+     * @param s The input string.
+     * @param index The zero-based position.
+     * @return The character as a string.
+     */
+    fn nat(s: string, index: uint) -> string
+
+    /**
+     * @brief Test a prefix at a position.
+     *
+     * @param s The input string.
+     * @param prefix The prefix string.
+     * @param position The search position.
+     * @return True if the prefix matches there.
+     */
+    fn starts_with2(s: string, prefix: string, position: uint) -> bool
+
+    /**
+     * @brief Check a suffix at a specified length.
+     *
+     * @param s The input string.
+     * @param suffix The suffix string.
+     * @param length The requested length.
+     * @return True if the suffix matches.
+     */
+    fn ends_with2(s: string, suffix: string, length: uint) -> bool
+
+    /**
+     * @brief Search from a given position.
+     *
+     * @param s The input string.
+     * @param substring The text to find.
+     * @param position The search position.
+     * @return True if the substring occurs.
+     */
+    fn contains2(s: string, substring: string, position: uint) -> bool
+
+    /**
+     * @brief Search forward for text.
+     *
+     * @param s The input string.
+     * @param substring The text to find.
+     * @param position The search position.
+     * @return The first matching position or the missing-index sentinel.
+     */
+    fn index_of2(s: string, substring: string, position: uint) -> uint
+
+    /**
+     * @brief Search backward for text.
+     *
+     * @param s The input string.
+     * @param substring The text to find.
+     * @param position The search position.
+     * @return The last matching position or the missing-index sentinel.
+     */
+    fn last_index_of2(s: string, substring: string, position: uint) -> uint
+
+    /**
+     * @brief Test a regular expression.
+     *
+     * @param s The input string.
+     * @param pattern The regular expression.
+     * @return True if the pattern matches.
+     */
+    fn matches(s: string, pattern: string) -> bool
+
+    /**
+     * @brief Search the input with a regular expression.
+     *
+     * @param s The input string.
+     * @param pattern The regular expression.
+     * @return The matched text.
+     */
+    fn search(s: string, pattern: string) -> string
+
+    /**
+     * @brief Replace pattern matches.
+     *
+     * @param s The input string.
+     * @param pattern The regular expression.
+     * @param replacement The replacement text.
+     * @return The updated string.
+     */
+    fn replace_pattern(s: string, pattern: string, replacement: string) -> string
+
+    /**
+     * @brief Split at regular expression matches.
+     *
+     * @param s The input string.
+     * @param pattern The regular expression.
+     * @return The resulting text segments.
+     */
+    fn split_by_pattern(s: string, pattern: string) -> string[]
+
+    /**
+     * @brief Collect regular expression matches.
+     *
+     * @param s The input string.
+     * @param pattern The regular expression.
+     * @return The matching strings.
+     */
+    fn extract_all(s: string, pattern: string) -> string[]
+
+    /**
+     * @brief Replace the first occurrence.
+     *
+     * @param s The input string.
+     * @param old_s The text to replace.
+     * @param new_s The replacement text.
+     * @return Text with the first match replaced.
+     */
+    fn replace_first(s: string, old_s: string, new_s: string) -> string
+
+    /**
+     * @brief Replace the final occurrence.
+     *
+     * @param s The input string.
+     * @param old_s The text to replace.
+     * @param new_s The replacement text.
+     * @return Text with the final match replaced.
+     */
+    fn replace_last(s: string, old_s: string, new_s: string) -> string
+
+    /**
+     * @brief Replace every occurrence.
+     *
+     * @param s The input string.
+     * @param old_s The text to replace.
+     * @param new_s The replacement text.
+     * @return Text with all matches replaced.
+     */
+    fn replace_all(s: string, old_s: string, new_s: string) -> string
+
+    /**
+     * @brief Strip selected characters at both ends.
+     *
+     * @param s The input string.
+     * @param chars The characters to trim.
+     * @return The interior substring.
+     */
+    fn trim_chars(s: string, chars: string) -> string
+
+    /**
+     * @brief Strip selected leading characters.
+     *
+     * @param s The input string.
+     * @param chars The characters to trim.
+     * @return The remaining suffix.
+     */
+    fn trim_start_chars(s: string, chars: string) -> string
+
+    /**
+     * @brief Strip selected trailing characters.
+     *
+     * @param s The input string.
+     * @param chars The characters to trim.
+     * @return The remaining prefix.
+     */
+    fn trim_end_chars(s: string, chars: string) -> string
+
+    /**
+     * @brief Split text with a limit.
+     *
+     * @param s The input string.
+     * @param separator The delimiter.
+     * @param limit The split limit.
+     * @return The resulting string segments.
+     */
+    fn split2(s: string, separator: string, limit: uint) -> string[]
+
+    /**
+     * @brief Split at line boundaries.
+     *
+     * @param s The input string.
+     * @return The individual lines.
+     */
+    fn split_by_lines(s: string) -> string[]
+
+    /**
+     * @brief Separate characters.
+     *
+     * @param s The input string.
+     * @return An array of single-character strings.
+     */
+    fn split_by_chars(s: string) -> string[]
+
+    /**
+     * @brief Split the input into bytes.
+     *
+     * @param s The input string.
+     * @return The bytes in source order.
+     */
+    fn split_by_bytes(s: string) -> byte[]
+
+    /**
+     * @brief Compare two strings.
+     *
+     * @param s The input string.
+     * @param other The value to compare against.
+     * @return True if the strings are equal.
+     */
+    fn equals(s: string, other: string) -> bool
+
+    /**
+     * @brief Compare text without regard to case.
+     *
+     * @param s The input string.
+     * @param other The value to compare against.
+     * @return True if the strings match after ignoring case.
+     */
+    fn equals_ignore_case(s: string, other: string) -> bool
+
+    /**
+     * @brief Order text without regard to case.
+     *
+     * @param s The input string.
+     * @param other The value to compare against.
+     * @return A negative number, zero or a positive number according to ordering.
+     */
+    fn compare_to_ignore_case(s: string, other: string) -> int
+
+    /**
+     * @brief Encode the input as Base64.
+     *
+     * @param s The input string.
+     * @return The encoded string.
+     */
+    fn to_base64(s: string) -> string
+
+    /**
+     * @brief Decode Base64 text.
+     *
+     * @param s The input string.
+     * @return The decoded string.
+     */
+    fn from_base64(s: string) -> string
+
+    /**
+     * @brief Escape URL text.
+     *
+     * @param s The input string.
+     * @return The encoded string.
+     */
+    fn url_encode(s: string) -> string
+
+    /**
+     * @brief Decode URL escapes.
+     *
+     * @param s The input string.
+     * @return The decoded string.
+     */
+    fn url_decode(s: string) -> string
+
+    /**
+     * @brief Escape HTML characters.
+     *
+     * @param s The input string.
+     * @return The escaped text.
+     */
+    fn html_encode(s: string) -> string
+
+    /**
+     * @brief Decode HTML entities.
+     *
+     * @param s The input string.
+     * @return The decoded text.
+     */
+    fn html_decode(s: string) -> string
+    // The string re-encoded as bytes: UTF-16 and UTF-32 little-endian, two
+    // and four bytes per unit.
+    /**
+     * @brief Convert text to UTF-16.
+     *
+     * @param s The input string.
+     * @return The encoded bytes.
+     */
+    fn to_utf16(s: string) -> byte[]
+
+    /**
+     * @brief Convert text to UTF-32.
+     *
+     * @param s The input string.
+     * @return The encoded bytes.
+     */
+    fn to_utf32(s: string) -> byte[]
+
+    /**
+     * @brief Keep only characters in the allowed set.
+     *
+     * @param s The input string.
+     * @param allowed The characters to keep.
+     * @return The filtered string.
+     */
+    fn filter(s: string, allowed: string) -> string
+
+    /**
+     * @brief Shorten text with a suffix.
+     *
+     * @param s The input string.
+     * @param max_length The maximum output length.
+     * @param suffix The suffix string.
+     * @return The truncated text or the original if it fits.
+     */
+    fn truncate2(s: string, max_length: uint, suffix: string) -> string
+
+    /**
+     * @brief Indent lines with spaces.
+     *
+     * @param s The input string.
+     * @param spaces The number of spaces per line.
+     * @return The indented text.
+     */
+    fn indent_spaces(s: string, spaces: uint) -> string
+
+    /**
+     * @brief Prefix lines with a fixed string.
+     *
+     * @param s The input string.
+     * @param prefix The prefix string.
+     * @return The indented text.
+     */
+    fn indent_prefix(s: string, prefix: string) -> string
+
+    /**
+     * @brief Remove common indentation.
+     *
+     * @param s The input string.
+     * @return The text after removing shared leading whitespace.
+     */
+    fn dedent(s: string) -> string
+
+    // The two padding entries are reached by the VM's padStart/padEnd string
+    // operations, not from Type-C; they are declared here because the plugin
+    // binds by position and the table must stay aligned.
+    /**
+     * @brief Pad the start of the input.
+     *
+     * @param s The input string.
+     * @param width The target width.
+     * @param fill The padding string.
+     * @return The left-padded string.
+     */
+    fn pad_start(s: string, width: uint, fill: string) -> string
+
+    /**
+     * @brief Pad the end of the input.
+     *
+     * @param s The input string.
+     * @param width The target width.
+     * @param fill The padding string.
+     * @return The right-padded string.
+     */
+    fn pad_end(s: string, width: uint, fill: string) -> string
+
+    // Byte-buffer writers (std.json's serializer, in-place responses).
+    // Each appends at `off` and returns the offset past what it wrote,
+    // or 0 when the buffer is too short — grow it and call again.
+
+    /**
+     * @brief Write escaped JSON text at the supplied offset.
+     *
+     * @param buf The byte buffer.
+     * @param off The starting byte offset.
+     * @param s The input string.
+     * @return The offset after the write or zero if the buffer needs to grow.
+     */
+    fn json_escape_into(mut buf: byte[], off: uint, s: string) -> uint
+
+    /**
+     * @brief Write unsigned decimal digits at the supplied offset.
+     *
+     * @param buf The byte buffer.
+     * @param off The starting byte offset.
+     * @param u The unsigned integer.
+     * @return The offset after the write or zero if the buffer needs to grow.
+     */
+    fn uint_into(mut buf: byte[], off: uint, u: uint) -> uint
+
+    /**
+     * @brief Write signed decimal digits at the supplied offset.
+     *
+     * @param buf The byte buffer.
+     * @param off The starting byte offset.
+     * @param i The signed integer to write.
+     * @return The offset after the write or zero if the buffer needs to grow.
+     */
+    fn int_into(mut buf: byte[], off: uint, i: int) -> uint
+
+    /**
+     * @brief Write a block of bytes at the supplied offset.
+     *
+     * @param dst The destination.
+     * @param off The starting byte offset.
+     * @param src The source.
+     * @param n The byte count.
+     * @return The offset after the write or zero if the buffer needs to grow.
+     */
+    fn copy_into(mut dst: byte[], off: uint, src: byte[], n: uint) -> uint
+
+    /**
+     * @brief Decode a prefix of a byte array.
+     *
+     * @param buf The byte buffer.
+     * @param n The byte count.
+     * @return Text formed from the first @p n bytes.
+     */
+    fn from_bytes(buf: byte[], n: uint) -> string
+
+    // One call per JsonWriter step: a leading comma when sep is true, then
+    // `"key":`, `"str"`, a number, or a literal (0 null, 1 true, 2 false,
+    // 3 {, 4 }, 5 [, 6 ]). Same contract: the offset past, or 0 to grow.
+    /**
+     * @brief Write a quoted JSON key and colon at the supplied offset.
+     *
+     * @param buf The byte buffer.
+     * @param off The starting byte offset.
+     * @param key The lookup key.
+     * @param sep Whether to write a leading comma.
+     * @return The offset after the write or zero if the buffer needs to grow.
+     */
+    fn json_key_into(mut buf: byte[], off: uint, key: string, sep: bool) -> uint
+
+    /**
+     * @brief Write a quoted JSON string at the supplied offset.
+     *
+     * @param buf The byte buffer.
+     * @param off The starting byte offset.
+     * @param s The input string.
+     * @param sep Whether to write a leading comma.
+     * @return The offset after the write or zero if the buffer needs to grow.
+     */
+    fn json_str_into(mut buf: byte[], off: uint, s: string, sep: bool) -> uint
+
+    /**
+     * @brief Write an unsigned JSON integer at the supplied offset.
+     *
+     * @param buf The byte buffer.
+     * @param off The starting byte offset.
+     * @param u The unsigned integer.
+     * @param sep Whether to write a leading comma.
+     * @return The offset after the write or zero if the buffer needs to grow.
+     */
+    fn json_uint_into(mut buf: byte[], off: uint, u: uint, sep: bool) -> uint
+
+    /**
+     * @brief Write a signed JSON integer at the supplied offset.
+     *
+     * @param buf The byte buffer.
+     * @param off The starting byte offset.
+     * @param i The signed integer to write.
+     * @param sep Whether to write a leading comma.
+     * @return The offset after the write or zero if the buffer needs to grow.
+     */
+    fn json_int_into(mut buf: byte[], off: uint, i: int, sep: bool) -> uint
+
+    /**
+     * @brief Write a JSON literal or delimiter at the supplied offset.
+     *
+     * @param buf The byte buffer.
+     * @param off The starting byte offset.
+     * @param which The JSON literal selector.
+     * @param sep Whether to write a leading comma.
+     * @return The offset after the write or zero if the buffer needs to grow.
+     */
+    fn json_lit_into(mut buf: byte[], off: uint, which: uint, sep: bool) -> uint
+
+    // Byte searches in buf[start, end): the index of the first match, or
+    // `end` when absent. copy_within moves n bytes from src to dst inside
+    // one array (overlap allowed); returns dst + n, or 0 when out of range.
+    /**
+     * @brief Search a byte range for one byte.
+     *
+     * @param buf The byte buffer.
+     * @param start The inclusive start position.
+     * @param end The exclusive end position.
+     * @param b The byte to locate.
+     * @return The first matching index or @p end if absent.
+     */
+    fn find_byte(buf: byte[], start: uint, end: uint, b: uint) -> uint
+
+    /**
+     * @brief Search a byte range for a sequence.
+     *
+     * @param buf The byte buffer.
+     * @param start The inclusive start position.
+     * @param end The exclusive end position.
+     * @param pat The byte sequence to find.
+     * @return The first matching index or @p end if absent.
+     */
+    fn find_bytes(buf: byte[], start: uint, end: uint, pat: byte[]) -> uint
+
+    /**
+     * @brief Move bytes inside one buffer, allowing overlapping ranges.
+     *
+     * @param buf The byte buffer.
+     * @param dst The destination byte offset.
+     * @param src The source byte offset.
+     * @param n The byte count.
+     * @return The destination offset after the copy or zero for an invalid range.
+     */
+    fn copy_within(mut buf: byte[], dst: uint, src: uint, n: uint) -> uint
+
+    // The next decimal number in buf[start, end): non-digits before it are
+    // skipped; out[0] is the offset past the digits, out[1] is 1 when a digit
+    // run was found and fits in 64 bits. Returns the value, 0 when it does not
+    // fit (out[1] is 0 then, out[0] still past the run). out must be a
+    // uint[]; any other element size is answered with 0 and out untouched.
+    /**
+     * @brief Scan for the next unsigned decimal integer.
+     *
+     * @param buf The byte buffer.
+     * @param start The inclusive start position.
+     * @param end The exclusive end position.
+     * @param out The destination buffer.
+     * @return The parsed value with scan progress stored in @p out.
+     */
+    fn next_uint(buf: byte[], start: uint, end: uint, mut out: uint[]) -> uint
+}

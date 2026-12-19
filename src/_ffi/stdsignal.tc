@@ -1,0 +1,70 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file stdsignal.tc
+ * @brief Native signal registration and delivery.
+ *
+ * @details The host queues signals for polling outside the signal handler.
+ * Portable IDs are 1 (hangup), 2 (interrupt), 10 and 12 (user signals), and 15 (termination).
+ */
+
+/**
+ * @brief Native operations for trapping and polling process signals.
+ */
+extern signal from "stdsignal" = {
+
+    /**
+     * @brief Start trapping a signal: install the host handler that enqueues a message when this
+     * signal fires.
+     *
+     * @details Idempotent per signal id.
+     *
+     * @param sig The portable signal ID.
+     * @return 0 on success, -ENOTSUP if unsupported on this platform, negative errno on other error.
+     */
+    fn signal_notify(sig: int) -> int
+
+    /**
+     * @brief Restore the operating system’s default handling of the signal.
+     *
+     * @param sig The signal to configure.
+     * @return Zero on success or a negative error code.
+     */
+    fn signal_reset(sig: int) -> int
+
+    /**
+     * @brief Ignore a signal entirely (SIG_IGN). Returns 0 on success, negative errno.
+     *
+     * @param sig The signal to configure.
+     * @return Zero on success or a negative error code.
+     */
+    fn signal_ignore(sig: int) -> int
+
+    /**
+     * @brief Drain one pending signal from the runtime queue.
+     *
+     * @details Suspends the calling process until a trapped signal is pending (other processes keep
+     * running).
+     *
+     * @return The portable signal id (SIG_*) of the next pending signal, or negative errno on error.
+     */
+    fn signal_poll() -> int
+
+    /**
+     * @brief Non-blocking variant of signal_poll.
+     *
+     * @return The pending signal id (> 0), 0 if none pending, or negative errno.
+     */
+    fn signal_try_poll() -> int
+
+    /**
+     * @brief Raise a signal in the current process (for testing/self-signaling).
+     *
+     * @param sig The signal to configure.
+     * @return 0 on success, negative errno on error.
+     */
+    fn signal_raise(sig: int) -> int
+}

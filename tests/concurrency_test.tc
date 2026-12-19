@@ -1,0 +1,86 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file concurrency_test.tc
+ * @brief Worker counts, process notifications and shared ownership.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std.concurrent.concurrent import WaitGroup, Latch, Once, pool, fanOut, parallelMap, race
+from std.concurrent.primitives import ProcessStatus, ChannelStatus, NotifyStatus, exitOf
+
+fn square(x: int) -> int = x * x
+fn five() -> int = 5
+fn newList() -> int[] = []
+
+fn coordination(mut t: TestUnit) {
+    let wg = new WaitGroup()
+    wg.add(2u)
+    wg.done()
+    wg.done()
+    wg.wait()
+    t.assertEq(wg.count, 0u)
+    wg.add(1u)
+    wg.done()
+    wg.wait()
+    t.assertEq(wg.count, 0u)
+    let latch = new Latch()
+    latch.signal()
+    latch.wait()
+    latch.wait()
+    let once = new Once()
+    once.doOnce(fn() {})
+    once.doOnce(fn() { throw "ran twice" })
+    t.assertTrue(once.fired)
+}
+
+fn workers(mut t: TestUnit) {
+    let a = [3, 1, 2]
+    let empty: int[] = []
+    t.assertEq(parallelMap(a, square)[0u], 9)
+    t.assertEq(pool(2u, a, square)[1u], 1)
+    t.assertEq(pool(0u, a, square)[2u], 4)
+    t.assertEq(pool(10u, empty, square).length, 0u)
+    let ch = channel<int>(3u)
+    let tx = ch.getSender()
+    fanOut(a, 0u, fn(x: int) { tx.send(x) })
+    fanOut(empty, 2u, fn(x: int) { throw "empty fan-out" })
+    let sum = 0
+    foreach i in 0u, a.length {
+        let (x, status) = ch.tryRecv()
+        if status != ChannelStatus.Ok { throw "missing fan-out message" }
+        sum = sum + x
+    }
+    t.assertEq(sum, 6)
+    t.assertEq(race<int>([five, five]), 5)
+}
+
+fn ownership(mut t: TestUnit) {
+    let owner = shared spawn newList()
+    when owner as xs { xs.push(7) }
+    let size = when owner as xs => xs.length
+    t.assertEq(size, 1u)
+    let exits = channel<uint>(1u)
+    t.assertEq(owner.p.notify(exits), NotifyStatus.Registered as uint)
+    let pid = owner.p.pid()
+    owner.close()
+    let (result, status) = owner.p.await()
+    if status != ProcessStatus.Ok { throw "owner failed" }
+    t.assertEq(result[0u], 7)
+    let (packed, st) = exits.recv()
+    if st != ChannelStatus.Ok { throw "missing owner exit" }
+    let event = exitOf(packed)
+    t.assertEq(event.pid, pid)
+    t.assertEq(event.code, 0u)
+    t.assertFalse(event.crashed)
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("coordination", "Synchronization primitives", coordination)
+    let unit1 = new TestUnit("workers", "Ordered results and pooled side effects", workers)
+    let unit2 = new TestUnit("ownership", "Shared state and exit notification", ownership)
+    let suite = new UnitSet("std.concurrency", "", [unit0, unit1, unit2])
+    return suite.run()
+}

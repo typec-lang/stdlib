@@ -1,0 +1,51 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file error_test.tc
+ * @brief Public API tests for std.error.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std.error import Error, ChainedError, err, errCode, wrap, cause, rootCause
+
+type CustomError = class ChainedError {
+    let local inner: Error
+    mut fn init(*inner: Error) { this.inner = inner }
+    fn message() -> string = "custom"
+    fn code() -> int = 17
+    fn *cause() -> Error = this.inner
+    fn toString() -> string = "custom failure"
+}
+
+fn checkError(mut t: TestUnit) {
+    let plain = err("missing")
+    t.assertTrue(cause(plain) == null)
+    t.assertTrue(rootCause(plain) == plain)
+    t.assertEq(wrap("read", plain).toString(), "read\n  caused by: missing")
+
+    let file = errCode("File not found", 2)
+    let config = wrap("Failed to load configuration", file)
+    let startup = wrap("Failed to initialize", config)
+    t.assertEq(startup.message(), "Failed to initialize")
+    t.assertEq(startup.code(), 2)
+    t.assertTrue(startup.cause() == config)
+    t.assertTrue(cause(startup) == config)
+    t.assertTrue(rootCause(startup) == file)
+    t.assertTrue(cause(config) == file)
+    t.assertEq(startup.toString(), "Failed to initialize\n  caused by: Failed to load configuration\n  caused by: [2] File not found")
+
+    let custom: Error = new CustomError(file)
+    let outer: Error = wrap("outer", custom)
+    t.assertTrue(cause(custom) == file)
+    t.assertTrue(rootCause(outer) == file)
+    t.assertEq(outer.code(), 17)
+    t.assertEq(outer.toString(), "outer\n  caused by: custom failure")
+}
+
+fn main() -> uint {
+    let unit = new TestUnit("chains", "Context and causes", checkError)
+    let suite = new UnitSet("std.error", "", [unit])
+    return suite.run()
+}

@@ -1,0 +1,179 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file json.tc
+ * @brief Native JSON document handles, node navigation and serialization.
+ */
+
+/**
+ * @brief An opaque native JSON document handle.
+ */
+type JsonHandle = opaque<ptr>
+
+/**
+ * @brief Native JSON parsing, navigation and serialization.
+ */
+extern stdjson from "stdjson" = {
+    /**
+     * @brief Parse text into a native document.
+     *
+     * @param text The source text.
+     * @return A handle to inspect with @ref parse_ok or `null` on allocation failure.
+     */
+    fn parse(text: string) -> JsonHandle?
+
+    /**
+     * @brief Check the parser status.
+     *
+     * @param doc The parsed document handle.
+     * @return True if parsing succeeded.
+     */
+    fn parse_ok(doc: JsonHandle) -> bool
+
+    /**
+     * @brief Inspect a parse failure.
+     *
+     * @param doc The parsed document handle.
+     * @return The diagnostic string if available.
+     */
+    fn parse_error_msg(doc: JsonHandle) -> string?
+
+    /**
+     * @brief Locate a parse failure.
+     *
+     * @param doc The parsed document handle.
+     * @return The byte offset and a validity flag.
+     */
+    fn parse_error_pos(doc: JsonHandle) -> (uint, bool)
+
+    /**
+     * @brief Locate the document root.
+     *
+     * @param doc The parsed document handle.
+     * @return The root index and a success flag.
+     */
+    fn root(doc: JsonHandle) -> (uint, bool)
+
+    /**
+     * @brief Inspect the native node type.
+     *
+     * @param doc The parsed document handle.
+     * @param idx The node index in the parsed document.
+     * @return The node's numeric type tag.
+     */
+    fn kind(doc: JsonHandle, idx: uint) -> int
+
+    /**
+     * @brief Read a boolean node.
+     *
+     * @param doc The parsed document handle.
+     * @param idx The node index in the parsed document.
+     * @return The boolean and a success flag.
+     */
+    fn as_bool(doc: JsonHandle, idx: uint) -> (bool, bool)
+
+    /**
+     * @brief Read an unsigned integer node.
+     *
+     * @param doc The parsed document handle.
+     * @param idx The node index in the parsed document.
+     * @return The unsigned value and a success flag.
+     */
+    fn as_uint(doc: JsonHandle, idx: uint) -> (uint, bool)
+
+    /**
+     * @brief Read a signed integer node.
+     *
+     * @param doc The parsed document handle.
+     * @param idx The node index in the parsed document.
+     * @return The signed value and a success flag.
+     */
+    fn as_sint(doc: JsonHandle, idx: uint) -> (int, bool)
+
+    /**
+     * @brief Read a floating-point node.
+     *
+     * @param doc The parsed document handle.
+     * @param idx The node index in the parsed document.
+     * @return The floating-point value and a success flag.
+     */
+    fn as_real(doc: JsonHandle, idx: uint) -> (f64, bool)
+
+    /**
+     * @brief Read a string node.
+     *
+     * @param doc The parsed document handle.
+     * @param idx The node index in the parsed document.
+     * @return The decoded string or `null`.
+     */
+    fn as_string(doc: JsonHandle, idx: uint) -> string?
+
+    /**
+     * @brief Locate an object member.
+     *
+     * @param doc The parsed document handle.
+     * @param idx The node index in the parsed document.
+     * @param key The object member name.
+     * @return The member index and a success flag.
+     */
+    fn obj_get(doc: JsonHandle, idx: uint, key: string) -> (uint, bool)
+
+    /**
+     * @brief Locate an array element.
+     *
+     * @param doc The parsed document handle.
+     * @param idx The node index in the parsed document.
+     * @param index The zero-based position.
+     * @return The node index and a success flag.
+     */
+    fn arr_get(doc: JsonHandle, idx: uint, index: int) -> (uint, bool)
+
+    /**
+     * @brief Inspect a container's size.
+     *
+     * @param doc The parsed document handle.
+     * @param idx The node index in the parsed document.
+     * @return The member count and a success flag.
+     */
+    fn node_size(doc: JsonHandle, idx: uint) -> (int, bool)
+
+    /**
+     * @brief Prepare to iterate over a container.
+     *
+     * @param doc The parsed document handle.
+     * @param idx The node index in the parsed document.
+     * @return The initial cursor, item count, flat layout flag and success flag.
+     */
+    fn iter_begin(doc: JsonHandle, idx: uint) -> (uint, uint, bool, bool)
+
+    /**
+     * @brief Advance an object cursor.
+     *
+     * @param doc The parsed document handle.
+     * @param cursor The current iterator position.
+     * @return The key, value index, next cursor and success flag.
+     */
+    fn obj_iter_step(doc: JsonHandle, cursor: uint) -> (string?, uint, uint, bool)
+
+    /**
+     * @brief Advance an array cursor.
+     *
+     * @param doc The parsed document handle.
+     * @param cursor The current iterator position.
+     * @return The value index, next cursor and success flag.
+     */
+    fn arr_iter_step(doc: JsonHandle, cursor: uint) -> (uint, uint, bool)
+
+    /**
+     * @brief Encode one node and its descendants.
+     *
+     * @param doc The parsed document handle.
+     * @param idx The node index in the parsed document.
+     * @param pretty Whether to indent the output.
+     * @return The JSON text or `null` on failure.
+     */
+    fn serialize(doc: JsonHandle, idx: uint, pretty: bool) -> string?
+}

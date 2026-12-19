@@ -1,0 +1,189 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file hash_test.tc
+ * @brief Hash collisions, deleted slots, growth and custom key contracts.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std.collections.map.hashmap import HashMap
+from std.collections.set.hashset import HashSet
+from std.collections.interfaces import Collection, Map, Set
+from std.core import Hashable, Equatable, Comparable, ToString
+
+type Key = class Hashable, Equatable<Key>, Comparable<Key>, ToString {
+    let n: uint
+    mut fn init(n: uint) { this.n = n }
+    fn hash() -> uint = this.n % 4u
+    fn eq(other: Key) -> bool = this.n == other.n
+    fn compareTo(other: Key) -> int = (this.n as int) - (other.n as int)
+    fn toString() -> string = "key " + this.n
+}
+
+fn checkKeys(mut t: TestUnit) {
+    let a = new Key(1u)
+    let b = new Key(5u)
+    let order: Comparable<Key> = a
+    let label: ToString = b
+    t.assertEq(a.hash(), b.hash())
+    t.assertFalse(a.eq(b))
+    t.assertTrue(order.compareTo(b) < 0)
+    t.assertEq(label.toString(), "key 5")
+    let m = new HashMap<Key, int>(0u)
+    let map: Map<Key, int> = m
+    let collection: Collection = map
+    t.assertTrue(map.isEmpty())
+    t.assertEq(map.set(a, 10), 10)
+    m[b] = 20
+    t.assertEq(collection.size(), 2u)
+    t.assertEq(m[new Key(1u)], 10)
+    t.assertTrue(map.remove(a))
+    t.assertFalse(map.remove(a))
+    t.assertFalse(map.has(a))
+    t.assertEq(m.getOr(a, -1), -1)
+    t.assertTrue(map.has(b))
+    t.assertEq(map.get(b), 20)
+    map.set(new Key(5u), 30)
+    t.assertEq(map.size(), 1u)
+    t.assertEq(m.getOr(b, 0), 30)
+    t.assertTrue(map.keys()[0u].eq(b))
+    t.assertEq(map.values()[0u], 30)
+    let pairs = m.entries()
+    t.assertEq(pairs[0u].key.n, 5u)
+    t.assertEq(pairs[0u].value, 30)
+    let it = m.getIterator()
+    t.assertTrue(it.hasNext())
+    let (key, value) = it.next()
+    t.assertTrue(key.eq(b))
+    t.assertEq(value, 30)
+    t.assertFalse(it.hasNext())
+    m.forEach(fn(k: Key, v: int) {
+        if k.n != 5u || v != 30 { throw "unexpected map entry" }
+    })
+    collection.clear()
+    t.assertTrue(map.isEmpty())
+    t.assertFalse(map.has(b))
+    map.set(a, 40)
+    t.assertFalse(collection.isEmpty())
+    map.clear()
+    t.assertTrue(collection.isEmpty())
+
+    let s = new HashSet<Key>(0u)
+    let set: Set<Key> = s
+    t.assertTrue(set.isEmpty())
+    t.assertTrue(set.add(a))
+    t.assertFalse(set.add(new Key(1u)))
+    t.assertTrue(set.add(b))
+    t.assertTrue(set.remove(a))
+    t.assertFalse(set.remove(a))
+    t.assertTrue(set.contains(b))
+    t.assertEq(set.size(), 1u)
+    t.assertTrue(set.toArray()[0u].eq(b))
+    let cursor = s.getIterator()
+    t.assertTrue(cursor.hasNext())
+    let (index, item) = cursor.next()
+    t.assertEq(index, 0u)
+    t.assertTrue(item.eq(b))
+    t.assertFalse(cursor.hasNext())
+    set.clear()
+    t.assertTrue(set.isEmpty())
+}
+
+fn readMissingKey(useBrackets: bool) -> int {
+    let key = new Key(1u)
+    if useBrackets {
+        let m = new HashMap<Key, int>()
+        m[key] = 7
+        m.remove(key)
+        return m[key]
+    }
+    let map: Map<Key, int?> = new HashMap<Key, int?>()
+    return map.get(key) ?? 0
+}
+
+fn checkMissingKey(mut t: TestUnit) {
+    foreach useBrackets in [false, true] {
+        let task = spawn readMissingKey(useBrackets)
+        let (_, _) = task.await()
+        let (code, message) = task.getError()
+        t.assertNeq(code, 0u)
+        t.assertTrue(message == "HashMap: key not found")
+    }
+}
+
+fn checkNullableLookup(mut t: TestUnit) {
+    let a = new Key(1u)
+    let b = new Key(5u)
+    let m = new HashMap<Key, int?>(2u)
+    let map: Map<Key, int?> = m
+    t.assertFalse(map.has(a))
+    m[a] = null
+    t.assertTrue(map.has(a))
+    t.assertNull(map.get(a))
+    t.assertNull(m[a])
+    t.assertNull(m.getOr(a, 42))
+    t.assertFalse(map.has(b))
+    t.assertEq(m.getOr(b, 42) ?? -1, 42)
+    map.set(b, 0)
+    t.assertEq(map.get(b) ?? -1, 0)
+    t.assertEq(m[b] ?? -1, 0)
+    t.assertEq(map.size(), 2u)
+    t.assertTrue(map.has(a))
+    t.assertNull(map.get(a))
+    let missing: int? = null
+    m[b] = missing
+    t.assertTrue(map.has(b))
+    t.assertNull(m[b])
+    m[b] = 0
+    t.assertEq(m[b] ?? -1, 0)
+    let objects = new HashMap<Key, Key?>(2u)
+    objects[a] = b
+    t.assertTrue(objects.get(a) == b)
+    t.assertFalse(objects.has(b))
+    objects[b] = null
+    t.assertTrue(objects.has(b))
+    t.assertNull(objects.get(b))
+    t.assertTrue(objects[a] == b)
+    t.assertEq(objects.size(), 2u)
+}
+
+fn checkProbes(mut t: TestUnit) {
+    let m = new HashMap<Key, uint>(4u)
+    let s = new HashSet<Key>(4u)
+    foreach i in 0u, 4u {
+        let k = new Key(i)
+        m.set(k, i)
+        s.add(k)
+        t.assertTrue(m.remove(k))
+        t.assertTrue(s.remove(k))
+    }
+    t.assertFalse(m.has(new Key(4u)))
+    t.assertFalse(s.contains(new Key(4u)))
+    let bigMap = new HashMap<Key, uint>()
+    let bigSet = new HashSet<Key>()
+    foreach i in 0u, 32u {
+        let k = new Key(i)
+        m.set(k, i)
+        s.add(k)
+        bigMap.set(k, i)
+        bigSet.add(k)
+    }
+    foreach i in 0u, 32u {
+        let k = new Key(i)
+        t.assertEq(m.get(k), i)
+        t.assertTrue(s.contains(k))
+        t.assertEq(bigMap.get(k), i)
+        t.assertTrue(bigSet.contains(k))
+    }
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("checkKeys", "Equality and collision handling", checkKeys)
+    let unit1 = new TestUnit("checkProbes", "Reuse tombstones and rehash live entries", checkProbes)
+    let unit2 = new TestUnit("checkNullableLookup", "Stored nulls and zero values", checkNullableLookup)
+    let unit3 = new TestUnit("checkMissingKey", "Missing keys throw on get and bracket reads", checkMissingKey)
+    let suite = new UnitSet("std.hash", "", [unit0, unit1, unit2, unit3])
+    return suite.run()
+}

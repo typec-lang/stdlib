@@ -1,0 +1,575 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file stdmath.tc
+ * @brief Native floating-point functions and integer absolute values.
+ */
+
+/**
+ * @brief Math API — standard mathematical functions.
+ *
+ * @details All functions come in f32 and f64 variants (suffixed 'f' and 'd').
+ * Integer absolute value: absi32, absi64.
+ *
+ * Special value checks (isnan, isinf, isfinite) return bool.
+ * All other functions return the same float type as their input.
+ */
+extern MathAPI from "stdmath" = {
+
+    /**
+     * @brief Absolute value (f32).
+     *
+     * @param f The floating-point input.
+     * @return The magnitude of the input.
+     */
+    fn absf(f: f32) -> f32
+
+    /**
+     * @brief Absolute value (f64).
+     *
+     * @param f The floating-point input.
+     * @return The magnitude of the input.
+     */
+    fn absd(f: f64) -> f64
+
+    /**
+     * @brief Absolute value (int).
+     *
+     * @param i The integer input.
+     * @return The magnitude of the input.
+     */
+    fn absi32(i: int) -> int
+
+    /**
+     * @brief Absolute value (int).
+     *
+     * @param i The integer input.
+     * @return The magnitude of the input.
+     */
+    fn absi64(i: int) -> int
+
+    /**
+     * @brief Raise base to exp (f32).
+     *
+     * @param base The base to raise.
+     * @param exp The exponent.
+     * @return The base raised to the exponent.
+     */
+    fn powf(base: f32, exp: f32) -> f32
+
+    /**
+     * @brief Raise base to exp (f64).
+     *
+     * @param base The base to raise.
+     * @param exp The exponent.
+     * @return The base raised to the exponent.
+     */
+    fn powd(base: f64, exp: f64) -> f64
+
+    /**
+     * @brief Square root (f32).
+     *
+     * @param f The floating-point input.
+     * @return The nonnegative root or NaN for negative input.
+     */
+    fn sqrtf(f: f32) -> f32
+
+    /**
+     * @brief Square root (f64).
+     *
+     * @param f The floating-point input.
+     * @return The nonnegative root or NaN for negative input.
+     */
+    fn sqrtd(f: f64) -> f64
+
+    /**
+     * @brief E^x (f32).
+     *
+     * @param f The floating-point input.
+     * @return Euler's number raised to the input power.
+     */
+    fn expf(f: f32) -> f32
+
+    /**
+     * @brief E^x (f64).
+     *
+     * @param f The floating-point input.
+     * @return Euler's number raised to the input power.
+     */
+    fn expd(f: f64) -> f64
+
+    /**
+     * @brief Natural logarithm (f32).
+     *
+     * @param f The floating-point input.
+     * @return The logarithm to base e.
+     */
+    fn logf(f: f32) -> f32
+
+    /**
+     * @brief Natural logarithm (f64).
+     *
+     * @param f The floating-point input.
+     * @return The logarithm to base e.
+     */
+    fn logd(f: f64) -> f64
+
+    /**
+     * @brief Base-10 logarithm (f32).
+     *
+     * @param f The floating-point input.
+     * @return The logarithm to base ten.
+     */
+    fn log10f(f: f32) -> f32
+
+    /**
+     * @brief Base-10 logarithm (f64).
+     *
+     * @param f The floating-point input.
+     * @return The logarithm to base ten.
+     */
+    fn log10d(f: f64) -> f64
+
+    /**
+     * @brief Base-2 logarithm (f32).
+     *
+     * @param f The floating-point input.
+     * @return The logarithm to base two.
+     */
+    fn log2f(f: f32) -> f32
+
+    /**
+     * @brief Base-2 logarithm (f64).
+     *
+     * @param f The floating-point input.
+     * @return The logarithm to base two.
+     */
+    fn log2d(f: f64) -> f64
+
+    /**
+     * @brief Ceiling — smallest integer >= x (f32).
+     *
+     * @param f The floating-point input.
+     * @return The smallest integer greater than or equal to the input.
+     */
+    fn ceilf(f: f32) -> f32
+
+    /**
+     * @brief Ceiling — smallest integer >= x (f64).
+     *
+     * @param f The floating-point input.
+     * @return The smallest integer greater than or equal to the input.
+     */
+    fn ceild(f: f64) -> f64
+
+    /**
+     * @brief Floor — largest integer <= x (f32).
+     *
+     * @param f The floating-point input.
+     * @return The largest integer less than or equal to the input.
+     */
+    fn floorf(f: f32) -> f32
+
+    /**
+     * @brief Floor — largest integer <= x (f64).
+     *
+     * @param f The floating-point input.
+     * @return The largest integer less than or equal to the input.
+     */
+    fn floord(f: f64) -> f64
+
+    /**
+     * @brief Round to the nearest integer in single precision.
+     *
+     * @param f The floating-point input.
+     * @return The rounded value.
+     */
+    fn roundf(f: f32) -> f32
+
+    /**
+     * @brief Round to the nearest integer in double precision.
+     *
+     * @param f The floating-point input.
+     * @return The rounded value.
+     */
+    fn roundd(f: f64) -> f64
+
+    /**
+     * @brief Sine (f32, radians).
+     *
+     * @param f The floating-point input.
+     * @return The sine of the input angle.
+     */
+    fn sinf(f: f32) -> f32
+
+    /**
+     * @brief Sine (f64, radians).
+     *
+     * @param f The floating-point input.
+     * @return The sine of the input angle.
+     */
+    fn sind(f: f64) -> f64
+
+    /**
+     * @brief Cosine (f32, radians).
+     *
+     * @param f The floating-point input.
+     * @return The cosine of the input angle.
+     */
+    fn cosf(f: f32) -> f32
+
+    /**
+     * @brief Cosine (f64, radians).
+     *
+     * @param f The floating-point input.
+     * @return The cosine of the input angle.
+     */
+    fn cosd(f: f64) -> f64
+
+    /**
+     * @brief Tangent (f32, radians).
+     *
+     * @param f The floating-point input.
+     * @return The tangent of the input angle.
+     */
+    fn tanf(f: f32) -> f32
+
+    /**
+     * @brief Tangent (f64, radians).
+     *
+     * @param f The floating-point input.
+     * @return The tangent of the input angle.
+     */
+    fn tand(f: f64) -> f64
+
+    /**
+     * @brief Arc sine (f32), returns radians.
+     *
+     * @param f The floating-point input.
+     * @return The principal angle in radians.
+     */
+    fn asinf(f: f32) -> f32
+
+    /**
+     * @brief Arc sine (f64), returns radians.
+     *
+     * @param f The floating-point input.
+     * @return The principal angle in radians.
+     */
+    fn asind(f: f64) -> f64
+
+    /**
+     * @brief Arc cosine (f32), returns radians.
+     *
+     * @param f The floating-point input.
+     * @return The principal angle in radians.
+     */
+    fn acosf(f: f32) -> f32
+
+    /**
+     * @brief Arc cosine (f64), returns radians.
+     *
+     * @param f The floating-point input.
+     * @return The principal angle in radians.
+     */
+    fn acosd(f: f64) -> f64
+
+    /**
+     * @brief Arc tangent (f32), returns radians.
+     *
+     * @param f The floating-point input.
+     * @return The principal angle in radians.
+     */
+    fn atanf(f: f32) -> f32
+
+    /**
+     * @brief Arc tangent (f64), returns radians.
+     *
+     * @param f The floating-point input.
+     * @return The principal angle in radians.
+     */
+    fn atand(f: f64) -> f64
+
+    /**
+     * @brief Hyperbolic sine (f32).
+     *
+     * @param f The floating-point input.
+     * @return The hyperbolic sine of the input.
+     */
+    fn sinhf(f: f32) -> f32
+
+    /**
+     * @brief Hyperbolic sine (f64).
+     *
+     * @param f The floating-point input.
+     * @return The hyperbolic sine of the input.
+     */
+    fn sinhd(f: f64) -> f64
+
+    /**
+     * @brief Hyperbolic cosine (f32).
+     *
+     * @param f The floating-point input.
+     * @return The hyperbolic cosine of the input.
+     */
+    fn coshf(f: f32) -> f32
+
+    /**
+     * @brief Hyperbolic cosine (f64).
+     *
+     * @param f The floating-point input.
+     * @return The hyperbolic cosine of the input.
+     */
+    fn coshd(f: f64) -> f64
+
+    /**
+     * @brief Hyperbolic tangent (f32).
+     *
+     * @param f The floating-point input.
+     * @return The hyperbolic tangent of the input.
+     */
+    fn tanhf(f: f32) -> f32
+
+    /**
+     * @brief Hyperbolic tangent (f64).
+     *
+     * @param f The floating-point input.
+     * @return The hyperbolic tangent of the input.
+     */
+    fn tanhd(f: f64) -> f64
+
+    /**
+     * @brief Inverse hyperbolic sine (f32).
+     *
+     * @param f The floating-point input.
+     * @return The inverse hyperbolic sine of the input.
+     */
+    fn asinhf(f: f32) -> f32
+
+    /**
+     * @brief Inverse hyperbolic sine (f64).
+     *
+     * @param f The floating-point input.
+     * @return The inverse hyperbolic sine of the input.
+     */
+    fn asinhd(f: f64) -> f64
+
+    /**
+     * @brief Inverse hyperbolic cosine (f32).
+     *
+     * @param f The floating-point input.
+     * @return The inverse hyperbolic cosine of the input.
+     */
+    fn acoshf(f: f32) -> f32
+
+    /**
+     * @brief Inverse hyperbolic cosine (f64).
+     *
+     * @param f The floating-point input.
+     * @return The inverse hyperbolic cosine of the input.
+     */
+    fn acoshd(f: f64) -> f64
+
+    /**
+     * @brief Inverse hyperbolic tangent (f32).
+     *
+     * @param f The floating-point input.
+     * @return The inverse hyperbolic tangent of the input.
+     */
+    fn atanhf(f: f32) -> f32
+
+    /**
+     * @brief Inverse hyperbolic tangent (f64).
+     *
+     * @param f The floating-point input.
+     * @return The inverse hyperbolic tangent of the input.
+     */
+    fn atanhd(f: f64) -> f64
+
+    /**
+     * @brief Hypotenuse — sqrt(a*a + b*b) without overflow (f32).
+     *
+     * @param a The first operand.
+     * @param b The second operand.
+     * @return The Euclidean length of the pair.
+     */
+    fn hypotf(a: f32, b: f32) -> f32
+
+    /**
+     * @brief Hypotenuse — sqrt(a*a + b*b) without overflow (f64).
+     *
+     * @param a The first operand.
+     * @param b The second operand.
+     * @return The Euclidean length of the pair.
+     */
+    fn hypotd(a: f64, b: f64) -> f64
+
+    /**
+     * @brief Copy sign of b onto magnitude of a (f32).
+     *
+     * @param a The first operand.
+     * @param b The second operand.
+     * @return The magnitude of @p a with the sign of @p b.
+     */
+    fn copysignf(a: f32, b: f32) -> f32
+
+    /**
+     * @brief Copy sign of b onto magnitude of a (f64).
+     *
+     * @param a The first operand.
+     * @param b The second operand.
+     * @return The magnitude of @p a with the sign of @p b.
+     */
+    fn copysignd(a: f64, b: f64) -> f64
+
+    /**
+     * @brief Check if value is NaN (f32).
+     *
+     * @param f The floating-point input.
+     * @return True if the input is NaN.
+     */
+    fn isnanf(f: f32) -> bool
+
+    /**
+     * @brief Check if value is NaN (f64).
+     *
+     * @param f The floating-point input.
+     * @return True if the input is NaN.
+     */
+    fn isnand(f: f64) -> bool
+
+    /**
+     * @brief Check if value is +/- infinity (f32).
+     *
+     * @param f The floating-point input.
+     * @return True for positive or negative infinity.
+     */
+    fn isinff(f: f32) -> bool
+
+    /**
+     * @brief Check if value is +/- infinity (f64).
+     *
+     * @param f The floating-point input.
+     * @return True for positive or negative infinity.
+     */
+    fn isinfd(f: f64) -> bool
+
+    /**
+     * @brief Check if value is finite (not NaN, not infinity) (f32).
+     *
+     * @param f The floating-point input.
+     * @return False for infinity or NaN.
+     */
+    fn isfinitef(f: f32) -> bool
+
+    /**
+     * @brief Check if value is finite (not NaN, not infinity) (f64).
+     *
+     * @param f The floating-point input.
+     * @return False for infinity or NaN.
+     */
+    fn isfinited(f: f64) -> bool
+
+    /**
+     * @brief Arc tangent of y/x, using signs to determine quadrant (f32, radians).
+     *
+     * @param y The vertical coordinate.
+     * @param x The horizontal coordinate.
+     * @return The signed angle in radians from the positive x-axis.
+     */
+    fn atan2f(y: f32, x: f32) -> f32
+
+    /**
+     * @brief Arc tangent of y/x, using signs to determine quadrant (f64, radians).
+     *
+     * @param y The vertical coordinate.
+     * @param x The horizontal coordinate.
+     * @return The signed angle in radians from the positive x-axis.
+     */
+    fn atan2d(y: f64, x: f64) -> f64
+
+    /**
+     * @brief Floating-point remainder of a/b (f32).
+     *
+     * @param a The first operand.
+     * @param b The second operand.
+     * @return The remainder after division toward zero.
+     */
+    fn fmodf(a: f32, b: f32) -> f32
+
+    /**
+     * @brief Floating-point remainder of a/b (f64).
+     *
+     * @param a The first operand.
+     * @param b The second operand.
+     * @return The remainder after division toward zero.
+     */
+    fn fmodd(a: f64, b: f64) -> f64
+
+    /**
+     * @brief Minimum of two values (f32). Returns NaN if either is NaN.
+     *
+     * @param a The first operand.
+     * @param b The second operand.
+     * @return The lesser of the two operands.
+     */
+    fn minf(a: f32, b: f32) -> f32
+
+    /**
+     * @brief Minimum of two values (f64). Returns NaN if either is NaN.
+     *
+     * @param a The first operand.
+     * @param b The second operand.
+     * @return The lesser of the two operands.
+     */
+    fn mind(a: f64, b: f64) -> f64
+
+    /**
+     * @brief Maximum of two values (f32). Returns NaN if either is NaN.
+     *
+     * @param a The first operand.
+     * @param b The second operand.
+     * @return The greater of the two operands.
+     */
+    fn maxf(a: f32, b: f32) -> f32
+
+    /**
+     * @brief Maximum of two values (f64). Returns NaN if either is NaN.
+     *
+     * @param a The first operand.
+     * @param b The second operand.
+     * @return The greater of the two operands.
+     */
+    fn maxd(a: f64, b: f64) -> f64
+
+    /**
+     * @brief Positive infinity (f32).
+     *
+     * @return Positive infinity.
+     */
+    fn inff() -> f32
+
+    /**
+     * @brief Positive infinity (f64).
+     *
+     * @return Positive infinity.
+     */
+    fn infd() -> f64
+
+    /**
+     * @brief Quiet NaN (f32).
+     *
+     * @return A floating-point NaN.
+     */
+    fn nanf() -> f32
+
+    /**
+     * @brief Quiet NaN (f64).
+     *
+     * @return A floating-point NaN.
+     */
+    fn nand() -> f64
+}

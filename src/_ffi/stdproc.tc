@@ -1,0 +1,141 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file stdproc.tc
+ * @brief Native process creation, pipe I/O and termination.
+ *
+ * @details The child handle owns its pipes. Finalization closes them and attempts
+ * a nonblocking reap. Signal the child explicitly if it must stop before cleanup.
+ */
+
+/**
+ * @brief An opaque reference to a native child process.
+ */
+type ChildHandle = opaque<ptr>
+
+/**
+ * @brief Spawn, communicate with and wait for native child processes.
+ *
+ * @details Combine pipe flags for stdin (1), stdout (2) and stderr (4).
+ * Flag 8 merges stderr into stdout. Unselected streams are inherited.
+ */
+extern proc from "stdproc" = {
+
+    /**
+     * @brief Spawn a child process. — forks, may block briefly on exec.
+     *
+     * @param program Executable path (resolved via PATH if no slash).
+     * @param argv Argument vector including argv[0].
+     * @param envp "KEY=VALUE" strings; empty = inherit parent env.
+     * @param cwd Working directory; empty = inherit parent cwd.
+     * @param flags PIPE_* / COMBINE_STDERR bitmask.
+     * @return (handle, errno). handle=null on failure.
+     */
+    fn proc_spawn(program: string, argv: string[], envp: string[], cwd: string, flags: int) -> (ChildHandle?, int)
+
+    /**
+     * @brief OS pid of a live child. Returns pid > 0, or 0 once reaped.
+     *
+     * @param child The child process.
+     * @return The child's process identifier.
+     */
+    fn proc_pid(child: ChildHandle) -> int
+
+    /**
+     * @brief Write to the child's stdin pipe.
+     *
+     * @details Requires PIPE_STDIN at spawn. Suspends if the pipe buffer is full.
+     *
+     * @param child The child process.
+     * @param buf The byte buffer.
+     * @param len The number of bytes to process.
+     * @return Bytes written (may be < len), or negative errno.
+     */
+    fn proc_write_stdin(mut child: ChildHandle, buf: byte[], len: uint) -> int
+
+    /**
+     * @brief Read from the child's stdout pipe.
+     *
+     * @details Requires PIPE_STDOUT at spawn. Suspends until data is available.
+     *
+     * @param child The child process.
+     * @param buf The byte buffer.
+     * @param len The number of bytes to process.
+     * @return Bytes read (> 0), 0 on EOF, or negative errno.
+     */
+    fn proc_read_stdout(child: ChildHandle, mut buf: byte[], len: uint) -> int
+
+    /**
+     * @brief Read from the child's stderr pipe.
+     *
+     * @details Requires PIPE_STDERR at spawn (and not COMBINE_STDERR).
+     *
+     * @param child The child process.
+     * @param buf The byte buffer.
+     * @param len The number of bytes to process.
+     * @return Bytes read (> 0), 0 on EOF, or negative errno.
+     */
+    fn proc_read_stderr(child: ChildHandle, mut buf: byte[], len: uint) -> int
+
+    /**
+     * @brief Close the parent's stdin write-end (signals EOF to the child).
+     *
+     * @details No-op if stdin was not piped. Returns 0 on success, negative errno.
+     *
+     * @param child The child process.
+     * @return Zero on success or a negative error code.
+     */
+    fn proc_close_stdin(mut child: ChildHandle) -> int
+
+    /**
+     * @brief Wait for the child to exit. Suspends until it terminates.
+     *
+     * @details   exit_code - normal exit code, OR terminating signal number if signaled=1
+     *   signaled  - 1 if killed by signal, 0 if exited normally
+     *   errno     - 0 on success, negative errno if wait itself failed
+     *
+     * @param child The child process.
+     * @return (exit_code, signaled, errno).
+     */
+    fn proc_wait(mut child: ChildHandle) -> (int, int, int)
+
+    /**
+     * @brief Non-blocking status check (WNOHANG).
+     *
+     * @details   exited    - 1 if terminated, 0 if still running
+     *   exit_code - valid only when exited=1
+     *   signaled  - 1 if killed by signal (valid only when exited=1)
+     *
+     * @param child The child process.
+     * @return (exited, exit_code, signaled).
+     */
+    fn proc_try_wait(mut child: ChildHandle) -> (int, int, int)
+
+    /**
+     * @brief Send an arbitrary signal to the child.
+     *
+     * @param child The child process.
+     * @param sig The signal number.
+     * @return 0 on success, negative errno. No-op if already reaped.
+     */
+    fn proc_signal(mut child: ChildHandle, sig: int) -> int
+
+    /**
+     * @brief Graceful stop — sends SIGTERM (or TerminateProcess on Windows).
+     *
+     * @param child The child process.
+     * @return 0 on success, negative errno.
+     */
+    fn proc_terminate(mut child: ChildHandle) -> int
+
+    /**
+     * @brief Hard stop — sends SIGKILL (or TerminateProcess with force on Windows).
+     *
+     * @param child The child process.
+     * @return 0 on success, negative errno.
+     */
+    fn proc_kill(mut child: ChildHandle) -> int
+}

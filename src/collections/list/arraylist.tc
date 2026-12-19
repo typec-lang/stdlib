@@ -1,0 +1,359 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file arraylist.tc
+ * @brief Resizable lists with indexed access and ordered iteration.
+ */
+
+from std.core import Iterator, Iterable, Clone
+from std.collections.interfaces import List
+
+/**
+ * @brief Iterator over an ArrayList, yielding (index, element) pairs.
+ *
+ * @details Drives `foreach idx, value in list { }`.
+ *
+ * @tparam T The element type.
+ */
+type ArrayListIterator<T> = class Iterator<uint, T> {
+    let local data: T[]
+    let local len: uint
+    let local pos: uint
+
+    /**
+     * @brief Iterate over the occupied prefix of the list.
+     *
+     * @param data The input data.
+     * @param len The number of stored elements.
+     */
+    mut fn init(*data: T[], len: uint) {
+        this.data = data
+        this.len = len
+        this.pos = 0
+    }
+
+    /**
+     * @brief Check whether another entry is available.
+     *
+     * @return True when another call to `next` can yield an entry.
+     */
+    fn hasNext() -> bool {
+        return this.pos < this.len
+    }
+
+    /**
+     * @brief Advance the iterator.
+     *
+     * @return The next key and value.
+     */
+    mut fn *next() -> (uint, T) {
+        let idx = this.pos
+        this.pos = this.pos + 1
+        return (idx, this.data[idx])
+    }
+}
+
+/**
+ * @brief A resizable list with constant-time indexed access.
+ *
+ * @tparam T The element type.
+ */
+type ArrayList<T> = class List<T>, Iterable<uint, T>, Clone<ArrayList<T>> {
+    let local data: T[]
+    let local count: uint
+
+    /**
+     * @brief Create an empty list that grows on first insertion.
+     */
+    mut fn init() {
+        this.data = []
+        this.count = 0
+    }
+
+    /**
+     * @brief Create an empty list. The requested capacity is currently ignored.
+     *
+     * @param initialCapacity The requested initial capacity.
+     */
+    mut fn init(initialCapacity: uint) {
+        this.data = []
+        this.count = 0
+    }
+
+    /**
+     * @brief Copy the input elements into a new list.
+     *
+     * @param fromArray The initial elements in order.
+     */
+    mut fn init(*fromArray: T[]) {
+        let n = fromArray.length
+        this.data = []
+        this.count = n
+        foreach i: uint in 0, n {
+            this.data.push(fromArray[i])
+        }
+    }
+
+    /**
+     * @brief Returns the number of elements.
+     *
+     * @return The number of stored elements.
+     */
+    fn size() -> uint {
+        return this.count
+    }
+
+    /**
+     * @brief Returns true if the list has no elements.
+     *
+     * @return True when the collection has no elements.
+     */
+    fn isEmpty() -> bool {
+        return this.count == 0
+    }
+
+    /**
+     * @brief Remove all elements (capacity unchanged).
+     */
+    mut fn clear() -> void {
+        this.count = 0
+    }
+
+    /**
+     * @brief Append an element to the end.
+     *
+     * @param element The element to use.
+     */
+    mut fn add(*element: T) -> void {
+        if this.count == this.data.length {
+            this.grow(element)
+        }
+        this.data[this.count] = element
+        this.count = this.count + 1
+    }
+
+    /**
+     * @brief Insert an element at the given index, shifting subsequent elements right.
+     *
+     * @param index The zero-based position.
+     * @param element The element to use.
+     *
+     * @throws If the index exceeds the list size.
+     */
+    mut fn insertAt(index: uint, *element: T) -> void {
+        if index > this.count {
+            throw "ArrayList: index out of bounds"
+        }
+        if this.count == this.data.length {
+            this.grow(element)
+        }
+        let i = this.count
+        while i > index {
+            this.data[i] = this.data[i - 1]
+            i = i - 1
+        }
+        this.data[index] = element
+        this.count = this.count + 1
+    }
+
+    /**
+     * @brief Get the element at the given index.
+     *
+     * @param index The zero-based position.
+     * @return The element at the given position.
+     *
+     * @throws If the index is outside the list.
+     */
+    fn *get | [](index: uint) -> T {
+        if index >= this.count {
+            throw "ArrayList: index out of bounds"
+        }
+        return this.data[index]
+    }
+
+    /**
+     * @brief Set the element at the given index.
+     *
+     * @param index The zero-based position.
+     * @param value The supplied value.
+     *
+     * @throws If the index is outside the list.
+     */
+    mut fn set | []=(index: uint, *value: T) -> void {
+        if index >= this.count {
+            throw "ArrayList: index out of bounds"
+        }
+        this.data[index] = value
+    }
+
+    /**
+     * @brief Remove and return the element at the given index, shifting left.
+     *
+     * @param index The zero-based position.
+     * @return The removed element.
+     *
+     * @throws If the index is outside the list.
+     */
+    mut fn *removeAt(index: uint) -> T {
+        if index >= this.count {
+            throw "ArrayList: index out of bounds"
+        }
+        let removed = this.data[index]
+        let i = index
+        while i < this.count - 1 {
+            this.data[i] = this.data[i + 1]
+            i = i + 1
+        }
+        this.count = this.count - 1
+        return removed
+    }
+
+    /**
+     * @brief Find the first occurrence of @p element.
+     *
+     * @param element The value to search for.
+     * @return The zero-based index of the first match, or `null` if absent.
+     */
+    fn indexOf(element: T) -> uint? {
+        foreach i in 0u, this.count {
+            if this.data[i] == element { return i }
+        }
+        return null
+    }
+
+    /**
+     * @brief Check whether the list contains @p element.
+     *
+     * @param element The value to search for.
+     * @return True if at least one element matches.
+     */
+    fn contains(element: T) -> bool {
+        return this.indexOf(element) != null
+    }
+
+    /**
+     * @brief Copy the list into a new array in iteration order.
+     *
+     * @return An independent array of exactly `size()` elements. Referenced objects are shared.
+     */
+    fn *toArray() -> new T[] {
+        return this.data.slice(0u, this.count)
+    }
+
+    /**
+     * @brief Append every element of `other` (in order).
+     *
+     * @param other The elements to append.
+     */
+    mut fn addAll(*other: T[]) -> void {
+        foreach i: uint in 0, other.length {
+            this.add(other[i])
+        }
+    }
+
+    /**
+     * @brief Remove and return the last element.
+     *
+     * @return The removed final element.
+     *
+     * @throws If the list is empty.
+     */
+    mut fn *removeLast() -> T {
+        if this.count == 0 {
+            throw "ArrayList: empty list"
+        }
+        this.count = this.count - 1
+        return this.data[this.count]
+    }
+
+    /**
+     * @brief Returns the first element.
+     *
+     * @return The first element.
+     *
+     * @throws If the list is empty.
+     */
+    fn *first() -> T {
+        if this.count == 0 {
+            throw "ArrayList: empty list"
+        }
+        return this.data[0]
+    }
+
+    /**
+     * @brief Returns the last element.
+     *
+     * @return The last element.
+     *
+     * @throws If the list is empty.
+     */
+    fn *last() -> T {
+        if this.count == 0 {
+            throw "ArrayList: empty list"
+        }
+        return this.data[this.count - 1]
+    }
+
+    /**
+     * @brief Exchange two elements in place without shifting the rest of the list.
+     *
+     * @param i The first index.
+     * @param j The second index.
+     * @throws If either index is outside the list.
+     */
+    mut fn swap(i: uint, j: uint) -> void {
+        if i >= this.count || j >= this.count {
+            throw "ArrayList: index out of bounds"
+        }
+        let tmp = this.data[i]
+        this.data[i] = this.data[j]
+        this.data[j] = tmp
+    }
+
+    /**
+     * @brief Reverse the list in place.
+     */
+    mut fn reverse() -> void {
+        if this.count == 0 {
+            return
+        }
+        let i: uint = 0
+        let j = this.count - 1
+        while i < j {
+            let tmp = this.data[i]
+            this.data[i] = this.data[j]
+            this.data[j] = tmp
+            i = i + 1
+            j = j - 1
+        }
+    }
+
+    /**
+     * @brief Returns an iterator for foreach: foreach idx, val in list { }.
+     *
+     * @return A new iterator over the stored entries.
+     */
+    fn *getIterator() -> new Iterator<uint, T> {
+        return new ArrayListIterator<T>(this.data, this.count)
+    }
+
+    /**
+     * @brief Copy the list while sharing the elements.
+     *
+     * @return A copy of the collection.
+     */
+    fn *clone() -> new ArrayList<T> {
+        return new ArrayList<T>(this.toArray())
+    }
+
+    local mut fn grow(*fill: T) -> void {
+        let newCapacity = this.data.length * 2
+        if newCapacity == 0 {
+            newCapacity = 16
+        }
+        this.data.resize(newCapacity, fill)
+    }
+}

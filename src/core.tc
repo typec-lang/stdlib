@@ -1,0 +1,132 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file core.tc
+ * @brief Contracts for ordering, equality, hashing, cloning, display and iteration.
+ */
+
+/**
+ * @brief Define a total ordering for values.
+ *
+ * @details When a type also implements @ref Equatable, comparing equal must agree with
+ * `eq(other)`. The sign of `compareTo` determines the order.
+ *
+ * @tparam T The type to compare against.
+ */
+type Comparable<T> = interface {
+    /**
+     * @brief Compare this value with another.
+     *
+     * @param other The value to compare against.
+     * @return A negative number, zero or a positive number for less, equal or greater.
+     */
+    fn compareTo(other: T) -> int
+}
+
+/**
+ * @brief Define equality independently of ordering.
+ *
+ * @details Equality must be reflexive, symmetric and transitive. If the type also
+ * implements @ref Hashable, equal values must have equal hashes.
+ *
+ * @tparam T The type to compare against.
+ */
+type Equatable<T> = interface {
+    /**
+     * @brief Test value equality.
+     *
+     * @param other The value to compare against.
+     * @return True when both values are equivalent.
+     */
+    fn eq(other: T) -> bool
+}
+
+/**
+ * @brief Supply a hash for use in sets and maps.
+ *
+ * @details Equal values must produce the same hash. Distinct values can share a hash.
+ */
+type Hashable = interface {
+    /**
+     * @brief Compute a hash for use in keyed collections.
+     *
+     * @return A hash that must agree for equal values.
+     */
+    fn hash() -> uint
+}
+
+/**
+ * @brief Provide a human-readable representation of a value.
+ *
+ * @details Use `toString()` to produce the text used for display.
+ */
+type ToString = interface {
+    /**
+     * @brief Format the value as text.
+     *
+     * @return The display string.
+     */
+    fn toString() -> string
+}
+
+/**
+ * @brief Create a copy with independent owned state.
+ *
+ * @details Changes to the copy’s owned state must leave the original unchanged.
+ *
+ * @tparam T The type of the copy.
+ */
+type Clone<T> = interface {
+    /**
+     * @brief Copy this value.
+     *
+     * @return A copy following the implementing type's cloning policy.
+     */
+    fn *clone() -> T
+}
+
+/**
+ * @brief Produce key and value pairs for iteration.
+ *
+ * @details Call `hasNext()` before `next()`. Sequences typically yield an unsigned
+ * index and an element. Maps yield a key and its associated value.
+ *
+ * @tparam U The iteration key type.
+ * @tparam V The value type.
+ */
+type Iterator<U, V> = interface {
+    /**
+     * @brief Check whether another entry is available.
+     *
+     * @return True when another call to `next` can yield an entry.
+     */
+    mut fn *hasNext() -> bool
+
+    /**
+     * @brief Advance the iterator.
+     *
+     * @return The next key and value.
+     */
+    mut fn *next() -> (U, V)
+}
+
+/**
+ * @brief Provide a fresh iterator for each traversal.
+ *
+ * @details Each call to `getIterator()` starts an independent traversal through
+ * an @ref Iterator. Advancing one iterator leaves the others in place.
+ *
+ * @tparam U The iteration key type.
+ * @tparam V The value type.
+ */
+type Iterable<U, V> = interface {
+    /**
+     * @brief Start iteration.
+     *
+     * @return An iterator over key and value pairs.
+     */
+    fn *getIterator() -> Iterator<U, V>
+}

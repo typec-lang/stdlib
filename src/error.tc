@@ -1,0 +1,229 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file error.tc
+ * @brief Errors with a human-readable message and an optional numeric code.
+ *
+ * @details Return expected failures as values so callers can decide how to recover.
+ * Use `Result<T, E>` when success produces a value and `Status<E>` when it does not.
+ * Reserve `throw` for broken preconditions or invariants, such as unwrapping an
+ * empty option.
+ *
+ * Choose an error type that gives callers the information they need. For example,
+ * a file operation can return an integer error code. A higher-level API can use
+ * @ref errCode to preserve that code and add a message describing the operation.
+ */
+
+from std.core import ToString
+
+/**
+ * @brief A failure that exposes a message, a numeric code and a display string.
+ *
+ * @details Implement `message()`, `code()` and the inherited `toString()` to
+ * provide a custom error. Use @ref StdError when a message and code are enough.
+ */
+type Error = interface ToString {
+    /**
+     * @brief Describe the failure.
+     *
+     * @return The human-readable message.
+     */
+    fn message() -> string
+
+    /**
+     * @brief Identify the failure numerically.
+     *
+     * @return The error code or zero when unspecified.
+     */
+    fn code() -> int
+}
+
+/**
+ * @brief The default implementation of @ref Error.
+ *
+ * @details Use @ref err for a message alone or @ref errCode to include a numeric
+ * code. A code of zero means unspecified and is omitted from the display string.
+ */
+type StdError = class Error {
+    /**
+     * @brief The human-readable description.
+     */
+    let const errorMessage: string
+
+    /**
+     * @brief The numeric code, or zero when unspecified.
+     */
+    let const errorCode: int
+
+    /**
+     * @brief Store the error message and code.
+     *
+     * @param message The diagnostic message.
+     * @param code The error code.
+     */
+    mut fn init(message: string, code: int) {
+        this.errorMessage = message
+        this.errorCode = code
+    }
+
+    /**
+     * @brief Describe the failure.
+     *
+     * @return The human-readable message.
+     */
+    fn message() -> string = this.errorMessage
+
+    /**
+     * @brief Identify the failure numerically.
+     *
+     * @return The error code or zero when unspecified.
+     */
+    fn code() -> int = this.errorCode
+
+    /**
+     * @brief Format the error for display.
+     *
+     * @return The message prefixed by a nonzero code in brackets when available.
+     */
+    fn toString() -> string =
+        if this.errorCode == 0 => this.errorMessage
+        else "[" + this.errorCode + "] " + this.errorMessage
+}
+
+/**
+ * @brief Create an error from a message.
+ *
+ * @param message The diagnostic message.
+ * @return A new error with code zero.
+ *
+ * @see errCode
+ */
+fn err(message: string) -> new StdError = new StdError(message, 0)
+
+/**
+ * @brief Create an error with a numeric code.
+ *
+ * @param message The diagnostic message.
+ * @param code The error code.
+ * @return A new error containing both fields.
+ *
+ * @see err
+ */
+fn errCode(message: string, code: int) -> new StdError = new StdError(message, code)
+
+/**
+ * @brief An error that preserves the failure behind its message.
+ *
+ * @details Each call to `cause()` must return the same immediate cause.
+ * The chain must end at an @ref Error that has no cause.
+ *
+ * @see rootCause
+ */
+type ChainedError = interface Error {
+    /**
+     * @brief Inspect the failure that led to this error.
+     *
+     * @return The immediate cause.
+     */
+    fn *cause() -> Error
+}
+
+/**
+ * @brief An error that adds context while preserving the original error code.
+ *
+ * @details Use @ref wrap to add a layer. Only `toString()` formats the chain.
+ */
+type WrappedError = class ChainedError {
+    /**
+     * @brief The operation that failed at this layer.
+     */
+    let const context: string
+    let local inner: Error
+
+    /**
+     * @brief Store the context and a reference to the underlying error.
+     *
+     * @param context A description of the failed operation.
+     * @param inner The immediate cause.
+     */
+    mut fn init(context: string, *inner: Error) {
+        this.context = context
+        this.inner = inner
+    }
+
+    /**
+     * @brief Describe only the current layer.
+     *
+     * @return The context passed to the wrapper.
+     */
+    fn message() -> string = this.context
+
+    /**
+     * @brief Preserve the underlying error code.
+     *
+     * @return The code reported by the immediate cause.
+     */
+    fn code() -> int = this.inner.code()
+
+    /**
+     * @brief Inspect the error wrapped at this layer.
+     *
+     * @return The immediate cause, including any context it already carries.
+     */
+    fn *cause() -> Error = this.inner
+
+    /**
+     * @brief Format the context and the underlying failure on separate lines.
+     *
+     * @return The outer message followed by `caused by:` and the cause's display text.
+     */
+    fn toString() -> string = this.context + "\n  caused by: " + this.inner.toString()
+}
+
+/**
+ * @brief Add context to an error without losing its cause.
+ *
+ * @param context What the caller was trying to do.
+ * @param cause The failure that prevented the operation.
+ * @return A new wrapper retaining @p cause.
+ *
+ * @code
+ * let missing = errCode("File not found", 2)
+ * let config = wrap("Failed to load configuration", missing)
+ * @endcode
+ *
+ * @see rootCause
+ */
+fn wrap(context: string, *cause: Error) -> new WrappedError = new WrappedError(context, cause)
+
+/**
+ * @brief Inspect one layer of an error chain.
+ *
+ * @param error The error to inspect.
+ * @return The immediate cause or `null` for an error without a cause.
+ *
+ * @see rootCause
+ */
+fn cause(*error: Error) -> Error? {
+    if error is ChainedError { return error.cause() }
+    return null
+}
+
+/**
+ * @brief Follow the chain to the original failure.
+ *
+ * @param error The error to inspect.
+ * @return The innermost error, or @p error itself if it has no cause.
+ *
+ * @see cause
+ */
+fn rootCause(*error: Error) -> Error {
+    let current = error
+    while current is ChainedError {
+        current = current.cause()
+    }
+    return current
+}

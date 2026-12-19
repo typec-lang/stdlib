@@ -1,0 +1,79 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file stack.tc
+ * @brief Last-in, first-out storage.
+ */
+
+from std.collections.list.arraylist import ArrayList
+
+/**
+ * @brief A last-in, first-out collection.
+ *
+ * @tparam T The element type.
+ */
+type Stack<T> = class {
+    let local items: ArrayList<T>
+
+    /**
+     * @brief Create an empty stack.
+     */
+    mut fn init() {
+        this.items = new ArrayList<T>()
+    }
+
+    /**
+     * @brief Push an element onto the top.
+     *
+     * @param element The element to use.
+     */
+    mut fn push(*element: T) -> void {
+        this.items.add(element)
+    }
+
+    /**
+     * @brief Remove and return the top element. Throws if empty.
+     *
+     * @return The removed top element.
+     */
+    mut fn *pop() -> T {
+        return this.items.removeLast()
+    }
+
+    /**
+     * @brief Return the top element without removing it. Throws if empty.
+     *
+     * @return The current top element without removing it.
+     */
+    fn *peek() -> T {
+        return this.items.last()
+    }
+
+    /**
+     * @brief Returns the number of elements.
+     *
+     * @return The number of stored elements.
+     */
+    fn size() -> uint {
+        return this.items.size()
+    }
+
+    /**
+     * @brief Returns true if the stack has no elements.
+     *
+     * @return True when the collection has no elements.
+     */
+    fn isEmpty() -> bool {
+        return this.items.isEmpty()
+    }
+
+    /**
+     * @brief Remove all elements.
+     */
+    mut fn clear() -> void {
+        this.items.clear()
+    }
+}

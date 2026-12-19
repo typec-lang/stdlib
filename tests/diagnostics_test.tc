@@ -1,0 +1,93 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file diagnostics_test.tc
+ * @brief Severity filtering, console streams and isolated diagnostic failures.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std.io import print, println, eprint, eprintln, flush, flushErr, readLine
+from std.log import LogSink, ConsoleSink, Logger, LogLevel
+from std.debug import assert, assertEq, panic, todo, unreachableMsg, debugPrint
+
+type Capture = class LogSink {
+    let count: uint
+    let last: string
+    let flushed: bool
+    mut fn init() {
+        this.count = 0u
+        this.last = ""
+        this.flushed = false
+    }
+    mut fn write(level: LogLevel, message: string) {
+        this.count = this.count + 1u
+        this.last = message
+    }
+    mut fn flush() { this.flushed = true }
+}
+
+fn logging(mut t: TestUnit) {
+    let sink = new Capture()
+    let log = new Logger(sink, LogLevel.Warn)
+    t.assertFalse(log.enabled(LogLevel.Info))
+    t.assertTrue(log.enabled(LogLevel.Warn))
+    log.debug("hidden")
+    log.info("hidden")
+    log.warn("visible")
+    t.assertEq(sink.count, 1u)
+    log.error("bad")
+    t.assertEq(sink.last, "bad")
+    log.setLevel(LogLevel.Debug)
+    log.info("ok")
+    log.debug("details")
+    t.assertEq(sink.count, 4u)
+    t.assertEq(sink.last, "details")
+    log.flush()
+    t.assertTrue(sink.flushed)
+}
+
+fn console(mut t: TestUnit) {
+    print("")
+    eprint("")
+    println("")
+    eprintln("")
+    flush()
+    flushErr()
+    // The package runner supplies EOF on stdin.
+    t.assertEq(readLine(), "")
+    let sink = new ConsoleSink()
+    sink.write(LogLevel.Info, "console test")
+    sink.flush()
+    debugPrint("diagnostics", "console test")
+}
+
+fn failCase(i: uint) -> int {
+    if i == 0u { assert(false, "x") }
+    if i == 1u { assertEq(1, 2, "x") }
+    if i == 2u { panic("x") }
+    if i == 3u { todo() }
+    unreachableMsg("x")
+}
+
+fn diagnostics(mut t: TestUnit) {
+    assert(true, "success")
+    assertEq(1, 1, "success")
+    let messages = ["assertion failed: x", "assertEq failed: x", "panic: x", "not implemented yet", "unreachable: x"]
+    foreach i, expected in messages {
+        let task = spawn failCase(i)
+        let (_, _) = task.await()
+        let (code, message) = task.getError()
+        t.assertNeq(code, 0u)
+        t.assertTrue(message == expected)
+    }
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("logging", "Log sink and threshold", logging)
+    let unit1 = new TestUnit("console", "Console input and output", console)
+    let unit2 = new TestUnit("diagnostics", "Debug failure messages", diagnostics)
+    let suite = new UnitSet("std.diagnostics", "", [unit0, unit1, unit2])
+    return suite.run()
+}

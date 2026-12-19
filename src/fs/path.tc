@@ -1,0 +1,188 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file path.tc
+ * @brief Path decomposition, joining and normalization.
+ *
+ * @details Paths use slash separators on every platform. These functions do not access the filesystem.
+ */
+
+/**
+ * @brief Manipulate filesystem paths as strings.
+ */
+namespace path {
+
+    /**
+     * @brief Split a path into its non-empty segments (separator "/").
+     *
+     * @details A leading "/" is dropped from the segment list — use isAbsolute() to
+     * detect it. Trailing/duplicate separators collapse away.
+     *   split("/a/b/")  -> ["a", "b"]
+     *   split("a//b")   -> ["a", "b"]
+     *
+     * @param p The path to inspect.
+     * @return The path components.
+     */
+    fn split(p: string) -> string[] {
+        let parts: string[] = []
+        let raw = p.split("/")
+        foreach seg in raw {
+            if seg.length() > 0u {
+                parts.push(seg)
+            }
+        }
+        return parts
+    }
+
+    /**
+     * @brief Is this an absolute path (starts with "/")?
+     *
+     * @param p The path to inspect.
+     * @return True if the path is absolute.
+     */
+    fn isAbsolute(p: string) -> bool {
+        if p.length() == 0u {
+            return false
+        }
+        return p.substring(0u, 1u) == "/"
+    }
+
+    /**
+     * @brief Join path components with "/", collapsing empties.
+     *
+     * @details Preserves a leading "/" if the first component is absolute.
+     *   join(["usr", "local"])  -> "usr/local"
+     *   join(["/usr", "local"]) -> "/usr/local"
+     *
+     * @param parts The components to join.
+     * @return The joined path.
+     */
+    fn join(parts: string[]) -> string {
+        let absolute = parts.length > 0u && isAbsolute(parts[0u])
+        let segs: string[] = []
+        foreach part in parts {
+            let inner = split(part)
+            foreach seg in inner {
+                segs.push(seg)
+            }
+        }
+
+        let body = "/".join(segs)
+
+        if absolute {
+            return "/" + body
+        }
+        return body
+    }
+
+    /**
+     * @brief Directory portion of a path (everything before the last segment).
+     *
+     * @details   dirname("/a/b/c") -> "/a/b"
+     *   dirname("a")      -> "."
+     *   dirname("/a")     -> "/"
+     *
+     * @param p The path to inspect.
+     * @return The directory portion.
+     */
+    fn dirname(p: string) -> string {
+        let segs = split(p)
+        let absolute = isAbsolute(p)
+
+        if segs.length == 0u {
+            return if absolute => "/" else "."
+        }
+        if segs.length == 1u {
+            return if absolute => "/" else "."
+        }
+
+        let parent: string[] = segs.slice(0u, segs.length - 1u)
+        let body = "/".join(parent)
+        if absolute {
+            return "/" + body
+        }
+        return body
+    }
+
+    /**
+     * @brief Final segment of a path.
+     *
+     * @details   basename("/a/b/c.txt") -> "c.txt"
+     *   basename("/")          -> ""
+     *
+     * @param p The path to inspect.
+     * @return The final path component.
+     */
+    fn basename(p: string) -> string {
+        let segs = split(p)
+        if segs.length == 0u {
+            return ""
+        }
+        return segs[segs.length - 1u]
+    }
+
+    /**
+     * @brief File extension of the final segment, including the dot, or "" if none.
+     *
+     * @details A leading dot (dotfile) is not treated as an extension.
+     *   extname("a/b.txt") -> ".txt"
+     *   extname("a/b")     -> ""
+     *   extname(".bashrc") -> ""
+     *
+     * @param p The path to inspect.
+     * @return The file extension.
+     */
+    fn extname(p: string) -> string {
+        let name = basename(p)
+        let pos = name.lastIndexOf(".")
+        if pos == 0u || pos == 0xFFFFFFFFFFFFFFFFu { return "" }
+        return name.substring(pos, name.length())
+    }
+
+    /**
+     * @brief Normalize a path: collapse "." and resolve ".." segments and redundant separators.
+     *
+     * @details Preserves a leading "/" (absolute) and otherwise returns "." for an empty result.
+     *   normalize("a/./b/../c") -> "a/c"
+     *   normalize("/a/../..")   -> "/"
+     *
+     * @param p The path to inspect.
+     * @return The normalized path.
+     */
+    fn normalize(p: string) -> string {
+        let absolute = isAbsolute(p)
+        let segs = split(p)
+        let out: string[] = []
+
+        foreach seg in segs {
+            if seg == "." {
+                continue
+            }
+            else if seg == ".." {
+                if out.length > 0u && out[out.length - 1u] != ".." {
+                    out.pop()
+                }
+                else if !absolute {
+                    out.push("..")
+                }
+                // absolute path: ".." at root is dropped
+            }
+            else {
+                out.push(seg)
+            }
+        }
+
+        let body = "/".join(out)
+
+        if absolute {
+            return "/" + body
+        }
+        if body.length() == 0u {
+            return "."
+        }
+        return body
+    }
+}

@@ -1,0 +1,308 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file arraydeque.tc
+ * @brief Double-ended queues backed by a circular array.
+ */
+
+from std.core import Iterator, Iterable
+from std.collections.interfaces import Deque
+
+/**
+ * @brief Traverse a circular array of elements in front-to-back order.
+ *
+ * @tparam T The element type.
+ */
+type ArrayDequeIterator<T> = class Iterator<uint, T> {
+    let local data: T[]
+    let local head: uint
+    let local capacity: uint
+    let local len: uint
+    let local pos: uint
+
+    /**
+     * @brief Traverse a circular array from its head.
+     *
+     * @param data The input data.
+     * @param head The position of the first element.
+     * @param capacity The number of allocated slots.
+     * @param len The number of stored elements.
+     */
+    mut fn init(*data: T[], head: uint, capacity: uint, len: uint) {
+        this.data = data
+        this.head = head
+        this.capacity = capacity
+        this.len = len
+        this.pos = 0
+    }
+
+    /**
+     * @brief Check whether another entry is available.
+     *
+     * @return True when another call to `next` can yield an entry.
+     */
+    fn hasNext() -> bool {
+        return this.pos < this.len
+    }
+
+    /**
+     * @brief Advance the iterator.
+     *
+     * @return The next key and value.
+     */
+    mut fn *next() -> (uint, T) {
+        let ordinal = this.pos
+        let slot = (this.head + this.pos) % this.capacity
+        this.pos = this.pos + 1
+        return (ordinal, this.data[slot])
+    }
+}
+
+// A nullable slot can hold a real null. The length determines which slots are occupied.
+local type DequeSlotIterator<T> = class Iterator<uint, T> {
+    let local data: T?[]
+    let local nullElement: { value: T }?
+    let local slot: uint
+    let local len: uint
+    let local pos: uint
+
+    mut fn init(*data: T?[], *nullElement: { value: T }?, head: uint, len: uint) {
+        this.data = data
+        this.nullElement = nullElement
+        this.slot = head
+        this.len = len
+        this.pos = 0
+    }
+
+    fn hasNext() -> bool = this.pos < this.len
+
+    mut fn *next() -> (uint, T) {
+        let ordinal = this.pos
+        let element = this.data[this.slot] ?? this.nullElement!.value
+        this.slot = (this.slot + 1) % this.data.length
+        this.pos = ordinal + 1
+        return (ordinal, element)
+    }
+}
+
+/**
+ * @brief A circular array supporting insertion and removal at both ends.
+ *
+ * @details Both `size()` and `isEmpty()` take constant time. Peeking or
+ * removing at either end throws when the deque is empty. Removals release
+ * the deque's reference to each removed element and retain the buffer.
+ * A stored `null` counts as an element when `T` is nullable.
+ *
+ * @tparam T The element type.
+ */
+type ArrayDeque<T> = class Deque<T>, Iterable<uint, T> {
+    let local data: T?[]
+    // T? flattens when T is already nullable. Keep one null of type T on first use
+    // so reads can return it without unwrapping null or boxing every element.
+    let local nullElement: { value: T }?
+    let local head: uint
+    let local count: uint
+    let local capacity: uint
+
+    /**
+     * @brief Create an empty deque with default capacity (16).
+     */
+    mut fn init() {
+        this.capacity = 16
+        this.head = 0
+        this.count = 0
+        this.data = []
+        this.nullElement = null
+    }
+
+    /**
+     * @brief Create an empty deque with the given initial capacity.
+     *
+     * @param initialCapacity The requested slot count. Zero selects the default of 16.
+     */
+    mut fn init(initialCapacity: uint) {
+        this.capacity = if initialCapacity == 0 => 16 else initialCapacity
+        this.head = 0
+        this.count = 0
+        this.data = []
+        this.nullElement = null
+    }
+
+    /**
+     * @brief Read the current length of the deque.
+     *
+     * @return The number of elements, excluding unused capacity.
+     */
+    fn size() -> uint {
+        return this.count
+    }
+
+    /**
+     * @brief Check whether the deque is empty before peeking or removing.
+     *
+     * @return True when `size()` is zero.
+     */
+    fn isEmpty() -> bool {
+        return this.count == 0
+    }
+
+    /**
+     * @brief Release all stored elements and keep the buffer for reuse.
+     *
+     * @details Takes time proportional to the number of elements.
+     */
+    mut fn clear() -> void {
+        let data = this.data
+        let end = this.head + this.count
+        let stop = if end > this.capacity => this.capacity else end
+        foreach i: uint in this.head, stop {
+            data[i] = null
+        }
+        if end > this.capacity {
+            foreach i: uint in 0u, end - this.capacity {
+                data[i] = null
+            }
+        }
+        this.head = 0
+        this.count = 0
+    }
+
+    /**
+     * @brief Add an element to the front.
+     *
+     * @param element The new front element.
+     */
+    mut fn addFirst(*element: T) -> void {
+        let count = this.count
+        let data = this.data
+        if count == data.length {
+            this.grow()
+        }
+        this.head = (this.head + this.capacity - 1) % this.capacity
+        let slot: T? = element
+        if slot is null && this.nullElement == null {
+            this.nullElement = { value: element }
+        }
+        data[this.head] = slot
+        this.count = count + 1
+    }
+
+    /**
+     * @brief Add an element to the back.
+     *
+     * @param element The new back element.
+     */
+    mut fn addLast(*element: T) -> void {
+        let count = this.count
+        let data = this.data
+        if count == data.length {
+            this.grow()
+        }
+        let tail = (this.head + count) % this.capacity
+        let slot: T? = element
+        if slot is null && this.nullElement == null {
+            this.nullElement = { value: element }
+        }
+        data[tail] = slot
+        this.count = count + 1
+    }
+
+    /**
+     * @brief Remove and return the front element.
+     *
+     * @return The removed front element.
+     * @throws If the deque is empty.
+     * @see isEmpty
+     */
+    mut fn *removeFirst() -> T {
+        let count = this.count
+        if count == 0 {
+            throw "ArrayDeque: empty deque"
+        }
+        let data = this.data
+        let head = this.head
+        let element = data[head]
+        data[head] = null
+        this.head = (head + 1) % this.capacity
+        this.count = count - 1
+        return element ?? this.nullElement!.value
+    }
+
+    /**
+     * @brief Remove and return the back element.
+     *
+     * @return The removed back element.
+     * @throws If the deque is empty.
+     * @see isEmpty
+     */
+    mut fn *removeLast() -> T {
+        let count = this.count
+        if count == 0 {
+            throw "ArrayDeque: empty deque"
+        }
+        let data = this.data
+        let tail = (this.head + count - 1) % this.capacity
+        let element = data[tail]
+        data[tail] = null
+        this.count = count - 1
+        return element ?? this.nullElement!.value
+    }
+
+    /**
+     * @brief Return the front element without removing it.
+     *
+     * @return The front element.
+     * @throws If the deque is empty.
+     * @see isEmpty
+     */
+    fn *peekFirst() -> T {
+        if this.count == 0 {
+            throw "ArrayDeque: empty deque"
+        }
+        return this.data[this.head] ?? this.nullElement!.value
+    }
+
+    /**
+     * @brief Return the back element without removing it.
+     *
+     * @return The back element.
+     * @throws If the deque is empty.
+     * @see isEmpty
+     */
+    fn *peekLast() -> T {
+        if this.count == 0 {
+            throw "ArrayDeque: empty deque"
+        }
+        let tail = (this.head + this.count - 1) % this.capacity
+        return this.data[tail] ?? this.nullElement!.value
+    }
+
+    /**
+     * @brief Traverse the deque from front to back.
+     *
+     * @warning Finish iteration before modifying the deque.
+     *
+     * @return A new iterator over the stored entries.
+     */
+    fn *getIterator() -> new Iterator<uint, T> {
+        return new DequeSlotIterator<T>(this.data, this.nullElement, this.head, this.count)
+    }
+
+    local mut fn grow() -> void {
+        if this.count == 0u {
+            this.data.resize(this.capacity, null)
+            return
+        }
+        let oldCapacity = this.capacity
+        this.data.resize(oldCapacity * 2u, null)
+        this.capacity = this.data.length
+        // Move only the wrapped prefix into the new space after the old end.
+        foreach i: uint in 0u, this.head {
+            this.data[oldCapacity + i] = this.data[i]
+            this.data[i] = null
+        }
+    }
+}

@@ -1,0 +1,125 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file stdsys.tc
+ * @brief Native platform, process, memory and clock queries.
+ */
+
+/**
+ * @brief Native system and clock queries.
+ *
+ * @details Low-level runtime/host introspection API.
+ *
+ * This is the FFI floor for `std.sys`. User code never imports this directly.
+ *
+ * Platform/arch strings are a fixed, stable vocabulary:
+ *   platform: "darwin" | "linux" | "windows" | "unknown"
+ *   arch:     "arm64"  | "x64"   | "unknown"
+ *
+ * All functions return a sensible fallback on error — no errno tuples.
+ * String fallbacks: "unknown" for identity fields, "" for path fields.
+ * Scalar fallbacks: documented per function.
+ */
+extern sys from "stdsys" = {
+
+    /**
+     * @brief Host OS family: "darwin" | "linux" | "windows" | "unknown".
+     *
+     * @return The operating system name.
+     */
+    fn sys_platform() -> string
+
+    /**
+     * @brief Host CPU architecture: "arm64" | "x64" | "unknown".
+     *
+     * @return The processor architecture.
+     */
+    fn sys_arch() -> string
+
+    /**
+     * @brief Host machine name, or "" on error.
+     *
+     * @return The host name.
+     */
+    fn sys_hostname() -> string
+
+    /**
+     * @brief Type-C runtime version string (e.g. "0.1.0"), or "" if unavailable.
+     *
+     * @return The runtime version string.
+     */
+    fn sys_runtime_version() -> string
+
+    /**
+     * @brief OS process id of the running Type-C runtime (not a Type-C actor id).
+     *
+     * @return The current process identifier.
+     */
+    fn sys_pid() -> uint
+
+    /**
+     * @brief Current user's home directory path, or "" on error.
+     *
+     * @return The home directory path.
+     */
+    fn sys_homedir() -> string
+
+    /**
+     * @brief System temporary directory path, or "" on error.
+     *
+     * @return The temporary directory path.
+     */
+    fn sys_tmpdir() -> string
+
+    /**
+     * @brief Number of logical CPUs available. Returns 1 as fallback.
+     *
+     * @return The logical CPU count.
+     */
+    fn sys_cpu_count() -> uint
+
+    /**
+     * @brief Total physical memory in bytes. Returns 0 if unknown.
+     *
+     * @return Total memory in bytes.
+     */
+    fn sys_total_memory() -> uint
+
+    /**
+     * @brief Memory page size in bytes (e.g. 4096 or 16384). Returns 0 if unknown.
+     *
+     * @return The memory page size in bytes.
+     */
+    fn sys_page_size() -> uint
+
+    /**
+     * @brief Monotonically-increasing counter in nanoseconds since an arbitrary epoch.
+     *
+     * @details Use for measuring elapsed time — not wall-clock. Backs std.time.monotonic().
+     *
+     * @return Nanoseconds from the monotonic clock.
+     */
+    fn sys_monotonic_nanos() -> uint
+
+    /**
+     * @brief Wall-clock time in nanoseconds since the Unix epoch (UTC).
+     *
+     * @details Backs std.time.now().
+     *
+     * @return Nanoseconds since the Unix epoch.
+     */
+    fn sys_wallclock_nanos() -> uint
+
+    /**
+     * @brief Suspend the calling process for `ms` milliseconds.
+     *
+     * @details Non-blocking: the worker thread is freed; other processes keep running.
+     * Backs std.time.sleep(). Passing 0 is a no-op.
+     *
+     * @param ms The duration in milliseconds.
+     */
+    fn sys_sleep_ms(ms: uint) -> void
+}

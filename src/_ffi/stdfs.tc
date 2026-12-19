@@ -1,0 +1,213 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file stdfs.tc
+ * @brief Native filesystem operations and path utilities.
+ */
+
+/**
+ * @brief Native filesystem operations.
+ *
+ * @details Low-level filesystem metadata API.
+ *
+ * Path-based operations — no file handles, no async IO.
+ * For file read/write, use the stdfile API (file.tc).
+ *
+ * Return conventions:
+ *   - Status codes: 0 on success, negative errno on error
+ *   - Boolean queries: 1=yes, 0=no
+ *   - String returns: empty string on error
+ */
+extern fs from "stdfs" = {
+
+    /**
+     * @brief Check if a path exists (file or directory).
+     *
+     * @param path The filesystem path.
+     * @return 1 if exists, 0 if not.
+     */
+    fn fs_exists(path: string) -> int
+
+    /**
+     * @brief Delete a file (not a directory — use fs_rmdir for that).
+     *
+     * @param path The filesystem path.
+     * @return 0 on success, negative errno on error.
+     */
+    fn fs_unlink(path: string) -> int
+
+    /**
+     * @brief Create a directory.
+     *
+     * @param path Directory path.
+     * @param mode Unix permission bits (e.g. 0o755), ignored on Windows.
+     * @return 0 on success, negative errno on error.
+     */
+    fn fs_mkdir(path: string, mode: int) -> int
+
+    /**
+     * @brief Remove an empty directory.
+     *
+     * @param path The filesystem path.
+     * @return 0 on success, negative errno on error (e.g. -ENOTEMPTY).
+     */
+    fn fs_rmdir(path: string) -> int
+
+    /**
+     * @brief Rename/move a file or directory.
+     *
+     * @param src The source.
+     * @param dest The destination.
+     * @return 0 on success, negative errno on error.
+     */
+    fn fs_rename(src: string, dest: string) -> int
+
+    /**
+     * @brief Get file metadata by path.
+     *
+     * @details On error: size=-1, mode=0, mtime=0.
+     *
+     * @param path The filesystem path.
+     * @return (size_bytes, mode_bits, mtime_seconds).
+     */
+    fn fs_stat_path(path: string) -> (int, int, int)
+
+    /**
+     * @brief List directory contents (excludes "." and "..").
+     *
+     * @details On error: entries=empty array, count=negative errno.
+     *
+     * @param path The filesystem path.
+     * @return (entries, count).
+     */
+    fn fs_listdir(path: string) -> (string[], int)
+
+    /**
+     * @brief Create a symbolic link.
+     *
+     * @details Returns -ENOTSUP on Windows.
+     *
+     * @param target What the link points to.
+     * @param linkpath Where to create the link.
+     * @return 0 on success, negative errno on error.
+     */
+    fn fs_symlink(target: string, linkpath: string) -> int
+
+    /**
+     * @brief Read the target of a symbolic link.
+     *
+     * @param path The filesystem path.
+     * @return The target path, or empty string on error.
+     */
+    fn fs_readlink(path: string) -> string
+
+    /**
+     * @brief Resolve a path to its absolute, canonical form (resolves symlinks).
+     *
+     * @param path The filesystem path.
+     * @return The resolved path, or empty string on error.
+     */
+    fn fs_realpath(path: string) -> string
+
+    /**
+     * @brief Change file permissions.
+     *
+     * @details Returns -ENOTSUP on Windows.
+     *
+     * @param path File path.
+     * @param mode Unix permission bits (e.g. 0o644).
+     * @return 0 on success, negative errno on error.
+     */
+    fn fs_chmod(path: string, mode: int) -> int
+
+    /**
+     * @brief Get the current working directory.
+     *
+     * @return The path, or empty string on error.
+     */
+    fn fs_getcwd() -> string
+
+    /**
+     * @brief Change the current working directory.
+     *
+     * @param path The filesystem path.
+     * @return 0 on success, negative errno on error.
+     */
+    fn fs_chdir(path: string) -> int
+
+    /**
+     * @brief Copy a file. Preserves permissions on Unix.
+     *
+     * @param src The source.
+     * @param dest The destination.
+     * @return 0 on success, negative errno on error.
+     */
+    fn fs_copy(src: string, dest: string) -> int
+
+    /**
+     * @brief Get the platform path separator ('/' on Unix, '\\' on Windows).
+     *
+     * @return The platform path separator.
+     */
+    fn fs_get_separator() -> uint
+
+    /**
+     * @brief Check if a path is a directory.
+     *
+     * @param path The filesystem path.
+     * @return 1 if it is a directory, 0 otherwise.
+     */
+    fn fs_is_dir(path: string) -> int
+
+    /**
+     * @brief Check if a path is a regular file.
+     *
+     * @param path The filesystem path.
+     * @return 1 if it is a regular file, 0 otherwise.
+     */
+    fn fs_is_file(path: string) -> int
+
+    /**
+     * @brief Join two path components, normalizing separators and ./.. segments.
+     *
+     * @param a The first operand.
+     * @param b The second operand.
+     * @return The combined path.
+     */
+    fn fs_path_join(a: string, b: string) -> string
+
+    /**
+     * @brief Normalize a path: resolve ./.. segments, collapse double separators.
+     *
+     * @param path The filesystem path.
+     * @return The normalized path.
+     */
+    fn fs_path_normalize(path: string) -> string
+
+    /**
+     * @brief Get the directory portion of a path.
+     *
+     * @param path The filesystem path.
+     * @return The directory portion of the path.
+     */
+    fn fs_path_dirname(path: string) -> string
+
+    /**
+     * @brief Get the filename portion of a path (last segment).
+     *
+     * @param path The filesystem path.
+     * @return The final path component.
+     */
+    fn fs_path_basename(path: string) -> string
+
+    /**
+     * @brief Get the file extension (including the dot), or empty string if none.
+     *
+     * @param path The filesystem path.
+     * @return The file extension.
+     */
+    fn fs_path_extension(path: string) -> string
+}

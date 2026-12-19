@@ -1,0 +1,129 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file common_test.tc
+ * @brief Public API tests for std.common.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std.common import Result, Option, result, option, unwrap, unwrapOpt, isNone, isOk, isErr, isSome, unwrapOr, okOr, unwrapOptOr, fromNullable, toNullable, Status, isDone, isFailed, expectDone, statusError
+
+fn recover(*error: int) -> int = error + 1
+fn describe(*error: int) -> string = "error " + error
+fn validate(*value: int) -> Result<string, int> {
+    if value == 0 { return Result.Err(7) }
+    return Result.Ok("valid")
+}
+fn label(*value: int) -> Option<string> {
+    if value == 0 { return Option.None() }
+    return Option.Some("present")
+}
+
+fn expectError() -> int {
+    let err: Result<int, int> = Result.Err(5)
+    return result.expect(err, "expected a valid port")
+}
+
+fn expectMissing() -> int {
+    let none: Option<int> = Option.None()
+    return option.expect(none, "missing port")
+}
+
+fn checkCommon(mut t: TestUnit) {
+    // Each callback must be skipped on the short-circuit path.
+    let unexpected = fn() -> int { throw "unexpected fallback" }
+    let unexpectedRecovery = fn(*e: int) -> int { throw "unexpected recovery" }
+    let unexpectedMap = fn(*e: int) -> string { throw "unexpected error conversion" }
+    let unexpectedOption = fn(*v: int) -> Option<string> { throw "unexpected lookup" }
+    let unexpectedResult = fn(*v: int) -> Result<string, int> { throw "unexpected validation" }
+
+    let ok: Result<int, int> = Result.Ok(3)
+    let err: Result<int, int> = Result.Err(5)
+    let some: Option<int> = Option.Some(3)
+    let none: Option<int> = Option.None()
+
+    t.assertEq(result.unwrapOrElse(ok, unexpectedRecovery), 3)
+    t.assertEq(unwrap(result.mapErr(ok, unexpectedMap)), 3)
+    t.assertEq(option.unwrapOrElse(some, unexpected), 3)
+    t.assertEq(unwrap(option.toResult(some, unexpected)), 3)
+    t.assertTrue(isNone(option.andThen(none, unexpectedOption)))
+    t.assertEq(result.unwrapOrElse(result.andThen(err, unexpectedResult), describe), "error 5")
+
+    let fallback = fn() -> int = 17
+    t.assertEq(result.unwrapOrElse(err, recover), 6)
+    t.assertEq(unwrapOpt(option.andThen(some, label)), "present")
+    t.assertEq(unwrap(result.andThen(ok, validate)), "valid")
+    t.assertEq(option.unwrapOrElse(none, fallback), 17)
+    t.assertEq(result.unwrapOrElse(option.toResult(none, fallback), recover), 18)
+
+    let mapped = result.mapErr(err, describe)
+    match mapped {
+        Result.Ok(_) { t.fail("mapErr returned Ok") }
+        Result.Err(message) { t.assertEq(message, "error 5") }
+    }
+    let zero: Option<int> = Option.Some(0)
+    t.assertTrue(isNone(option.andThen(zero, label)))
+    let input: Result<int, int> = Result.Ok(0)
+    t.assertEq(result.unwrapOrElse(result.andThen(input, validate), describe), "error 7")
+
+    t.assertEq(result.expect(ok, "unexpected error"), 3)
+    t.assertEq(option.expect(some, "unexpected absence"), 3)
+    let positive = fn(value: int) -> bool = value > 0
+    let skipped = fn(value: int) -> bool { throw "unexpected predicate" }
+    t.assertTrue(result.isOkAnd(ok, positive))
+    t.assertFalse(result.isOkAnd(input, positive))
+    t.assertTrue(option.isSomeAnd(some, positive))
+    t.assertFalse(option.isSomeAnd(zero, positive))
+    t.assertFalse(result.isOkAnd(err, skipped))
+    t.assertFalse(option.isSomeAnd(none, skipped))
+
+    let noLookup = fn() -> Option<int> { throw "unexpected fallback lookup" }
+    let found = fn() -> Option<int> = Option.Some(17)
+    let missing = fn() -> Option<int> = Option.None()
+    t.assertEq(unwrapOpt(option.orElse(some, noLookup)), 3)
+    t.assertEq(unwrapOpt(option.orElse(none, found)), 17)
+    t.assertTrue(isNone(option.orElse(none, missing)))
+
+    let a = spawn expectError()
+    let (_, _) = a.await()
+    let (aCode, aMessage) = a.getError()
+    t.assertNeq(aCode, 0u)
+    t.assertTrue(aMessage == "expected a valid port")
+    let b = spawn expectMissing()
+    let (_, _) = b.await()
+    let (bCode, bMessage) = b.getError()
+    t.assertNeq(bCode, 0u)
+    t.assertTrue(bMessage == "missing port")
+}
+
+fn conversions(mut t: TestUnit) {
+    let ok: Result<int, int> = Result.Ok(7)
+    let err: Result<int, int> = Result.Err(2)
+    t.assertTrue(isOk(ok))
+    t.assertTrue(isErr(err))
+    t.assertEq(unwrapOr(ok, 9), 7)
+    t.assertEq(unwrapOr(err, 9), 9)
+    t.assertTrue(isSome(okOr(ok)))
+    t.assertTrue(isNone(okOr(err)))
+    t.assertEq(unwrapOptOr(okOr(err), 5), 5)
+    let absent: string? = null
+    let present: string? = "abc"
+    t.assertTrue(toNullable(fromNullable(absent)) == null)
+    t.assertTrue(toNullable(fromNullable(present)) == "abc")
+    let done: Status<int> = Status.Done()
+    let failed: Status<int> = Status.Failed(13)
+    expectDone(done)
+    t.assertTrue(isDone(done))
+    t.assertTrue(isFailed(failed))
+    t.assertTrue(isNone(statusError(done)))
+    t.assertEq(unwrapOpt(statusError(failed)), 13)
+}
+
+fn main() -> uint {
+    let unit = new TestUnit("namespaces", "Result and Option helpers", checkCommon)
+    let basics = new TestUnit("conversions", "Status and nullable values", conversions)
+    let suite = new UnitSet("std.common", "", [unit, basics])
+    return suite.run()
+}

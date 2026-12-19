@@ -1,0 +1,69 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file stdenv.tc
+ * @brief Native access to environment variables and command-line arguments.
+ */
+
+/**
+ * @brief Environment variable API.
+ *
+ * @details Return conventions:
+ *   - env_get: returns the value, or empty string if not set
+ *   - Status codes: 0 on success, negative errno on error
+ *   - env_has: 1=exists, 0=not
+ */
+extern env from "stdenv" = {
+
+    /**
+     * @brief Get an environment variable's value.
+     *
+     * @details Use env_has() to distinguish "not set" from "set to empty".
+     *
+     * @param name The name to look up.
+     * @return The value string, or empty string if not set.
+     */
+    fn env_get(name: string) -> string?
+
+    /**
+     * @brief Set an environment variable (overwrites if already set).
+     *
+     * @param name The name to look up.
+     * @param value The supplied value.
+     * @return 0 on success, negative errno on error.
+     */
+    fn env_set(name: string, value: string) -> int
+
+    /**
+     * @brief Remove an environment variable.
+     *
+     * @param name The name to look up.
+     * @return 0 on success, negative errno on error.
+     */
+    fn env_unset(name: string) -> int
+
+    /**
+     * @brief Check if an environment variable exists.
+     *
+     * @param name The name to look up.
+     * @return 1 if set, 0 if not.
+     */
+    fn env_has(name: string) -> int
+
+    /**
+     * @brief Returns args given to the process as an array of strings.
+     *
+     * @return The command-line arguments.
+     */
+    fn get_args() -> string[]
+
+    /**
+     * @brief Copy the process environment.
+     *
+     * @return A snapshot of the native `NAME=value` strings.
+     */
+    fn env_all() -> string[]
+}

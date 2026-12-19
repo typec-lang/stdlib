@@ -1,0 +1,107 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file sys.tc
+ * @brief Platform and runtime information.
+ */
+
+from std._ffi.stdsys import sys as sysFFI
+
+/**
+ * @brief Information about the current platform and runtime.
+ */
+namespace sys {
+
+    /**
+     * @brief Host operating system family.
+     *
+     * @details One of: "darwin", "linux", "windows", "unknown".
+     *
+     * @return The operating system name.
+     */
+    fn platform() -> string {
+        return sysFFI.sys_platform()
+    }
+
+    /**
+     * @brief Host CPU architecture.
+     *
+     * @details One of: "arm64", "x64", "unknown".
+     *
+     * @return The processor architecture.
+     */
+    fn arch() -> string {
+        return sysFFI.sys_arch()
+    }
+
+    /**
+     * @brief Number of logical CPUs available to the runtime (>= 1).
+     *
+     * @return The logical CPU count.
+     */
+    fn cpuCount() -> uint {
+        return sysFFI.sys_cpu_count()
+    }
+
+    /**
+     * @brief Host machine name. Empty string on error.
+     *
+     * @return The host name.
+     */
+    fn hostname() -> string {
+        return sysFFI.sys_hostname()
+    }
+
+    /**
+     * @brief OS process id of the running Type-C runtime.
+     *
+     * @details (Distinct from Type-C `process` actor ids.)
+     *
+     * @return The current process identifier.
+     */
+    fn pid() -> uint {
+        return sysFFI.sys_pid()
+    }
+
+    /**
+     * @brief System memory page size in bytes (e.g. 4096 or 16384), or 0 if unknown.
+     *
+     * @return The memory page size in bytes.
+     */
+    fn pageSize() -> uint {
+        return sysFFI.sys_page_size()
+    }
+
+    /**
+     * @brief Type-C runtime version string (e.g. "1.4.0"), or empty string if unavailable.
+     *
+     * @return The runtime version string.
+     */
+    fn version() -> string {
+        return sysFFI.sys_runtime_version()
+    }
+
+    /**
+     * @brief Locate the current user's home directory.
+     *
+     * @return The directory path or an empty string when unavailable.
+     */
+    fn homeDir() -> string = sysFFI.sys_homedir()
+
+    /**
+     * @brief Locate the system directory for temporary files.
+     *
+     * @return The platform's temporary directory path.
+     */
+    fn tempDir() -> string = sysFFI.sys_tmpdir()
+
+    /**
+     * @brief Query the host's physical memory capacity.
+     *
+     * @return Total physical memory in bytes or zero when unknown.
+     */
+    fn totalMemory() -> uint = sysFFI.sys_total_memory()
+}

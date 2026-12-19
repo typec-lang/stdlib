@@ -1,0 +1,118 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file primitives.tc
+ * @brief Channel and process status codes and exit notifications.
+ */
+
+/**
+ * @brief The outcome of a channel operation.
+ */
+type ChannelStatus = enum as uint {
+    /**
+     * @brief The operation succeeded.
+     */
+    Ok = 0,
+
+    /**
+     * @brief No value is ready to receive.
+     */
+    Empty = 1,
+
+    /**
+     * @brief The channel is closed.
+     */
+    Closed = 2,
+
+    /**
+     * @brief No space is available to send.
+     */
+    Full = 4
+}
+
+/**
+ * @brief The state observed while awaiting a process.
+ */
+type ProcessStatus = enum {
+    /**
+     * @brief The process returned normally.
+     */
+    Ok,
+
+    /**
+     * @brief The process terminated abnormally.
+     */
+    Crashed,
+
+    /**
+     * @brief The process is still running.
+     */
+    Running
+}
+
+/**
+ * @brief The outcome of registering for a process exit notification.
+ */
+type NotifyStatus = enum as uint {
+    /**
+     * @brief A delivery slot was reserved or the exit was reported immediately.
+     */
+    Registered = 0,
+
+    /**
+     * @brief The notification channel has no free slot to reserve.
+     */
+    Full = 1,
+
+    /**
+     * @brief The target is null or the calling process.
+     */
+    BadTarget = 2,
+
+    /**
+     * @brief The notification channel is closed.
+     */
+    Closed = 3,
+
+    /**
+     * @brief Registration requires a buffered channel.
+     */
+    Unbuffered = 4
+}
+
+/**
+ * @brief The decoded fields of a process exit notification.
+ */
+type Exit = struct {
+    /**
+     * @brief The process identifier.
+     */
+    pid: uint,
+
+    /**
+     * @brief The process exit code.
+     */
+    code: uint,
+
+    /**
+     * @brief Whether the process terminated abnormally.
+     */
+    crashed: bool
+}
+
+/**
+ * @brief Decode a process exit notification.
+ *
+ * @param v The packed process exit notification.
+ * @return The process ID, exit code and crash flag.
+ */
+fn exitOf(v: uint) -> Exit {
+    return {
+        pid: v & 0x7FFFFFFFFFFFFFu,
+        code: (v >> 55u) & 0xFFu,
+        crashed: (v >> 63u) == 1u
+    }
+}

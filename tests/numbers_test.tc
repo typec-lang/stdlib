@@ -1,0 +1,94 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file numbers_test.tc
+ * @brief Math functions, pseudorandom sequences and identifier formats.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std.math import PI, E, TAU, inf, nan, isNaN, isInf, isFinite, absI, absF, minI, minF, maxI, maxF, clampI, clampF, floor, ceil, round, trunc, sqrt, pow, exp, log, log2, log10, sin, cos, tan, atan2
+from std.random import rngNew, rngNewSeeded, nextRange, nextFloat, nextBool, shuffle, choice, uuid4, uuid5, uuid7, nanoid, nanoidSize, nanoidCustom, UUID_NAMESPACE_DNS, UUID_NAMESPACE_OID, UUID_NAMESPACE_URL
+from std.common import unwrapOpt, isNone
+from std.sort import sort
+from std._ffi.stdmath import MathAPI
+
+fn numbers(mut t: TestUnit) {
+    t.assertEq(MathAPI.absi32(-17), 17)
+    t.assertEq(MathAPI.absi64(-5000000000), 5000000000)
+    t.assertEq(PI * 2.0, TAU)
+    t.assertTrue(isNaN(nan()))
+    t.assertTrue(isInf(inf()))
+    t.assertTrue(isFinite(PI))
+    t.assertFalse(isFinite(-inf()))
+    t.assertFalse(isFinite(nan()))
+    t.assertEq(absI(-2), 2)
+    t.assertEq(absF(-1.5), 1.5)
+    t.assertEq(minI(-2, 1), -2)
+    t.assertEq(maxI(-2, 1), 1)
+    t.assertEq(minF(-1.5, 0.0), -1.5)
+    t.assertEq(maxF(-1.5, 0.0), 0.0)
+    t.assertEq(clampI(8, 1, 3), 3)
+    t.assertEq(clampF(-1.0, 0.0, 3.0), 0.0)
+    t.assertEq(floor(-1.25), -2.0)
+    t.assertEq(ceil(1.25), 2.0)
+    t.assertEq(round(1.75), 2.0)
+    t.assertEq(trunc(-2.75), -2.0)
+    t.assertEq(sqrt(9.0), 3.0)
+    t.assertEq(pow(2.0, 3.0), 8.0)
+    t.assertF64EqPre(exp(1.0), E, 0.000001)
+    t.assertF64EqPre(log(E), 1.0, 0.000001)
+    t.assertEq(log2(8.0), 3.0)
+    t.assertEq(log10(100.0), 2.0)
+    t.assertF64EqPre(sin(PI / 2.0), 1.0, 0.000001)
+    t.assertEq(cos(0.0), 1.0)
+    t.assertEq(tan(0.0), 0.0)
+    t.assertF64EqPre(atan2(1.0, 0.0), PI / 2.0, 0.000001)
+}
+
+fn draws(mut t: TestUnit) {
+    let a = rngNewSeeded(0u)
+    let b = rngNewSeeded(0u)
+    t.assertEq(a(), b())
+    t.assertEq(a(), b())
+    let source = rngNew()
+    t.assertTrue(source() != 0u)
+    let fixed = fn() -> uint = 8u
+    t.assertEq(nextRange(fixed, 2u, 5u), 4u)
+    t.assertEq(nextRange(fixed, 3u, 3u), 3u)
+    t.assertTrue(nextBool(fixed))
+    t.assertEq(nextFloat(fn() -> uint = 0x8000000000000000u), 0.5)
+    let empty: int[] = []
+    t.assertTrue(isNone(choice(fixed, empty)))
+    let items = [1, 2, 3]
+    t.assertEq(unwrapOpt(choice(fixed, items)), 3)
+    shuffle(fixed, items)
+    sort(items)
+    t.assertEq(items[0u], 1)
+    t.assertEq(items[1u], 2)
+    t.assertEq(items[2u], 3)
+}
+
+fn ids(mut t: TestUnit) {
+    t.assertEq(UUID_NAMESPACE_URL.length, 16u)
+    t.assertEq(UUID_NAMESPACE_OID.length, 16u)
+    t.assertEq(uuid5(UUID_NAMESPACE_DNS, "www.example.com"), "2ed6657d-e927-568b-95e1-2665a8aea6a2")
+    let v4 = uuid4()
+    let v7 = uuid7()
+    t.assertEq(v4.length(), 36u)
+    t.assertEq(v4.substring(14u, 15u), "4")
+    t.assertEq(v7.length(), 36u)
+    t.assertEq(v7.substring(14u, 15u), "7")
+    t.assertEq(nanoid().length(), 21u)
+    t.assertEq(nanoidSize(9u).length(), 9u)
+    t.assertEq(nanoidCustom("x", 4u), "xxxx")
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("numbers", "Math and special values", numbers)
+    let unit1 = new TestUnit("draws", "Deterministic draws and sampling", draws)
+    let unit2 = new TestUnit("ids", "UUID and NanoID contracts", ids)
+    let suite = new UnitSet("std.numbers", "", [unit0, unit1, unit2])
+    return suite.run()
+}

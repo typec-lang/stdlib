@@ -1,0 +1,63 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file system_test.tc
+ * @brief Host properties, arguments, working directory and environment snapshots.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std.os import os, env
+from std.sys import sys
+from std.fs.fs import fs
+from std.common import unwrapOpt, isNone, isDone, isFailed, expectDone
+
+fn host(mut t: TestUnit) {
+    t.assertFalse(sys.platform().isEmpty())
+    t.assertFalse(sys.arch().isEmpty())
+    t.assertTrue(sys.cpuCount() > 0u)
+    t.assertFalse(sys.hostname().isEmpty())
+    t.assertTrue(sys.pid() > 0u)
+    t.assertTrue(sys.pageSize() > 0u)
+    t.assertFalse(sys.version().isEmpty())
+    t.assertTrue(fs.isDir(sys.tempDir()))
+    let home = sys.homeDir()
+    t.assertTrue(home.isEmpty() || fs.isDir(home))
+    let memory = sys.totalMemory()
+    t.assertTrue(memory == 0u || memory >= sys.pageSize())
+    t.assertEq(os.args().length, 0u)
+    let cwd = os.cwd()
+    t.assertFalse(cwd.isEmpty())
+    t.assertTrue(isDone(os.chdir(cwd)))
+    t.assertTrue(isFailed(os.chdir("")))
+    t.assertEq(os.cwd(), cwd)
+}
+
+fn environment(mut t: TestUnit) {
+    let name = "TYPEC_TEST_VAR_" + sys.pid()
+    expectDone(env.unset(name))
+    t.assertTrue(isNone(env.get(name)))
+    t.assertEq(env.getOr(name, "absent"), "absent")
+    expectDone(env.set(name, "a=b"))
+    t.assertEq(unwrapOpt(env.get(name)), "a=b")
+    t.assertEq(env.getOr(name, ""), "a=b")
+    let snapshot = env.all()
+    expectDone(env.unset(name))
+    let found = false
+    foreach entry in snapshot {
+        if entry.key == name {
+            found = true
+            t.assertEq(entry.value, "a=b")
+        }
+    }
+    t.assertTrue(found)
+    t.assertTrue(isNone(env.get(name)))
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("host", "System information", host)
+    let unit1 = new TestUnit("environment", "Environment lifetime", environment)
+    let suite = new UnitSet("std.system", "", [unit0, unit1])
+    os.exit(suite.run())
+}

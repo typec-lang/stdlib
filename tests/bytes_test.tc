@@ -1,0 +1,96 @@
+// Type-C Standard Library
+// Copyright (c) Type-C contributors
+// Licensed under LGPL-2.1-or-later with the linking exception.
+// See LICENSE.
+
+/**
+ * @file bytes_test.tc
+ * @brief Buffer cursor safety, byte order and text codecs.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std.bytes import ByteBuffer, Endian
+from std.encoding import base64, hex, url, B64_STD, B64_URL, HEX_DIGITS
+from std.common import unwrap, isErr
+
+fn buffer(mut t: TestUnit) {
+    let b = new ByteBuffer(0u)
+    b.ensureCapacity(2u)
+    b.writeByte(65)
+    b.writeBytes("BC".bytes())
+    b.writeString("é")
+    t.assertEq(b.length(), 5u)
+    t.assertEq(unwrap(b.readByte()) as uint, 65u)
+    t.assertTrue(isErr(b.readBytes(5u)))
+    t.assertEq(b.remaining(), 4u)
+    t.assertEq(string(unwrap(b.readBytes(4u))), "BCé")
+    t.assertTrue(isErr(b.readByte()))
+    b.rewind()
+    t.assertEq(string(unwrap(b.readBytes(5u))), "ABCé")
+    b.clear()
+    t.assertEq(b.length(), 0u)
+    b.write("go".bytes())
+    b.flush()
+    b.close()
+    let data = b.toBytes()
+    let other = new ByteBuffer(data)
+    data[0u] = 0
+    t.assertEq(string(other.toBytes()), "go")
+    t.assertEq(string(b.toBytes()), "go")
+}
+
+fn orders(mut t: TestUnit) {
+    let b = new ByteBuffer()
+    foreach e in [Endian.Big, Endian.Little] {
+        b.clear()
+        b.writeU16(0x1234u, e)
+        b.writeU32(0x89ABCDEFu, e)
+        b.writeU64(0xFEDCBA9876543210u, e)
+        let expected = if e == Endian.Big => "123489abcdeffedcba9876543210" else "3412efcdab891032547698badcfe"
+        t.assertEq(hex.encode(b.toBytes()), expected)
+        t.assertEq(unwrap(b.readU16(e)), 0x1234u)
+        t.assertEq(unwrap(b.readU32(e)), 0x89ABCDEFu)
+        t.assertEq(unwrap(b.readU64(e)), 0xFEDCBA9876543210u)
+        t.assertTrue(isErr(b.readU16(e)))
+        t.assertTrue(isErr(b.readU32(e)))
+        t.assertTrue(isErr(b.readU64(e)))
+    }
+}
+
+fn codecs(mut t: TestUnit) {
+    let raw: byte[] = [251, 255]
+    t.assertEq(HEX_DIGITS.length(), 16u)
+    t.assertEq(B64_STD.length(), 64u)
+    t.assertEq(B64_URL.length(), 64u)
+    t.assertEq(hex.encode(unwrap(hex.decode("fbFF"))), "fbff")
+    t.assertTrue(isErr(hex.decode("z0")))
+    t.assertTrue(isErr(hex.decode("abc")))
+    t.assertEq(base64.encode(raw), "+/8=")
+    t.assertEq(base64.encodeUrl(raw), "-_8")
+    t.assertEq(hex.encode(unwrap(base64.decodeUrl("-_8"))), "fbff")
+    t.assertEq(base64.encode("abcd".bytes()), "YWJjZA==")
+    t.assertEq(string(unwrap(base64.decode("YWJjZA=="))), "abcd")
+    t.assertEq(string(unwrap(base64.decode("YQ"))), "a")
+    t.assertEq(unwrap(base64.decode("")).length, 0u)
+    foreach invalid in ["A", "A===", "YQ=!", "YQ==more", "YR==", "??"] {
+        t.assertTrue(isErr(base64.decode(invalid)))
+    }
+    t.assertTrue(isErr(base64.decodeUrl("+/8=")))
+    t.assertEq(url.ASCII_PRINTABLE.length(), 95u)
+    t.assertEq(url.encode("a/b c"), "a/b%20c")
+    t.assertEq(url.encodeComponent("a/b+é"), "a%2Fb%2B%C3%A9")
+    t.assertEq(unwrap(url.decode("a+b%2B")), "a b+")
+    let text = "π / 🚀\u{0}"
+    t.assertEq(unwrap(url.decode(url.encodeComponent(text))), text)
+    t.assertEq(unwrap(url.decode("x%0a")), "x\n")
+    t.assertTrue(isErr(url.decode("%")))
+    t.assertTrue(isErr(url.decode("%zz")))
+    t.assertTrue(isErr(url.decode("%FF")))
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("buffer", "Read and write cursors", buffer)
+    let unit1 = new TestUnit("orders", "Both byte orders", orders)
+    let unit2 = new TestUnit("codecs", "Valid and malformed inputs", codecs)
+    let suite = new UnitSet("std.bytes", "", [unit0, unit1, unit2])
+    return suite.run()
+}

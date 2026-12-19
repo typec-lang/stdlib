@@ -1,7 +1,6 @@
 // Type-C Standard Library
-// Copyright (c) Type-C contributors
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
 // Licensed under LGPL-2.1-or-later with the linking exception.
-// See LICENSE.
 
 /**
  * @file subprocess_test.tc
@@ -11,7 +10,26 @@ from std.testing.test import TestUnit, UnitSet
 from std.subprocess.subprocess import Command, PIPE_STDIN, PIPE_STDOUT, PIPE_STDERR
 from std.common import unwrap, expectDone, isErr
 from std.sys import sys
-from std.os import os
+from std.os import os, env
+
+fn childEnvironment(mut t: TestUnit) {
+    let key = "TYPEC_TEST_CHILD_" + sys.pid()
+    expectDone(env.set(key, "parent=1"))
+    if sys.platform() == "windows" {
+        let result = unwrap(new Command("cmd.exe").args(["/d", "/c", "echo %" + key + "%"]).output())
+        t.assertEq(result.status.code, 0)
+        t.assertEq(string(result.stdout).trim(), "parent=1")
+    } else {
+        let script = "printf %s \"$" + key + "\""
+        let inherited = unwrap(new Command("/bin/sh").args(["-c", script]).output())
+        t.assertEq(inherited.status.code, 0)
+        t.assertEq(string(inherited.stdout), "parent=1")
+        let explicit = unwrap(new Command("/bin/sh").args(["-c", script]).envVar("ONLY_CHILD", "1").output())
+        t.assertEq(explicit.status.code, 0)
+        t.assertEq(string(explicit.stdout), "")
+    }
+    expectDone(env.unset(key))
+}
 
 fn commands(mut t: TestUnit) {
     t.assertTrue(isErr(new Command("typec_missing_executable_8351").start()))
@@ -60,6 +78,7 @@ fn pipes(mut t: TestUnit) {
 fn main() -> uint {
     let unit0 = new TestUnit("commands", "Collect status and separate streams", commands)
     let unit1 = new TestUnit("pipes", "Write, read and terminate owned children", pipes)
-    let suite = new UnitSet("std.subprocess", "", [unit0, unit1])
+    let unit2 = new TestUnit("environment", "Inherited and explicit environments", childEnvironment)
+    let suite = new UnitSet("std.subprocess", "", [unit0, unit1, unit2])
     return suite.run()
 }

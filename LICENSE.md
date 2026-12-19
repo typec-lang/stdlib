@@ -1,3 +1,14 @@
+# Copyright Notice
+
+Copyright (C) 2026 Soulaymen Chouri.
+
+The Type-C Standard Library is licensed under the GNU Lesser General Public
+License, version 2.1 or later, with the standard library linking exception
+at the end of this file.
+
+## License and linking exception
+
+```text
                   GNU LESSER GENERAL PUBLIC LICENSE
                        Version 2.1, February 1999
 
@@ -523,3 +534,4 @@ statement from your version.
 
 For Type-C, compiling a program that imports the standard library counts as
 linking it with that library.
+```

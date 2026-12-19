@@ -1,14 +1,13 @@
 // Type-C Standard Library
-// Copyright (c) Type-C contributors
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
 // Licensed under LGPL-2.1-or-later with the linking exception.
-// See LICENSE.
 
 /**
  * @file os.tc
  * @brief Process arguments, working directory and environment variables.
  */
 
-from std.common import Option, Status
+from std.common import Option, Status, fromNullable
 from std._ffi.stdenv import env as envFFI
 from std._ffi.stdfs import fs as fsFFI
 
@@ -87,35 +86,30 @@ namespace env {
     /**
      * @brief Get an environment variable's value, or None if it is not set.
      *
-     * @details Uses env_has() to distinguish "not set" from "set to the empty string"
-     * (env_get returns "" for both).
+     * @details A present empty value is returned as `Some("")`.
      *
      * @param name The name to look up.
      * @return The value in `Some` or `None()` for an unset variable.
      */
     fn get(name: string) -> Option<string> {
-        if envFFI.env_has(name) == 0 {
-            return Option.None()
-        }
-        return Option.Some(envFFI.env_get(name)!)
+        return fromNullable(envFFI.env_get(name))
     }
 
     /**
      * @brief Get an environment variable's value, or `fallback` if it is not set.
      *
      * @param name The name to look up.
-     * @param fallback The value to use when the lookup fails.
+     * @param fallback The value to use only when the variable is absent.
      * @return The environment value or the supplied fallback.
      */
     fn getOr(name: string, fallback: string) -> string {
-        if envFFI.env_has(name) == 0 {
-            return fallback
-        }
-        return envFFI.env_get(name)!
+        return envFFI.env_get(name) ?? fallback
     }
 
     /**
      * @brief Set an environment variable (overwrites if already set).
+     *
+     * @note On Windows, setting an empty value removes the variable.
      *
      * @param name The environment variable to assign.
      * @param value The new environment value.

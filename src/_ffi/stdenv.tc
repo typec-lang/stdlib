@@ -1,7 +1,6 @@
 // Type-C Standard Library
-// Copyright (c) Type-C contributors
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
 // Licensed under LGPL-2.1-or-later with the linking exception.
-// See LICENSE.
 
 /**
  * @file stdenv.tc
@@ -9,22 +8,15 @@
  */
 
 /**
- * @brief Environment variable API.
- *
- * @details Return conventions:
- *   - env_get: returns the value, or empty string if not set
- *   - Status codes: 0 on success, negative errno on error
- *   - env_has: 1=exists, 0=not
+ * @brief Process environment and command-line arguments.
  */
 extern env from "stdenv" = {
 
     /**
      * @brief Get an environment variable's value.
      *
-     * @details Use env_has() to distinguish "not set" from "set to empty".
-     *
      * @param name The name to look up.
-     * @return The value string, or empty string if not set.
+     * @return A copy of the value, including an empty string, or `null` if absent.
      */
     fn env_get(name: string) -> string?
 

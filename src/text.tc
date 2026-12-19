@@ -1,7 +1,6 @@
 // Type-C Standard Library
-// Copyright (c) Type-C contributors
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
 // Licensed under LGPL-2.1-or-later with the linking exception.
-// See LICENSE.
 
 /**
  * @file text.tc

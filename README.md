@@ -19,19 +19,8 @@ fn main() -> int {
 }
 ```
 
-This prints `docs/guide.md`. To try it with this checkout, save the example
-as `example.tc` and run these commands from the repository root with a
-compatible Type-C compiler and Type-V runtime installed.
-
-```sh
-export TYPEC_STDLIB="$PWD"
-typec example.tc
-```
-
-The compiler and language server read the `source` setting in
-[module.json](module.json). You can also point `TYPEC_STDLIB` directly at
-`src/`. Start your editor with the same environment to use this checkout
-for completions and hover documentation.
+Save the example as `example.tc` and run `typec example.tc`. It prints
+`docs/guide.md`.
 
 ## Finding a module
 
@@ -55,14 +44,7 @@ registration order.
 
 ## Running tests
 
-From the repository root, run
-
-```sh
-typec test
-```
-
-With `TYPEC_STDLIB` unset, this command uses the sources in this checkout.
-If you set it to another library, that override takes precedence.
+Run `typec test` from the root of this repository.
 
 The runner discovers `*_test.tc` files under [tests](tests) in sorted
 directory order and skips hidden entries and symlinks. Each suite runs in a
@@ -79,6 +61,6 @@ if the package or test directory is missing.
 
 ## License
 
-Copyright (c) Type-C contributors. The library is licensed under
+Copyright (c) 2026 Soulaymen Chouri. The library is licensed under
 LGPL-2.1-or-later with the Type-C standard library linking exception.
-See [LICENSE](LICENSE) for the full terms.
+See [LICENSE.md](LICENSE.md) for the full terms.

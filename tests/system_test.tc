@@ -1,7 +1,6 @@
 // Type-C Standard Library
-// Copyright (c) Type-C contributors
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
 // Licensed under LGPL-2.1-or-later with the linking exception.
-// See LICENSE.
 
 /**
  * @file system_test.tc
@@ -12,6 +11,7 @@ from std.os import os, env
 from std.sys import sys
 from std.fs.fs import fs
 from std.common import unwrapOpt, isNone, isDone, isFailed, expectDone
+from std.concurrent.primitives import ProcessStatus
 
 fn host(mut t: TestUnit) {
     t.assertFalse(sys.platform().isEmpty())
@@ -39,6 +39,14 @@ fn environment(mut t: TestUnit) {
     expectDone(env.unset(name))
     t.assertTrue(isNone(env.get(name)))
     t.assertEq(env.getOr(name, "absent"), "absent")
+    expectDone(env.set(name, ""))
+    if sys.platform() == "windows" {
+        t.assertTrue(isNone(env.get(name)))
+        t.assertEq(env.getOr(name, "absent"), "absent")
+    } else {
+        t.assertEq(unwrapOpt(env.get(name)), "")
+        t.assertEq(env.getOr(name, "absent"), "")
+    }
     expectDone(env.set(name, "a=b"))
     t.assertEq(unwrapOpt(env.get(name)), "a=b")
     t.assertEq(env.getOr(name, ""), "a=b")
@@ -53,11 +61,42 @@ fn environment(mut t: TestUnit) {
     }
     t.assertTrue(found)
     t.assertTrue(isNone(env.get(name)))
+    t.assertTrue(isFailed(env.set("bad=name", "value")))
+    t.assertTrue(isFailed(env.unset("")))
+}
+
+fn changeEnvironment(name: string) {
+    foreach i in 0u, 512u {
+        expectDone(env.set(name, "present"))
+        expectDone(env.unset(name))
+    }
+}
+
+fn concurrentEnvironment(mut t: TestUnit) {
+    let name = "TYPEC_TEST_TOGGLE_" + sys.pid()
+    expectDone(env.unset(name))
+    let writer = spawn changeEnvironment(name)
+    foreach i in 0u, 512u {
+        let value = env.get(name)
+        if !isNone(value) && unwrapOpt(value) != "present" { t.fail("unexpected value") }
+        let fallback = env.getOr(name, "absent")
+        if fallback != "present" && fallback != "absent" { t.fail("unexpected fallback") }
+        if i % 64u == 0u {
+            foreach entry in env.all() {
+                if entry.key == name && entry.value != "present" { t.fail("unexpected snapshot value") }
+            }
+            t.assertFalse(sys.tempDir().isEmpty())
+        }
+    }
+    let (_, status) = writer.await()
+    t.assertTrue(status == ProcessStatus.Ok)
+    t.assertTrue(isNone(env.get(name)))
 }
 
 fn main() -> uint {
     let unit0 = new TestUnit("host", "System information", host)
     let unit1 = new TestUnit("environment", "Environment lifetime", environment)
-    let suite = new UnitSet("std.system", "", [unit0, unit1])
+    let unit2 = new TestUnit("concurrent", "Lookups during environment changes", concurrentEnvironment)
+    let suite = new UnitSet("std.system", "", [unit0, unit1, unit2])
     os.exit(suite.run())
 }

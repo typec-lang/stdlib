@@ -22,6 +22,7 @@
  *   - File descriptors: >= 0 on success, < 0 on error
  *   - Status codes: 0 on success, negative errno on error
  *   - Byte counts: > 0 on success, 0 = connection closed, < 0 on error
+ *   - Writes can be short: the count says how much the kernel took; send the rest again.
  */
 extern socket from "stdsocket" = {
 
@@ -171,7 +172,13 @@ extern socket from "stdsocket" = {
     /**
      * @brief Receive a UDP datagram. Suspends until data arrives.
      *
-     * @details On error: bytes_received < 0 (negative errno), ip=0, port=0.
+     * @details On error: bytes_received < 0 (negative errno), ip=0, port=0. A count of 0 is
+     * an empty datagram, not a closed connection. A datagram longer than @p len is cut to it
+     * and the rest is lost.
+     *
+     * On io_uring (the Linux default) and the Windows completion port the call waits for a
+     * datagram and then returns -4 (EINTR) with ip=0, port=0: call it again to receive the
+     * datagram and its sender. std.net.UdpSocket.recvFrom does this.
      *
      * @param fd UDP socket file descriptor (must be bound).
      * @param buf Buffer to receive into.
@@ -192,11 +199,14 @@ extern socket from "stdsocket" = {
     /**
      * @brief Bind a Unix domain socket to a filesystem path.
      *
-     * @details Removes any existing socket file at the path before binding.
+     * @details Never removes anything: an existing path, socket or not, gives -EADDRINUSE.
+     * Remove a stale socket file first (std.fs.fs.remove), and remove the path after closing
+     * the socket, since closing leaves it in place.
      *
      * @param fd Unix socket file descriptor.
      * @param path Filesystem path (max ~104 chars depending on platform).
-     * @return 0 on success, negative errno on error, -1 if not available.
+     * @return 0 on success, -ENAMETOOLONG for a path that does not fit, another negative
+     *         errno on error, -1 if not available.
      */
     fn socket_unix_bind(fd: int, path: string) -> int
 
@@ -205,7 +215,8 @@ extern socket from "stdsocket" = {
      *
      * @param fd Unix socket file descriptor (from socket_unix).
      * @param path Path of the target socket.
-     * @return 0 on success, negative errno on error, -1 if not available.
+     * @return 0 on success, -ENAMETOOLONG for a path that does not fit, another negative
+     *         errno on error, -1 if not available.
      */
     fn socket_unix_connect(fd: int, path: string) -> int
 
@@ -219,9 +230,13 @@ extern socket from "stdsocket" = {
     fn socket_has_unix() -> int
 
     /**
-     * @brief Atomic recv + static-response send.
+     * @brief Receive, then send a fixed response, in one call.
      *
-     * @details On try-first hit, performs sync recv + sync send.
+     * @details The result is the receive count only. The response gets a single send
+     * attempt that does not wait; a short or failed send is not reported, so use it only for
+     * small responses on a socket that keeps up (benchmark echo servers).
+     *
+     * On try-first hit, performs sync recv + sync send.
      * On EAGAIN (no data buffered):
      * On io_uring: submits a single linked recv→send pair; the kernel runs
      * send immediately on recv success without a userspace round-trip.
@@ -293,8 +308,8 @@ extern socket from "stdsocket" = {
      * @brief Compute the 28-byte WebSocket accept value from the client key.
      *
      * @param key Buffer holding the client Sec-WebSocket-Key.
-     * @param start Offset of the key within `key`.
-     * @param len Length of the key.
+     * @param start Offset of the key within `key` (clamped to its length).
+     * @param len Length of the key (clamped to what follows start).
      * @param out 28-byte output buffer for the accept value.
      * @return Zero on success or `-1` if the destination is too small.
      */
@@ -303,7 +318,8 @@ extern socket from "stdsocket" = {
     /**
      * @brief Vectored write: send two buffers in a single syscall (gather send).
      *
-     * @details Equivalent to writev with two iovec entries (header + body).
+     * @details Equivalent to writev with two iovec entries (header + body). The count can be
+     * short; send what is left with socket_write.
      *
      * @param fd Connected socket fd.
      * @param buf1 First buffer (e.g. response header).
@@ -317,13 +333,16 @@ extern socket from "stdsocket" = {
     /**
      * @brief Transfer a file directly to a socket (kernel zero-copy; sendfile(2)).
      *
-     * @details A slow peer can block the worker thread while the socket becomes writable.
+     * @details Runs on a pool thread and waits there until every byte is sent or the file
+     * ends. Not available on Windows.
      *
      * @param sockfd Connected socket file descriptor.
      * @param filefd Open source file descriptor.
      * @param offset Starting byte offset in the file.
      * @param count Bytes to send (0 = until EOF).
-     * @return Total bytes sent or `-1` on error.
+     * @return Total bytes sent (0 past the end of the file; fewer than asked when the file
+     *         ends or an error follows some progress), -EINVAL when offset or count is above
+     *         the int64 maximum, -ENOTSUP on Windows, or another negative errno.
      */
     fn socket_sendfile(sockfd: int, filefd: int, offset: uint, count: uint) -> int
 

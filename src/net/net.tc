@@ -397,12 +397,13 @@ type UdpSocket = class {
      * @return The sender and byte count or an error code.
      */
     fn recvFrom(mut buf: byte[], len: uint) -> Result<Datagram, int> {
-        let (n, ip, port) = socket.socket_recvfrom(this.fd, buf, len)
-        if n < 0 {
-            return Result.Err(n)
+        while true {
+            let (n, ip, port) = socket.socket_recvfrom(this.fd, buf, len)
+            if n == -4 { continue }
+            if n < 0 { return Result.Err(n) }
+            let dg: Datagram = {source: {ip: ip, port: port}, len: n as uint}
+            return Result.Ok(dg)
         }
-        let dg: Datagram = {source: {ip: ip, port: port}, len: n as uint}
-        return Result.Ok(dg)
     }
 
     /**

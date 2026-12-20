@@ -1,0 +1,298 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file socket_binding_test.tc
+ * @brief Native socket slots that std.net does not reach: Unix paths, delayed and empty UDP,
+ * read_send, stream buffers, vectored writes, sendfile and the HTTP framing helpers.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std._ffi.stdsocket import socket
+from std._ffi.stdfile import file
+from std.sys import sys
+from std.fs.fs import fs, writeBytes
+from std.common import isFailed, isOk
+from std.concurrent.primitives import ProcessStatus
+from std.time import time, fromMillis
+
+let const BAD: uint = 18446744073709551615u
+
+local type Pair = struct { listener: int, client: int, server: int }
+
+local type Tally = struct { count: uint, sum: uint }
+
+fn loopback() -> uint = socket.parse_ipv4("127.0.0.1")
+
+fn pair() -> Pair {
+    let lfd = socket.socket_tcp()
+    if lfd < 0 { throw "socket_tcp failed" }
+    if socket.socket_bind(lfd, loopback(), 0u) != 0 { throw "bind failed" }
+    if socket.socket_listen(lfd, 4) != 0 { throw "listen failed" }
+    let (_, port) = socket.socket_getsockname(lfd)
+    let c = socket.socket_tcp()
+    if socket.socket_connect(c, loopback(), port) != 0 { throw "connect failed" }
+    let s = socket.socket_accept(lfd)
+    if s < 0 { throw "accept failed" }
+    let p: Pair = {listener: lfd, client: c, server: s}
+    return p
+}
+
+fn closePair(p: Pair) {
+    let _ = socket.socket_close(p.client)
+    let _ = socket.socket_close(p.server)
+    let _ = socket.socket_close(p.listener)
+}
+
+fn readExact(fd: int, n: uint) -> byte[] {
+    let out = new byte[](n, 0)
+    let got = 0u
+    let chunk = new byte[](65536u, 0)
+    while got < n {
+        let want = if n - got < 65536u => n - got else 65536u
+        let k = socket.socket_read(fd, chunk, want)
+        if k <= 0 { break }
+        out.copyFrom(got, if (k as uint) == 65536u => chunk else chunk.slice(0u, k as uint))
+        got = got + (k as uint)
+    }
+    return out.slice(0u, got)
+}
+
+fn recvDatagram(fd: int, mut buf: byte[], len: uint) -> (int, uint, uint) {
+    while true {
+        let (n, ip, port) = socket.socket_recvfrom(fd, buf, len)
+        if n != -4 { return (n, ip, port) }
+    }
+}
+
+local fn delayedSendTo(fd: int, ip: uint, port: uint) -> int {
+    time.sleep(fromMillis(50u))
+    return socket.socket_sendto(fd, "late".bytes(), 4u, ip, port)
+}
+
+local fn delayedWrite(fd: int) -> int {
+    time.sleep(fromMillis(50u))
+    return socket.socket_write(fd, "late".bytes(), 4u)
+}
+
+local fn drain(fd: int, n: uint) -> Tally {
+    let buf = new byte[](65536u, 0)
+    let count = 0u
+    let sum = 0u
+    while count < n {
+        let k = socket.socket_read(fd, buf, 65536u)
+        if k <= 0 { break }
+        foreach i in 0u, k as uint { sum = sum + (buf[i] as uint) }
+        count = count + (k as uint)
+    }
+    let t: Tally = {count: count, sum: sum}
+    return t
+}
+
+fn scratch(tag: string) -> string = sys.tempDir() + "/tcsock-" + sys.pid() + "-" + tag
+
+fn unixPaths(mut t: TestUnit) {
+    t.assertTrue(socket.socket_has_unix() == 0 || socket.socket_has_unix() == 1)
+    if socket.socket_has_unix() == 0 {
+        t.assertTrue(socket.socket_unix() < 0)
+        return
+    }
+    let regular = scratch("file")
+    t.assertTrue(!isFailed(writeBytes(regular, "keep".bytes())))
+    let probe = socket.socket_unix()
+    t.assertTrue(probe >= 0)
+    t.assertTrue(socket.socket_unix_bind(probe, regular) < 0)
+    let _ = socket.socket_close(probe)
+    t.assertTrue(fs.exists(regular))
+    t.assertTrue(isOk(fs.stat(regular)))
+    let fd = socket.socket_unix()
+    let long = sys.tempDir() + "/" + "x".repeat(200u)
+    t.assertTrue(socket.socket_unix_bind(fd, long) < 0)
+    let path = scratch("s")
+    let _ = fs.remove(path)
+    t.assertEq(socket.socket_unix_bind(fd, path), 0)
+    t.assertEq(socket.socket_listen(fd, 2), 0)
+    let second = socket.socket_unix()
+    t.assertEq(socket.socket_unix_connect(second, path), 0)
+    let peer = socket.socket_accept(fd)
+    t.assertTrue(peer >= 0)
+    let third = socket.socket_unix()
+    t.assertTrue(socket.socket_unix_bind(third, path) < 0)
+    let _ = socket.socket_close(third)
+    t.assertEq(socket.socket_write(second, "unix".bytes(), 4u), 4)
+    t.assertEq(string(readExact(peer, 4u)), "unix")
+    let missing = socket.socket_unix()
+    t.assertTrue(socket.socket_unix_connect(missing, scratch("none")) < 0)
+    t.assertTrue(socket.socket_unix_connect(missing, long) < 0)
+    let _ = socket.socket_close(missing)
+    let _ = socket.socket_close(peer)
+    let _ = socket.socket_close(second)
+    let _ = socket.socket_close(fd)
+    t.assertTrue(fs.exists(path))
+    let _ = fs.remove(path)
+    let _ = fs.remove(regular)
+}
+
+fn udp(mut t: TestUnit) {
+    let dest = socket.socket_udp()
+    t.assertEq(socket.socket_bind(dest, loopback(), 0u), 0)
+    let (_, dport) = socket.socket_getsockname(dest)
+    let src = socket.socket_udp()
+    t.assertEq(socket.socket_bind(src, loopback(), 0u), 0)
+    let (_, sport) = socket.socket_getsockname(src)
+    let task = spawn delayedSendTo(src, loopback(), dport)
+    let buf = new byte[](16u, 0)
+    let (n, ip, port) = recvDatagram(dest, buf, 16u)
+    t.assertEq(n, 4)
+    t.assertEq(ip, loopback())
+    t.assertEq(port, sport)
+    t.assertEq(string(buf.slice(0u, 4u)), "late")
+    let (sent, st) = task.await()
+    if st != ProcessStatus.Ok { throw "sender failed" }
+    t.assertEq(sent, 4)
+    t.assertEq(socket.socket_sendto(src, buf, 0u, loopback(), dport), 0)
+    let (zero, _, zport) = recvDatagram(dest, buf, 16u)
+    t.assertEq(zero, 0)
+    t.assertEq(zport, sport)
+    t.assertEq(socket.socket_sendto(src, "abcdef".bytes(), 6u, loopback(), dport), 6)
+    let small = new byte[](2u, 0)
+    let (cut, _, _) = recvDatagram(dest, small, 99u)
+    t.assertEq(cut, 2)
+    let _ = socket.socket_close(src)
+    let _ = socket.socket_close(dest)
+}
+
+fn readSend(mut t: TestUnit) {
+    let p = pair()
+    t.assertEq(socket.socket_write(p.client, "ping".bytes(), 4u), 4)
+    let buf = new byte[](16u, 0)
+    t.assertEq(socket.socket_read_send(p.server, buf, 16u, "pong".bytes(), 4u), 4)
+    t.assertEq(string(buf.slice(0u, 4u)), "ping")
+    t.assertEq(string(readExact(p.client, 4u)), "pong")
+    let task = spawn delayedWrite(p.client)
+    t.assertEq(socket.socket_read_send(p.server, buf, 16u, "ok".bytes(), 99u), 4)
+    t.assertEq(string(buf.slice(0u, 4u)), "late")
+    t.assertEq(string(readExact(p.client, 2u)), "ok")
+    let (_, st) = task.await()
+    t.assertTrue(st == ProcessStatus.Ok)
+    t.assertEq(socket.socket_shutdown(p.client, 1), 0)
+    t.assertEq(socket.socket_read_send(p.server, buf, 16u, "x".bytes(), 1u), 0)
+    closePair(p)
+}
+
+fn stream(mut t: TestUnit) {
+    let p = pair()
+    t.assertEq(socket.socket_write(p.client, "hello".bytes(), 5u), 5)
+    let got = socket.tcp_stream_recv(p.server)
+    t.assertEq(string(got), "hello")
+    socket.tcp_stream_release(got)
+    socket.tcp_stream_release(got)
+    t.assertTrue(got.length == 0u || string(got) == "hello")
+    let plain = "abc".bytes()
+    socket.tcp_stream_release(plain)
+    t.assertEq(string(plain), "abc")
+    let _ = socket.socket_close(p.client)
+    t.assertEq(socket.tcp_stream_recv(p.server).length, 0u)
+    closePair(p)
+}
+
+fn vectored(mut t: TestUnit) {
+    let p = pair()
+    t.assertEq(socket.socket_writev(p.client, "head".bytes(), 99u, "body".bytes(), 2u), 6)
+    t.assertEq(string(readExact(p.server, 6u)), "headbo")
+    let big = new byte[](4194304u, 7)
+    let total = 4194304u + 4u
+    let reader = spawn drain(p.server, total)
+    let first = socket.socket_writev(p.client, "HEAD".bytes(), 4u, big, big.length)
+    t.assertTrue(first > 0 && (first as uint) <= total)
+    let sent = first as uint
+    while sent < total {
+        let from = sent - 4u
+        let n = socket.socket_write(p.client, big.slice(from, big.length), big.length - from)
+        if n <= 0 { break }
+        sent = sent + (n as uint)
+    }
+    t.assertEq(sent, total)
+    let (tally, st) = reader.await()
+    if st != ProcessStatus.Ok { throw "reader failed" }
+    t.assertEq(tally.count, total)
+    t.assertEq(tally.sum, 72u + 69u + 65u + 68u + 7u * 4194304u)
+    closePair(p)
+}
+
+fn sendfile(mut t: TestUnit) {
+    let path = scratch("f")
+    let data = new byte[](1000u, 0)
+    foreach i in 0u, 1000u { data[i] = (i % 251u) as byte }
+    t.assertTrue(!isFailed(writeBytes(path, data)))
+    let fd = file.file_open(path, 0, 0)
+    t.assertTrue(fd >= 0)
+    let p = pair()
+    if sys.platform() == "windows" {
+        t.assertTrue(socket.socket_sendfile(p.client, fd, 0u, 0u) < 0)
+    } else {
+        t.assertEq(socket.socket_sendfile(p.client, fd, 10u, 100u), 100)
+        let part = readExact(p.server, 100u)
+        t.assertEq(part.length, 100u)
+        t.assertEq(part[0] as uint, 10u)
+        t.assertEq(part[99] as uint, 109u)
+        t.assertEq(socket.socket_sendfile(p.client, fd, 900u, 0u), 100)
+        let tail = readExact(p.server, 100u)
+        t.assertEq(tail[99] as uint, 999u % 251u)
+        t.assertEq(socket.socket_sendfile(p.client, fd, 990u, 500u), 10)
+        t.assertEq(readExact(p.server, 10u).length, 10u)
+        t.assertEq(socket.socket_sendfile(p.client, fd, 5000u, 10u), 0)
+        t.assertEq(socket.socket_sendfile(p.client, fd, BAD, 1u), -22)
+        t.assertEq(socket.socket_sendfile(p.client, fd, 0u, BAD), -22)
+        t.assertTrue(socket.socket_sendfile(p.client, -1, 0u, 1u) < 0)
+    }
+    closePair(p)
+    let _ = file.file_close(fd)
+    let _ = fs.remove(path)
+}
+
+fn framing(mut t: TestUnit) {
+    let reqs = "GET / HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\n\r\nGET".bytes()
+    t.assertEq(socket.count_http_terminators(reqs, reqs.length), 2u)
+    t.assertEq(socket.count_http_terminators(reqs, 999u), 2u)
+    t.assertEq(socket.count_http_terminators(reqs, 18u), 1u)
+    t.assertEq(socket.count_http_terminators(reqs, 17u), 0u)
+    t.assertEq(socket.count_http_terminators("\r\n\r\n\r\n".bytes(), 6u), 1u)
+    t.assertEq(socket.count_http_terminators("\r\r\n\r\n".bytes(), 5u), 1u)
+    let key = "xxdGhlIHNhbXBsZSBub25jZQ==yy".bytes()
+    let out = new byte[](28u, 0)
+    t.assertEq(socket.socket_ws_accept(key, 2u, 24u, out), 0)
+    t.assertEq(string(out), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+    let again = new byte[](28u, 0)
+    t.assertEq(socket.socket_ws_accept(key, 4294967298u, 24u, again), 0)
+    t.assertTrue(string(again) != string(out))
+    let tiny = new byte[](27u, 0)
+    t.assertEq(socket.socket_ws_accept(key, 2u, 24u, tiny), -1)
+    let head = new uint[](6u, 0u)
+    let h = "POST /p HTTP/1.1\r\nHost: x\r\nContent-Length: 12\r\n\r\n".bytes()
+    t.assertEq(socket.http_head_scan(h, 0u, h.length, head), 49u)
+    t.assertEq(head[0], 4u)
+    t.assertEq(head[3], 12u)
+    t.assertEq(socket.http_head_scan(h, 0u, 30u, head), 0u)
+    let bad = "POST /p HTTP/1.1\r\nContent-Length: 7\r\nTransfer-Encoding: chunked\r\n\r\n".bytes()
+    t.assertEq(socket.http_head_scan(bad, 0u, bad.length, head), BAD)
+    let dst = new byte[](16u, 0)
+    let n = new uint[](1u, 0u)
+    let body = "2\r\n20\r\n1\r\n!\r\n0\r\n\r\n".bytes()
+    t.assertEq(socket.http_chunked_decode(body, 0u, body.length, dst, n), 18u)
+    t.assertEq(n[0], 3u)
+    t.assertEq(string(dst.slice(0u, 3u)), "20!")
+    t.assertEq(socket.http_chunked_decode(body, 0u, 10u, dst, n), 0u)
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("unixPaths", "Existing files survive bind, long paths, connect, the path stays after close", unixPaths)
+    let unit1 = new TestUnit("udp", "Delayed datagram keeps its sender, empty and truncated datagrams", udp)
+    let unit2 = new TestUnit("readSend", "Immediate and delayed receive with response, clamped response, orderly close", readSend)
+    let unit3 = new TestUnit("stream", "Stream receive, repeated release, release of a plain array, close", stream)
+    let unit4 = new TestUnit("vectored", "Clamped writev and a 4 MiB writev finished after a short write", vectored)
+    let unit5 = new TestUnit("sendfile", "Offsets, counts to and past the end, bounds above int64 and bad descriptors", sendfile)
+    let unit6 = new TestUnit("framing", "Terminator counts, WebSocket accept, head scan and chunked decode", framing)
+    let suite = new UnitSet("std._ffi.stdsocket", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6])
+    return suite.run()
+}

@@ -254,6 +254,54 @@ fn checkDeque(mut t: TestUnit) {
     t.assertFalse(raw.hasNext())
 }
 
+fn checkDequeRing(mut t: TestUnit) {
+    foreach hint in [0u, 3u, 5u] {
+        let q = new ArrayDeque<int>(hint)
+        foreach i: int in 0, 4 { q.addLast(i) }
+        t.assertEq(q.removeFirst(), 0)
+        t.assertEq(q.removeFirst(), 1)
+        foreach i: int in 4, 9 { q.addLast(i) }
+        q.addFirst(1)
+        t.assertEq(q.size(), 8u)
+        let left = q.getIterator()
+        let right = q.getIterator()
+        foreach step: int in 0, 8 {
+            let (i, a) = left.next()
+            t.assertTrue(right.hasNext())
+            let (j, b) = right.next()
+            t.assertEq(i, step as uint)
+            t.assertEq(j, step as uint)
+            t.assertEq(a, step + 1)
+            t.assertEq(a, b)
+        }
+        t.assertFalse(left.hasNext())
+        t.assertFalse(left.hasNext())
+        t.assertFalse(right.hasNext())
+        t.assertEq(q.peekFirst(), 1)
+        t.assertEq(q.peekLast(), 8)
+    }
+
+    let empty: int[] = []
+    let view = new ArrayDequeIterator<int>(empty, 0u, 0u, 0u)
+    t.assertFalse(view.hasNext())
+    let partial = new ArrayDequeIterator<int>([7, 8, 9, 0], 2u, 3u, 0u)
+    t.assertFalse(partial.hasNext())
+    let wrapped = new ArrayDequeIterator<int>([2, 0, 1], 2u, 3u, 2u)
+    let (_, first) = wrapped.next()
+    let (_, second) = wrapped.next()
+    t.assertEq(first, 1)
+    t.assertEq(second, 2)
+    t.assertFalse(wrapped.hasNext())
+    t.assertThrows(fn () { new ArrayDequeIterator<int>([1, 2], 0u, 3u, 1u) },
+                   "ArrayDequeIterator: capacity exceeds the buffer")
+    t.assertThrows(fn () { new ArrayDequeIterator<int>([1, 2], 0u, 2u, 3u) },
+                   "ArrayDequeIterator: length exceeds capacity")
+    t.assertThrows(fn () { new ArrayDequeIterator<int>([1, 2], 2u, 2u, 1u) },
+                   "ArrayDequeIterator: head outside capacity")
+    t.assertThrows(fn () { new ArrayDequeIterator<int>([1, 2], 1u, 0u, 0u) },
+                   "ArrayDequeIterator: head outside capacity")
+}
+
 fn checkDequeReuse(mut t: TestUnit) {
     let q = new ArrayDeque<string>(3u)
     q.clear()
@@ -382,6 +430,7 @@ fn main() -> uint {
     let unit6 = new TestUnit("checkTraversal", "Independent cursors, lookahead and shallow clones", checkTraversal)
     let unit7 = new TestUnit("checkListBounds", "Interface calls at and past the list bounds", checkListBounds)
     let unit8 = new TestUnit("checkArrayList", "Capacity hints, growth, nulls, clear and reuse", checkArrayList)
-    let suite = new UnitSet("std.collections", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6, unit7, unit8])
+    let unit9 = new TestUnit("checkDequeRing", "Capacities, interleaved cursors and raw views", checkDequeRing)
+    let suite = new UnitSet("std.collections", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6, unit7, unit8, unit9])
     return suite.run()
 }

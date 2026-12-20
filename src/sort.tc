@@ -5,30 +5,115 @@
 /**
  * @file sort.tc
  * @brief In-place sorting, sorted copies and binary search.
+ *
+ * @details Every sort here is stable: equal elements keep their original order. Sorting
+ * takes O(n log n) comparisons. Runs of up to 16 elements are insertion-sorted, then
+ * neighbouring runs are merged; a merge is skipped when the two runs are already in
+ * order, so sorted input costs about n comparisons. A merge copies the shorter of its
+ * two runs, so an array longer than one run allocates one scratch array of half its
+ * length. Orderings must be strict weak
+ * orderings (see std.cmp); order NaN explicitly with a comparator when it can occur.
  */
+
+let local const RUN: uint = 16u
+
+local fn ascending<T || (T < T) -> bool>(a: T, b: T) -> bool = a < b
+
+local fn stableSort<T>(mut arr: T[], less: fn(a: T, b: T) -> bool) -> void {
+    let n = arr.length
+    if n < 2u {
+        return
+    }
+    foreach lo in 0u, n, RUN {
+        let hi = if lo + RUN < n => lo + RUN else n
+        foreach i in lo + 1u, hi {
+            let key = arr[i]
+            let j = i
+            while j > lo && less(key, arr[j - 1u]) {
+                arr[j] = arr[j - 1u]
+                j = j - 1u
+            }
+            arr[j] = key
+        }
+    }
+    if n <= RUN {
+        return
+    }
+    let buf = arr.slice(0u, (n + 1u) / 2u)
+    let width = RUN
+    while width < n {
+        let lo = 0u
+        while lo + width < n {
+            let mid = lo + width
+            let hi = if mid + width < n => mid + width else n
+            if less(arr[mid], arr[mid - 1u]) {
+                let k = mid - lo
+                let r = hi - mid
+                if k <= r {
+                    foreach c in 0u, k {
+                        buf[c] = arr[lo + c]
+                    }
+                    let i = 0u
+                    let j = mid
+                    let out = lo
+                    while i < k && j < hi {
+                        if less(arr[j], buf[i]) {
+                            arr[out] = arr[j]
+                            j = j + 1u
+                        } else {
+                            arr[out] = buf[i]
+                            i = i + 1u
+                        }
+                        out = out + 1u
+                    }
+                    while i < k {
+                        arr[out] = buf[i]
+                        i = i + 1u
+                        out = out + 1u
+                    }
+                } else {
+                    foreach c in 0u, r {
+                        buf[c] = arr[mid + c]
+                    }
+                    let i = k
+                    let j = r
+                    let out = hi
+                    while j > 0u {
+                        out = out - 1u
+                        if i > 0u && less(buf[j - 1u], arr[lo + i - 1u]) {
+                            arr[out] = arr[lo + i - 1u]
+                            i = i - 1u
+                        } else {
+                            arr[out] = buf[j - 1u]
+                            j = j - 1u
+                        }
+                    }
+                }
+            }
+            lo = hi
+        }
+        width = width * 2u
+    }
+}
 
 /**
  * @brief Sort in ascending order, preserving the order of equal elements.
  *
- * @note Insertion sort uses constant extra space and quadratic time in the worst case.
- *
  * @tparam T The element type.
- * @param arr The input array.
+ * @param arr The array to reorder in place.
  *
  * @see sorted
  * @see sortBy
  */
 fn sort<T || (T < T) -> bool>(mut arr: T[]) -> void {
     let n = arr.length
-    if n < 2u {
+    if n > RUN {
+        stableSort(arr, ascending<T>)
         return
     }
     foreach i in 1u, n {
         let key = arr[i]
         let j = i
-        // Shift elements strictly greater than `key` one slot to the right.
-        // Using `key < arr[j - 1]` (strict, key on the left) keeps the sort
-        // stable: equal elements never get shifted past `key`.
         while j > 0u && key < arr[j - 1u] {
             arr[j] = arr[j - 1u]
             j = j - 1u
@@ -38,77 +123,74 @@ fn sort<T || (T < T) -> bool>(mut arr: T[]) -> void {
 }
 
 /**
- * @brief Sort the array in place with a custom comparator.
+ * @brief Sort the array in place with a custom comparator, preserving the order of
+ * elements it calls equal.
  *
  * @tparam T The element type.
- * @param arr The input array.
+ * @param arr The array to reorder in place.
  * @param cmp A comparator returning a negative, zero or positive integer.
+ *
+ * @see sortedBy
  */
 fn sortBy<T>(mut arr: T[], cmp: fn(a: T, b: T) -> int) -> void {
-    let n = arr.length
-    if n < 2u {
-        return
-    }
-    foreach i in 1u, n {
-        let key = arr[i]
-        let j = i
-        // Shift elements greater than `key` one slot to the right. Strict `> 0`
-        // (not `>= 0`) preserves stability for equal elements.
-        while j > 0u && cmp(arr[j - 1u], key) > 0 {
-            arr[j] = arr[j - 1u]
-            j = j - 1u
-        }
-        arr[j] = key
-    }
+    stableSort(arr, fn(a: T, b: T) -> bool = cmp(a, b) < 0)
 }
 
 /**
  * @brief Sort a copy of the input.
  *
  * @tparam T The element type.
- * @param arr The input array.
+ * @param arr The elements to sort; left unchanged.
  * @return A new array in ascending order.
  *
  * @see sort
  */
-fn sorted<T || (T < T) -> bool>(*arr: T[]) -> T[] {
+fn sorted<T || (T < T) -> bool>(*arr: T[]) -> new T[] {
     let copy = arr.slice(0u, arr.length)
     sort<T>(copy)
     return copy
 }
 
 /**
- * @brief Search an ascending array by halving the search interval.
+ * @brief Sort a copy of the input with a custom comparator.
  *
  * @tparam T The element type.
- * @param arr The input array.
- * @param target The value to locate.
- * @return A matching index or `-1` when absent.
+ * @param arr The elements to sort; left unchanged.
+ * @param cmp A comparator returning a negative, zero or positive integer.
+ * @return A new array in comparator order, stable for ties.
+ *
+ * @see sortBy
+ */
+fn sortedBy<T>(*arr: T[], cmp: fn(a: T, b: T) -> int) -> new T[] {
+    let copy = arr.slice(0u, arr.length)
+    sortBy<T>(copy, cmp)
+    return copy
+}
+
+/**
+ * @brief Find the first occurrence of a value in an ascending array.
+ *
+ * @tparam T The element type.
+ * @param arr The ascending array to search.
+ * @param target The value to find.
+ * @return The index of the first element equal to @p target, or `null` when absent.
  *
  * @note The input must already be sorted in ascending order.
+ * @see lowerBound
  */
-fn binarySearch<T || (T < T) -> bool>(arr: T[], target: T) -> int {
-    let lo = 0u
-    let hi = arr.length
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2u
-        let probe = arr[mid]
-        if probe < target {
-            lo = mid + 1u
-        } else if target < probe {
-            hi = mid
-        } else {
-            return mid as int
-        }
+fn binarySearch<T || (T < T) -> bool>(arr: T[], target: T) -> uint? {
+    let at = lowerBound(arr, target)
+    if at < arr.length && !(target < arr[at]) {
+        return at
     }
-    return -1
+    return null
 }
 
 /**
  * @brief Test for ascending order.
  *
  * @tparam T The element type.
- * @param arr The input array.
+ * @param arr The array to check.
  * @return True when no adjacent pair is out of order.
  */
 fn isSorted<T || (T < T) -> bool>(arr: T[]) -> bool {
@@ -117,7 +199,6 @@ fn isSorted<T || (T < T) -> bool>(arr: T[]) -> bool {
         return true
     }
     foreach i in 1u, n {
-        // Out of order iff a later element is strictly less than its predecessor.
         if arr[i] < arr[i - 1u] {
             return false
         }
@@ -129,8 +210,8 @@ fn isSorted<T || (T < T) -> bool>(arr: T[]) -> bool {
  * @brief Find the first insertion position for a value in an ascending array.
  *
  * @tparam T The element type.
- * @param arr The sorted input.
- * @param target The value to insert or locate.
+ * @param arr The ascending array to search.
+ * @param target The value to place.
  * @return The first index whose element is not less than @p target, or the array length.
  * @see binarySearch
  */

@@ -8,7 +8,7 @@
  */
 from std.testing.test import TestUnit, UnitSet
 from std.cmp import natural, reversed, byKey, thenBy, minOf, maxOf, minBy, maxBy
-from std.sort import sort, sorted, sortBy, binarySearch, lowerBound, isSorted
+from std.sort import sort, sorted, sortBy, sortedBy, binarySearch, lowerBound, isSorted
 from std.iter import map, filter, reduce, forEach, any, all, find, count, flatten, flatMap, zip, take, drop, reverse, iterMap, iterFilter, collect, FilterIterator
 from std.common import isNone, unwrapOpt
 from std.concurrent.primitives import ChannelStatus
@@ -25,8 +25,12 @@ fn ordering(mut t: TestUnit) {
     let copy = sorted(a)
     t.assertEq(a[0u], 3)
     t.assertTrue(isSorted(copy))
-    t.assertEq(binarySearch(copy, 2), 2)
-    t.assertEq(binarySearch(copy, 0), -1)
+    let found = binarySearch(copy, 2)
+    t.assertTrue(found != null && found == 2u)
+    t.assertNull(binarySearch(copy, 0))
+    let first = binarySearch(copy, 1)
+    t.assertTrue(first != null && first == 0u)
+    t.assertNull(binarySearch(empty, 1))
     t.assertEq(lowerBound(copy, 1), 0u)
     t.assertEq(lowerBound(copy, 2), 2u)
     t.assertEq(lowerBound(copy, 4), 4u)
@@ -122,6 +126,68 @@ fn comparators(mut t: TestUnit) {
     t.assertTrue(unwrapOpt(minBy([nan(), 2.0, 0.5], nanLast)) == 0.5)
 }
 
+type Rec = struct { key: int, seq: int }
+
+fn sorting(mut t: TestUnit) {
+    foreach n in [0u, 1u, 2u, 15u, 16u, 17u, 31u, 32u, 33u, 100u, 257u] {
+        let desc: int[] = []
+        foreach i in 0u, n { desc.push((n - i) as int) }
+        let asc = sorted(desc)
+        t.assertEq(asc.length, n)
+        t.assertTrue(isSorted(asc))
+        if n > 0u {
+            t.assertEq(desc[0u], n as int)
+            t.assertEq(asc[0u], 1)
+        }
+        sort(desc)
+        t.assertTrue(isSorted(desc))
+        let already = sorted(desc)
+        sort(already)
+        t.assertTrue(isSorted(already))
+    }
+
+    let recs: Rec[] = []
+    foreach i: int in 0, 100 { recs.push({key: (i * 7) % 5, seq: i}) }
+    let byKeyOnly = fn(a: Rec, b: Rec) -> int = natural(a.key, b.key)
+    let stable = sortedBy(recs, byKeyOnly)
+    t.assertEq(recs[1u].seq, 1)
+    t.assertEq(stable.length, 100u)
+    foreach i in 1u, 100u {
+        let prev = stable[i - 1u]
+        let cur = stable[i]
+        t.assertTrue(prev.key < cur.key || (prev.key == cur.key && prev.seq < cur.seq))
+    }
+    sortBy(recs, byKeyOnly)
+    foreach i in 0u, 100u { t.assertEq(recs[i].seq, stable[i].seq) }
+
+    let mixed = [5, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3, 2, 3, 8, 4]
+    sort(mixed)
+    t.assertTrue(isSorted(mixed))
+    let firstFive = binarySearch(mixed, 5)
+    t.assertTrue(firstFive != null && firstFive == lowerBound(mixed, 5))
+    t.assertEq(mixed[firstFive ?? 0u], 5)
+    t.assertEq(mixed[(firstFive ?? 1u) - 1u], 4)
+
+    let calls = channel<int>(200000u)
+    let counting = fn(a: int, b: int) -> int {
+        calls.send(1)
+        return natural(a, b)
+    }
+    let big: int[] = []
+    foreach i: int in 0, 2048 { big.push(2048 - i) }
+    sortBy(big, counting)
+    t.assertTrue(isSorted(big))
+    let used = drained(calls)
+    t.assertTrue(used < 30000)
+    let ordered = channel<int>(200000u)
+    let countingOrdered = fn(a: int, b: int) -> int {
+        ordered.send(1)
+        return natural(a, b)
+    }
+    sortBy(big, countingOrdered)
+    t.assertTrue(drained(ordered) < 2200)
+}
+
 fn transforms(mut t: TestUnit) {
     let a = [1, 2, 3]
     let empty: int[] = []
@@ -171,6 +237,7 @@ fn main() -> uint {
     let unit1 = new TestUnit("transforms", "Eager array transforms", transforms)
     let unit2 = new TestUnit("lazyValues", "Lookahead and iterator composition", lazyValues)
     let unit3 = new TestUnit("comparators", "Key calls, tie-breakers, extrema and floats", comparators)
-    let suite = new UnitSet("std.algorithms", "", [unit0, unit1, unit2, unit3])
+    let unit4 = new TestUnit("sorting", "Run boundaries, stability, copies, searches and comparison counts", sorting)
+    let suite = new UnitSet("std.algorithms", "", [unit0, unit1, unit2, unit3, unit4])
     return suite.run()
 }

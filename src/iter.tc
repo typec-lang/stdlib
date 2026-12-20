@@ -193,7 +193,7 @@ fn flatMap<T, U>(*arr: T[], f: fn(*el: T) -> U[]) -> new U[] {
 /**
  * @brief A pair of elements at corresponding positions in two arrays.
  *
- * @tparam A The accumulator type.
+ * @tparam A The first element type.
  * @tparam B The second element type.
  */
 type ZipPair<A, B> = struct {
@@ -236,12 +236,7 @@ fn zip<A, B>(*a: A[], *b: B[]) -> new ZipPair<A, B>[] {
  * @return Up to the first @p n elements.
  */
 fn take<T>(*arr: T[], n: uint) -> new T[] {
-    let out: T[] = []
-    let limit: uint = if n < arr.length => n else arr.length
-    foreach i in 0u, limit {
-        out.push(arr[i])
-    }
-    return out
+    return arr.slice(0u, n)
 }
 
 /**
@@ -253,14 +248,7 @@ fn take<T>(*arr: T[], n: uint) -> new T[] {
  * @return The remaining elements or an empty array.
  */
 fn drop<T>(*arr: T[], n: uint) -> new T[] {
-    let out: T[] = []
-    if n >= arr.length {
-        return out
-    }
-    foreach i in n, arr.length {
-        out.push(arr[i])
-    }
-    return out
+    return arr.slice(n, arr.length)
 }
 
 /**
@@ -329,34 +317,21 @@ type MapIterator<U, V, W> = class Iterator<U, W> {
 /**
  * @brief A lazy iterator that skips entries failing a predicate.
  *
- * @tparam U The iterator key type.
+ * @details Calls the predicate once per source entry, in order. Lookahead buffers at most
+ * one matching entry, so `hasNext()` can be called any number of times without consuming
+ * it. Nullable keys and values pass through unchanged: a stored `null` is an entry. `next`
+ * releases the buffered entry.
+ *
+ * @tparam U The key type.
  * @tparam V The value type.
  */
 type FilterIterator<U, V> = class Iterator<U, V> {
-    /**
-     * @brief The underlying iterator.
-     */
-    let source: Iterator<U, V>
-
-    /**
-     * @brief The selection predicate.
-     */
-    let pred: fn(v: V) -> bool
-
-    /**
-     * @brief Whether a matching entry is ready.
-     */
-    let hasBuffered: bool
-
-    /**
-     * @brief The key of the pending entry.
-     */
-    let bufKey: U?
-
-    /**
-     * @brief The value of the pending entry.
-     */
-    let bufVal: V?
+    let local source: Iterator<U, V>
+    let local pred: fn(v: V) -> bool
+    // One-element buffers: an array holds a nullable key or value as it is, where a U? or
+    // V? field would flatten and confuse a stored null with no entry.
+    let local pendingKey: U[]
+    let local pendingValue: V[]
 
     /**
      * @brief Wrap a source iterator with a selection predicate.
@@ -367,7 +342,8 @@ type FilterIterator<U, V> = class Iterator<U, V> {
     mut fn init(*source: Iterator<U, V>, *pred: fn(v: V) -> bool) {
         this.source = source
         this.pred = pred
-        this.hasBuffered = false
+        this.pendingKey = []
+        this.pendingValue = []
     }
 
     /**
@@ -376,39 +352,41 @@ type FilterIterator<U, V> = class Iterator<U, V> {
      * @note Repeated calls preserve the pending entry.
      */
     mut fn *fill() -> void {
-        if this.hasBuffered {
+        if this.pendingValue.length > 0u {
             return
         }
         while this.source.hasNext() {
             let (key, value) = this.source.next()
             if this.pred(value) {
-                this.bufKey = key
-                this.bufVal = value
-                this.hasBuffered = true
+                this.pendingKey.push(key)
+                this.pendingValue.push(value)
                 return
             }
         }
     }
 
     /**
-     * @brief Check whether another entry is available.
+     * @brief Check whether another entry is available, without consuming it.
      *
-     * @return True when another call to `next` can yield an entry.
+     * @return True when the next call to `next` yields an entry.
      */
     mut fn *hasNext() -> bool {
         this.fill()
-        return this.hasBuffered
+        return this.pendingValue.length > 0u
     }
 
     /**
-     * @brief Advance the iterator.
+     * @brief Return the next matching entry and advance.
      *
      * @return The next key and value.
+     * @throws "FilterIterator: no more entries" when the input has no further match.
      */
     mut fn *next() -> (U, V) {
         this.fill()
-        this.hasBuffered = false
-        return (this.bufKey!, this.bufVal!)
+        if this.pendingValue.length == 0u {
+            throw "FilterIterator: no more entries"
+        }
+        return (this.pendingKey.pop(), this.pendingValue.pop())
     }
 }
 

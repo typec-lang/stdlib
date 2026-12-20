@@ -14,6 +14,8 @@ from std.common import isNone, unwrapOpt
 from std.concurrent.primitives import ChannelStatus
 from std.math import inf, nan, isNaN
 from std.collections.list.arraylist import ArrayList
+from std.collections.queue.arraydeque import ArrayDeque
+from std.core import Iterator
 
 fn twice(*x: int) -> int = x * 2
 fn even(x: int) -> bool = x % 2 == 0
@@ -188,6 +190,92 @@ fn sorting(mut t: TestUnit) {
     t.assertTrue(drained(ordered) < 2200)
 }
 
+type NullKeys = class Iterator<string?, int> {
+    let local keys: string?[]
+    let local pos: uint
+    mut fn init() {
+        this.keys = [null, "b", null, "d"]
+        this.pos = 0u
+    }
+    mut fn hasNext() -> bool = this.pos < this.keys.length
+    mut fn next() -> (string?, int) {
+        let i = this.pos
+        this.pos = i + 1u
+        return (this.keys[i], (i as int) + 1)
+    }
+}
+
+fn keepNullOrEven(v: int?) -> bool = v == null || v % 2 == 0
+
+fn lazyNulls(mut t: TestUnit) {
+    let q = new ArrayDeque<int?>()
+    q.addLast(null)
+    q.addLast(0)
+    q.addLast(5)
+    q.addLast(null)
+    q.addLast(2)
+    let kept = collect(iterFilter(q.getIterator(), keepNullOrEven))
+    t.assertEq(kept.length, 4u)
+    t.assertNull(kept[0u])
+    t.assertEq(kept[1u] ?? -1, 0)
+    t.assertNull(kept[2u])
+    t.assertEq(kept[3u] ?? -1, 2)
+
+    let direct = new FilterIterator<string?, int>(new NullKeys(), fn(v: int) -> bool = v != 2)
+    let (k0, v0) = direct.next()
+    t.assertNull(k0)
+    t.assertEq(v0, 1)
+    let (k1, v1) = direct.next()
+    t.assertNull(k1)
+    t.assertEq(v1, 3)
+    let (k2, v2) = direct.next()
+    t.assertEq(k2 ?? "", "d")
+    t.assertEq(v2, 4)
+    t.assertFalse(direct.hasNext())
+    t.assertFalse(direct.hasNext())
+
+    let calls = channel<int>(64u)
+    let counted = iterFilter(new ArrayList<int>([1, 2, 3, 4, 5]).getIterator(), fn(v: int) -> bool {
+        calls.send(1)
+        return v > 3
+    })
+    t.assertTrue(counted.hasNext())
+    t.assertTrue(counted.hasNext())
+    t.assertTrue(counted.hasNext())
+    let (_, four) = counted.next()
+    t.assertEq(four, 4)
+    t.assertEq(collect(counted).length, 1u)
+    t.assertEq(drained(calls), 5)
+    t.assertThrows(fn () {
+        let it = iterFilter(new ArrayList<int>([1]).getIterator(), even)
+        let (_, v) = it.next()
+        if v > 0 { }
+    }, "FilterIterator: no more entries")
+
+    let none: int[] = []
+    let sums = channel<int>(4u)
+    t.assertEq(reduce(none, 7, fn(*acc: int, *x: int) -> int {
+        sums.send(1)
+        return acc + x
+    }), 7)
+    t.assertEq(drained(sums), 0)
+    let src = [1, 2, 3]
+    let head = take(src, 0u)
+    let all3 = take(src, 99u)
+    let rest = drop(src, 0u)
+    let gone = drop(src, 99u)
+    t.assertEq(head.length, 0u)
+    t.assertEq(all3.length, 3u)
+    t.assertEq(rest.length, 3u)
+    t.assertEq(gone.length, 0u)
+    all3[0u] = 50
+    rest[2u] = 60
+    t.assertEq(src[0u], 1)
+    t.assertEq(src[2u], 3)
+    t.assertEq(drop(src, 2u)[0u], 3)
+    t.assertEq(take(src, 2u)[1u], 2)
+}
+
 fn transforms(mut t: TestUnit) {
     let a = [1, 2, 3]
     let empty: int[] = []
@@ -238,6 +326,7 @@ fn main() -> uint {
     let unit2 = new TestUnit("lazyValues", "Lookahead and iterator composition", lazyValues)
     let unit3 = new TestUnit("comparators", "Key calls, tie-breakers, extrema and floats", comparators)
     let unit4 = new TestUnit("sorting", "Run boundaries, stability, copies, searches and comparison counts", sorting)
-    let suite = new UnitSet("std.algorithms", "", [unit0, unit1, unit2, unit3, unit4])
+    let unit5 = new TestUnit("lazyNulls", "Nullable filtering, predicate counts, exhaustion and slices", lazyNulls)
+    let suite = new UnitSet("std.algorithms", "", [unit0, unit1, unit2, unit3, unit4, unit5])
     return suite.run()
 }

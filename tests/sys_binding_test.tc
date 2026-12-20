@@ -1,0 +1,98 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file sys_binding_test.tc
+ * @brief Every native system slot: vocabularies, fallbacks, directories, clocks and sleep.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std._ffi.stdsys import sys
+from std._ffi.stdenv import env
+
+fn restore(name: string, saved: string?) {
+    if saved == null {
+        if env.env_unset(name) != 0 { throw "cannot unset " + name }
+    } else if env.env_set(name, saved) != 0 {
+        throw "cannot restore " + name
+    }
+}
+
+fn identity(mut t: TestUnit) {
+    let p = sys.sys_platform()
+    t.assertTrue(p == "darwin" || p == "linux" || p == "windows" || p == "unknown")
+    let a = sys.sys_arch()
+    t.assertTrue(a == "arm64" || a == "x64" || a == "unknown")
+    t.assertEq(sys.sys_runtime_version(), "0.1.0")
+    t.assertTrue(sys.sys_pid() > 0u)
+    t.assertEq(sys.sys_pid(), sys.sys_pid())
+    t.assertFalse(sys.sys_hostname().contains("\u{0}"))
+}
+
+fn machine(mut t: TestUnit) {
+    t.assertTrue(sys.sys_cpu_count() >= 1u)
+    t.assertTrue(sys.sys_total_memory() > 0u)
+    let page = sys.sys_page_size()
+    t.assertTrue(page >= 4096u)
+    t.assertEq(page & (page - 1u), 0u)
+}
+
+fn directories(mut t: TestUnit) {
+    let tmp = sys.sys_tmpdir()
+    t.assertFalse(tmp.isEmpty())
+    t.assertFalse(sys.sys_homedir().isEmpty())
+    if sys.sys_platform() == "windows" {
+        t.assertTrue(tmp.length() == 3u || !tmp.endsWith("\\"))
+        return
+    }
+    t.assertTrue(tmp == "/" || !tmp.endsWith("/"))
+    let savedTmpdir = env.env_get("TMPDIR")
+    let savedTmp = env.env_get("TMP")
+    let savedTemp = env.env_get("TEMP")
+    let savedHome = env.env_get("HOME")
+    t.assertEq(env.env_set("TMPDIR", "/var/typec-a/"), 0)
+    t.assertEq(sys.sys_tmpdir(), "/var/typec-a")
+    t.assertEq(env.env_set("TMPDIR", "/"), 0)
+    t.assertEq(sys.sys_tmpdir(), "/")
+    t.assertEq(env.env_set("TMPDIR", ""), 0)
+    t.assertEq(env.env_set("TMP", "/var/typec-b"), 0)
+    t.assertEq(env.env_set("TEMP", "/var/typec-c"), 0)
+    t.assertEq(sys.sys_tmpdir(), "/var/typec-b")
+    t.assertEq(env.env_unset("TMP"), 0)
+    t.assertEq(sys.sys_tmpdir(), "/var/typec-c")
+    t.assertEq(env.env_unset("TMPDIR"), 0)
+    t.assertEq(env.env_unset("TEMP"), 0)
+    t.assertEq(sys.sys_tmpdir(), "/tmp")
+    t.assertEq(env.env_set("HOME", "/var/typec-home"), 0)
+    t.assertEq(sys.sys_homedir(), "/var/typec-home")
+    t.assertEq(env.env_unset("HOME"), 0)
+    let fromDatabase = sys.sys_homedir()
+    restore("TMPDIR", savedTmpdir)
+    restore("TMP", savedTmp)
+    restore("TEMP", savedTemp)
+    restore("HOME", savedHome)
+    t.assertFalse(fromDatabase.isEmpty())
+    t.assertEq(sys.sys_tmpdir(), tmp)
+}
+
+fn clocks(mut t: TestUnit) {
+    let wall = sys.sys_wallclock_nanos()
+    t.assertTrue(wall > 1767225600000000000u)
+    let m0 = sys.sys_monotonic_nanos()
+    let m1 = sys.sys_monotonic_nanos()
+    t.assertTrue(m1 >= m0)
+    sys.sys_sleep_ms(0u)
+    sys.sys_sleep_ms(25u)
+    let m2 = sys.sys_monotonic_nanos()
+    t.assertTrue(m2 - m1 >= 25000000u)
+    t.assertTrue(sys.sys_wallclock_nanos() >= wall)
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("identity", "Platform and arch vocabularies, version and pid", identity)
+    let unit1 = new TestUnit("machine", "CPU count, memory and page size", machine)
+    let unit2 = new TestUnit("directories", "Temporary and home directory rules", directories)
+    let unit3 = new TestUnit("clocks", "Monotonic and wall clocks, zero and nonzero sleep", clocks)
+    let suite = new UnitSet("std._ffi.stdsys", "", [unit0, unit1, unit2, unit3])
+    return suite.run()
+}

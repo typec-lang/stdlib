@@ -18,9 +18,9 @@
  *   platform: "darwin" | "linux" | "windows" | "unknown"
  *   arch:     "arm64"  | "x64"   | "unknown"
  *
- * All functions return a sensible fallback on error — no errno tuples.
- * String fallbacks: "unknown" for identity fields, "" for path fields.
- * Scalar fallbacks: documented per function.
+ * No call fails: each returns the fallback its own documentation names. Strings are
+ * new collector-owned copies; text that is not valid UTF-8 is repaired. On Windows the
+ * host name and directories come from the ANSI system calls.
  */
 extern sys from "stdsys" = {
 
@@ -46,7 +46,7 @@ extern sys from "stdsys" = {
     fn sys_hostname() -> string
 
     /**
-     * @brief Type-C runtime version string (e.g. "0.1.0"), or "" if unavailable.
+     * @brief Type-C runtime version string, for example "0.1.0".
      *
      * @return The runtime version string.
      */
@@ -62,19 +62,30 @@ extern sys from "stdsys" = {
     /**
      * @brief Current user's home directory path, or "" on error.
      *
+     * @details POSIX reads `HOME`, then the user database. Windows reads the profile
+     * folder.
+     *
      * @return The home directory path.
      */
     fn sys_homedir() -> string
 
     /**
-     * @brief System temporary directory path, or "" on error.
+     * @brief System temporary directory path; never empty.
+     *
+     * @details POSIX reads the first non-empty of `TMPDIR`, `TMP` and `TEMP`, and falls
+     * back to "/tmp". Windows asks GetTempPath and falls back to "C:\Temp". One trailing
+     * separator is removed unless the path is a root, so "/" and "C:\" stay as they are.
      *
      * @return The temporary directory path.
      */
     fn sys_tmpdir() -> string
 
     /**
-     * @brief Number of logical CPUs available. Returns 1 as fallback.
+     * @brief Number of logical CPUs the process may run on; at least 1.
+     *
+     * @details The count the VM sizes its workers from: on Linux the affinity mask
+     * (taskset, cgroup cpusets), elsewhere the online count. `TV_WORKERS` does not change
+     * it.
      *
      * @return The logical CPU count.
      */
@@ -116,7 +127,8 @@ extern sys from "stdsys" = {
      * @brief Suspend the calling process for `ms` milliseconds.
      *
      * @details Non-blocking: the worker thread is freed; other processes keep running.
-     * Backs std.time.sleep(). Passing 0 is a no-op.
+     * Backs std.time.sleep(). Passing 0 parks the process until the next timer check,
+     * which lets other processes run once.
      *
      * @param ms The duration in milliseconds.
      */

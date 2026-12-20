@@ -82,7 +82,14 @@ let const CREATE:   int = 0x10
 let const TRUNCATE: int = 0x20
 
 /**
- * @brief Write at the end of the file.
+ * @brief Start each write or writeText at the current end of the file, even after seek.
+ *
+ * @details The cursor starts at zero and still controls reads. After a successful
+ * nonempty write, tell() reports the size observed before the write plus the number
+ * of bytes written. Empty writes and errors leave the cursor unchanged.
+ *
+ * @warning Serialize writers to the same file. Checking its size and writing are
+ * separate operations, so concurrent writers can overwrite each other's data.
  */
 let const APPEND:   int = 0x40
 
@@ -150,13 +157,17 @@ type File = class Reader, Writer {
      */
     let closed: bool
 
+    let local const append: bool
+
     /**
      * @brief Wrap an open file descriptor at offset zero.
      *
      * @param fd The open file descriptor.
+     * @param append Set this for a descriptor opened with APPEND.
      */
-    mut fn init(fd: int) {
+    mut fn init(fd: int, append: bool = false) {
         this.fd = fd
+        this.append = append
         this.cursor = 0u
         this.closed = false
     }
@@ -180,9 +191,9 @@ type File = class Reader, Writer {
     }
 
     /**
-     * @brief Write len bytes from buf at the current cursor, advancing it.
+     * @brief Write up to len bytes from buf at the cursor or, with APPEND, at the end.
      *
-     * @details Ok(n): n bytes written. Err(errno) on failure.
+     * @details The cursor advances from the write position by the actual byte count.
      *
      * @param buf The byte buffer.
      * @param len The number of bytes to process.
@@ -191,11 +202,13 @@ type File = class Reader, Writer {
      * @note Check the returned byte count before advancing to the next block.
      */
     mut fn write(buf: byte[], len: uint) -> Result<uint, int> {
-        let n = file.file_write(this.fd, buf, len, this.cursor)
+        let (offset, err) = writeOffset(this.fd, this.cursor, this.append)
+        if err != 0 { return Result.Err(err) }
+        let n = file.file_write(this.fd, buf, len, offset)
         if n < 0 {
             return Result.Err(n)
         }
-        this.cursor = this.cursor + (n as uint)
+        if n > 0 { this.cursor = offset + (n as uint) }
         return Result.Ok(n as uint)
     }
 
@@ -217,21 +230,23 @@ type File = class Reader, Writer {
     }
 
     /**
-     * @brief Write a UTF-8 string at the current cursor, advancing it.
+     * @brief Write a UTF-8 string at the cursor or, with APPEND, at the end.
      *
-     * @details Writes every byte, continuing after short writes, unlike write(), which
-     * may stop early. Ok(n): bytes written, the whole text.
+     * @details Continues after short writes from the next byte. An error leaves the
+     * cursor unchanged even if part of the text reached the file.
      *
      * @param content The text to write.
      * @return The byte count or an error code.
      */
     mut fn writeText(content: string) -> Result<uint, int> {
         let data = content.bytes()
-        let written = writeAll(this.fd, data, data.length, this.cursor)
+        let (offset, err) = writeOffset(this.fd, this.cursor, this.append)
+        if err != 0 { return Result.Err(err) }
+        let written = writeAll(this.fd, data, data.length, offset)
         if written < 0 {
             return Result.Err(written)
         }
-        this.cursor = this.cursor + data.length
+        if data.length > 0u { this.cursor = offset + data.length }
         return Result.Ok(data.length)
     }
 
@@ -271,7 +286,7 @@ type File = class Reader, Writer {
     /**
      * @brief Read the current byte position without performing I/O.
      *
-     * @return The offset for the next read or write.
+     * @return The offset for the next read or ordinary write. APPEND writes ignore it.
      */
     fn tell() -> uint = this.cursor
 
@@ -307,6 +322,12 @@ type File = class Reader, Writer {
             this.closed = true
         }
     }
+}
+
+local fn writeOffset(fd: int, cursor: uint, append: bool) -> (uint, int) {
+    if !append { return (cursor, 0) }
+    if fd < 0 { return (0u, -9) }
+    return file.file_stat(fd)
 }
 
 local fn writeAll(fd: int, data: byte[], len: uint, offset: uint) -> int {
@@ -355,14 +376,10 @@ local fn writeFile(path: string, data: byte[], append: bool) -> Status<int> {
     let flags = if append => WRONLY | CREATE | APPEND else WRONLY | CREATE | TRUNCATE
     let fd = file.file_open(path, flags, DEFAULT_MODE)
     if fd < 0 { return Status.Failed(fd) }
-    let offset = 0u
-    if append {
-        let (size, statErr) = file.file_stat(fd)
-        if statErr != 0 {
-            file.file_close(fd)
-            return Status.Failed(statErr)
-        }
-        offset = size
+    let (offset, statErr) = writeOffset(fd, 0u, append)
+    if statErr != 0 {
+        file.file_close(fd)
+        return Status.Failed(statErr)
     }
     let written = writeAll(fd, data, data.length, offset)
     let closed = file.file_close(fd)
@@ -376,7 +393,8 @@ local fn writeFile(path: string, data: byte[], append: bool) -> Status<int> {
  *
  * @details When CREATE is set, the file is created with mode 0o644. CREATE with EXCL fails
  * with -EEXIST (-17) when the file already exists, leaving it untouched: use it to create
- * a file only if no one else has.
+ * a file only if no one else has. With APPEND, each write starts at the current end
+ * even if the cursor has moved. Serialize writes from different handles.
  *
  * @param path The filesystem path.
  * @param flags The combined file opening flags.
@@ -388,7 +406,7 @@ fn open(path: string, flags: int) -> Result<File, int> {
     if fd < 0 {
         return Result.Err(fd)
     }
-    return Result.Ok(new File(fd))
+    return Result.Ok(new File(fd, (flags & APPEND) != 0))
 }
 
 /**

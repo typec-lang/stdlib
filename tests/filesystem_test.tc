@@ -201,6 +201,65 @@ fn wholeFile(mut t: TestUnit) {
     t.assertTrue(isDone(fs.remove(root)))
 }
 
+fn appendHandles(mut t: TestUnit) {
+    let root = sys.tempDir() + "/typec-append-" + sys.pid()
+    expectDone(fs.mkdir(root))
+    let p = root + "/data"
+    t.assertEq(unwrapErrCode(open(p, WRONLY | APPEND)), -2)
+    let fresh = unwrap(open(p, WRONLY | CREATE | APPEND))
+    t.assertEq(unwrap(fresh.write("a".bytes(), 8u)), 1u)
+    t.assertEq(fresh.tell(), 1u)
+    t.assertEq(unwrap(fresh.writeText("bc")), 2u)
+    t.assertEq(fresh.tell(), 3u)
+    fresh.close()
+    t.assertEq(unwrap(readText(p)), "abc")
+
+    let f = unwrap(open(p, WRONLY | APPEND))
+    t.assertEq(f.tell(), 0u)
+    t.assertEq(unwrap(f.writeText("Z")), 1u)
+    t.assertEq(f.tell(), 4u)
+    t.assertEq(unwrap(readText(p)), "abcZ")
+    t.assertEq(unwrap(f.seek(0, SEEK_SET)), 0u)
+    t.assertEq(unwrap(f.write("Q".bytes(), 1u)), 1u)
+    t.assertEq(f.tell(), 5u)
+    t.assertEq(unwrap(readText(p)), "abcZQ")
+
+    let second = unwrap(open(p, RDWR | APPEND))
+    let buf = new byte[](1u, 0)
+    t.assertEq(unwrap(second.read(buf, 1u)), 1u)
+    t.assertEq(string(buf), "a")
+    t.assertEq(unwrap(second.writeText("")), 0u)
+    t.assertEq(second.tell(), 1u)
+    t.assertEq(unwrap(second.write(buf, 0u)), 0u)
+    t.assertEq(second.tell(), 1u)
+    t.assertEq(unwrap(second.writeText("é")), 2u)
+    t.assertEq(second.tell(), 7u)
+    t.assertEq(f.tell(), 5u)
+    t.assertEq(unwrap(f.write("XY".bytes(), 1u)), 1u)
+    t.assertEq(f.tell(), 8u)
+    t.assertEq(unwrap(second.seek(20, SEEK_SET)), 20u)
+    t.assertEq(unwrap(second.writeText("!")), 1u)
+    t.assertEq(second.tell(), 9u)
+    second.close()
+    f.close()
+    t.assertEq(unwrapErrCode(f.writeText("X")), -9)
+    t.assertEq(unwrapErrCode(f.write(buf, 1u)), -9)
+    t.assertEq(f.tell(), 8u)
+    t.assertEq(unwrap(readText(p)), "abcZQéX!")
+
+    expectDone(writeText(p, "abc"))
+    let ordinary = unwrap(open(p, WRONLY))
+    t.assertEq(unwrap(ordinary.writeText("Z")), 1u)
+    t.assertEq(ordinary.tell(), 1u)
+    t.assertEq(unwrap(readText(p)), "Zbc")
+    t.assertEq(unwrap(ordinary.seek(0, SEEK_SET)), 0u)
+    t.assertEq(unwrap(ordinary.write("Q".bytes(), 1u)), 1u)
+    ordinary.close()
+    t.assertEq(unwrap(readText(p)), "Qbc")
+    expectDone(fs.remove(p))
+    expectDone(fs.remove(root))
+}
+
 fn unwrapErrCode<T>(r: Result<T, int>) -> int = match r {
     Result.Err(e) => e,
     Result.Ok(_) => 0
@@ -211,6 +270,7 @@ fn main() -> uint {
     let unit1 = new TestUnit("files", "Text, bytes, metadata and seeking", files)
     let unit2 = new TestUnit("pathEdges", "Every path helper on empty, root, dots, separators, suffixes and Unicode", pathEdges)
     let unit3 = new TestUnit("wholeFile", "Whole-file helpers, EXCL, handles, seek modes, metadata and removal", wholeFile)
-    let suite = new UnitSet("std.filesystem", "", [unit0, unit1, unit2, unit3])
+    let unit4 = new TestUnit("appendHandles", "Append at the current end across seeks and successive writers", appendHandles)
+    let suite = new UnitSet("std.filesystem", "", [unit0, unit1, unit2, unit3, unit4])
     return suite.run()
 }

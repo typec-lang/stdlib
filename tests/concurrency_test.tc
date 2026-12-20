@@ -152,11 +152,43 @@ fn statuses(mut t: TestUnit) {
     t.assertTrue(zero.pid == 0u && zero.code == 0u && !zero.crashed)
 }
 
+fn askClosed(s: shared<int[]>) -> int = (when s as xs => xs.length) as int
+
+fn postClosed(s: shared<int[]>) -> int {
+    when s as xs { xs.push(99) }
+    return 7
+}
+
+fn lifecycle(mut t: TestUnit) {
+    let s = shared spawn newList()
+    foreach i in 0, 5 { when s as xs { xs.push(i) } }
+    s.close()
+    s.close()
+    let poster = spawn postClosed(s)
+    let (posted, ps) = poster.await()
+    if ps == ProcessStatus.Ok { t.assertEq(posted, 7) } else { t.fail("a post after close failed") }
+    let asker = spawn askClosed(s)
+    let (_, askStatus) = asker.await()
+    t.assertTrue(askStatus == ProcessStatus.Crashed)
+    let (code, message) = asker.getError()
+    t.assertEq(code, 10u)
+    t.assertTrue(message == "when: the shared structure is closed")
+    let (final, fs) = s.p.await()
+    if fs == ProcessStatus.Ok {
+        t.assertEq(final.length, 5u)
+        t.assertEq(final[0u], 0)
+        t.assertEq(final[4u], 4)
+    } else {
+        t.fail("the owner did not return its value")
+    }
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("coordination", "Synchronization primitives", coordination)
     let unit1 = new TestUnit("workers", "Ordered results and pooled side effects", workers)
     let unit2 = new TestUnit("ownership", "Shared state and exit notification", ownership)
     let unit3 = new TestUnit("statuses", "Every channel, process and notify status, kill(0) and exit packing", statuses)
-    let suite = new UnitSet("std.concurrency", "", [unit0, unit1, unit2, unit3])
+    let unit4 = new TestUnit("lifecycle", "Posts drained by close, repeated close, posts and queries after close", lifecycle)
+    let suite = new UnitSet("std.concurrency", "", [unit0, unit1, unit2, unit3, unit4])
     return suite.run()
 }

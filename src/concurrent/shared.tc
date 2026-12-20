@@ -6,7 +6,32 @@
  * @file shared.tc
  * @brief Process-owned state and its lifecycle.
  *
- * @details An owner processes `when` requests one at a time. Closing its mailbox drains queued work before the owner returns its value.
+ * @details `shared spawn f()` starts an owner process holding the value `f()` builds, and
+ * gives a `shared<T>` handle. The owner runs `when` bodies one at a time, in the order one
+ * process submitted them:
+ *
+ * - `when s as x { body }` posts the body and does not wait for it. It waits only for room
+ *   when the mailbox (256 entries) is full.
+ * - `when s as x => expr` waits for the owner to run it and gives its result.
+ *
+ * `s.close()` stops new work: the owner first runs everything already queued, then ends and
+ * its process returns the value, frozen. After `close`, a posted body is dropped without
+ * error, while a `when` expression fails the asking process with code 10 and
+ * "when: the shared structure is closed". If a body fails, the owner ends as Crashed; queued
+ * and later expressions fail their askers, and posted bodies are dropped. When the last
+ * handle becomes unreachable the collector closes the mailbox, at an unspecified time, so
+ * call `close` for a timely end.
+ *
+ * @code
+ * fn newList() -> int[] = []
+ *
+ * let s = shared spawn newList()
+ * when s as xs { xs.push(7) }               // posted, no wait
+ * let n = when s as xs => xs.length         // waits for the result: 1
+ * s.close()
+ * let (final, status) = s.p.await()
+ * if status == ProcessStatus.Ok { println("" + final.length) }   // the frozen value
+ * @endcode
  */
 
 /**
@@ -19,6 +44,9 @@ type Shared<T> = class {
 
     /**
      * @brief The process that owns the value.
+     *
+     * @details After close(), await gives the final value, frozen, or Crashed when a body
+     * failed. Await without closing waits until the last handle is collected.
      */
     let p: process<T>
 
@@ -29,6 +57,9 @@ type Shared<T> = class {
 
     /**
      * @brief Close the mailbox so the owner can return its value.
+     *
+     * @details Bodies already queued still run. Closing again does nothing. Later posts are
+     * dropped and later `when` expressions fail their askers.
      */
     mut fn close() -> void {
         this.mb.close()

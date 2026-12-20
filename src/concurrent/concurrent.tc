@@ -9,7 +9,7 @@
  * @details Workers exchange messages through channels. A Once instance applies to its owning process.
  */
 
-from std.concurrent.primitives import ChannelStatus, ProcessStatus, exitOf
+from std.concurrent.primitives import ChannelStatus, ProcessStatus, NotifyStatus, exitOf
 
 /**
  * @brief Wait for a registered number of completions.
@@ -150,11 +150,17 @@ local fn stopWorkers<R>(procs: process<R>[]) -> void {
     foreach p in procs { p.kill(0u) }
 }
 
+local fn nextMapExit(exits: receiver<uint>, launching: bool) -> (uint, ChannelStatus) {
+    if launching { return exits.tryRecv() }
+    return exits.recv()
+}
+
 /**
  * @brief Run one transformation per item in parallel.
  *
- * @details Starts one process per item. If one fails, the others are stopped before the
- * error is thrown.
+ * @details Starts a process for each item and watches exits in completion order.
+ * On failure, it stops starting work, cancels the remaining workers and waits for
+ * them to end before throwing. Results come from the process handles in input order.
  *
  * @tparam T The element type.
  * @tparam R The task result type.
@@ -166,20 +172,37 @@ local fn stopWorkers<R>(procs: process<R>[]) -> void {
  * @see pool
  */
 fn parallelMap<T, R>(*items: T[], *work: fn(item: T) -> R) -> R[] {
+    let n = items.length
+    if n == 0u { return [] }
+    let exits = channel<uint>(n)
     let procs: process<R>[] = []
-    foreach it in items {
-        let p: process<R> = spawn runWork<T, R>(work, it)
-        procs.push(p)
+    let ended = 0u
+    while ended < n {
+        // Start another worker only when no exit is ready. Block after the last launch.
+        let (event, st) = nextMapExit(exits, procs.length < n)
+        if st == ChannelStatus.Empty {
+            let p = spawn runWork<T, R>(work, items[procs.length])
+            procs.push(p)
+            if p.notify(exits) != NotifyStatus.Registered as uint { break }
+            continue
+        }
+        if st != ChannelStatus.Ok || exitOf(event).crashed { break }
+        ended += 1u
     }
+
+    // Kill is asynchronous. Join every worker, including the cancelled ones.
+    let failed = ended < n
+    if failed { stopWorkers<R>(procs) }
     let out: R[] = []
     foreach p in procs {
         let (r, st) = p.await()
         if st != ProcessStatus.Ok {
-            stopWorkers<R>(procs)
-            throw "parallelMap: a worker did not finish"
+            failed = true
+            continue
         }
-        out.push(r)
+        if !failed { out.push(r) }
     }
+    if failed { throw "parallelMap: a worker did not finish" }
     return out
 }
 

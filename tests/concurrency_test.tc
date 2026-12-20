@@ -9,7 +9,9 @@
 from std.testing.test import TestUnit, UnitSet
 from std.concurrent.concurrent import WaitGroup, Latch, Once, pool, fanOut, parallelMap, race
 from std.concurrent.primitives import ProcessStatus, ChannelStatus, NotifyStatus, exitOf
-from std.time import time, fromMillis
+from std.time import time, fromMillis, fromSecs
+from std.timer import timeout
+from std.common import isNone
 
 fn square(x: int) -> int = x * x
 fn five() -> int = 5
@@ -236,6 +238,80 @@ fn pools(mut t: TestUnit) {
     }, "pool: a worker did not finish")
 }
 
+fn mapFinished<R>(*p: process<R[]>) -> bool {
+    let done = timeout(fromSecs(3u), fn() -> int {
+        let (_, _) = p.await()
+        return 1
+    })
+    return !isNone(done)
+}
+
+fn mapOrder(mut t: TestUnit) {
+    let empty: int[] = []
+    t.assertEq(parallelMap(empty, square).length, 0u)
+
+    let ready = channel<int>(2u)
+    let p = spawn parallelMap([3, 1, 2], fn(x: int) -> int? {
+        if x == 3 {
+            foreach _ in 0u, 2u { let (_, _) = ready.recv() }
+        } else {
+            ready.send(x)
+        }
+        return if x == 1 => null else x * x
+    })
+    let done = mapFinished(p)
+    ready.close()
+    if !done {
+        p.kill(0u)
+        t.fail("parallelMap did not finish after both later items returned")
+        return
+    }
+    let (values, st) = p.tryAwait()
+    if st != ProcessStatus.Ok {
+        t.fail("parallelMap failed")
+        return
+    }
+    t.assertTrue(values.length == 3u && values[0u] == 9 && values[1u] == null && values[2u] == 4)
+}
+
+fn mapCancellation(mut t: TestUnit) {
+    foreach blocked in [0, 1] {
+        let ready = channel<int>(1u)
+        let gate = channel<int>()
+        let effect = channel<int>(1u)
+        let p = spawn parallelMap([0, 1], fn(x: int) -> int {
+            if x == blocked {
+                ready.send(x)
+                let (_, _) = gate.recv()
+                effect.send(x)
+                return x
+            }
+            let (_, _) = ready.recv()
+            throw "worker failed"
+        })
+        let done = mapFinished(p)
+        ready.close()
+        if !done {
+            gate.close()
+            p.kill(0u)
+            t.fail("parallelMap waited for blocked item " + blocked)
+            continue
+        }
+        let (_, st) = p.tryAwait()
+        t.assertTrue(st == ProcessStatus.Crashed)
+        let (code, message) = p.getError()
+        t.assertEq(code, 255u)
+        t.assertTrue(message == "parallelMap: a worker did not finish")
+        t.assertTrue(gate.trySend(1) == ChannelStatus.Full)
+        gate.close()
+        let escaped = timeout(fromMillis(50u), fn() -> int {
+            let (_, _) = effect.recv()
+            return 1
+        })
+        t.assertTrue(isNone(escaped))
+    }
+}
+
 fn races(mut t: TestUnit) {
     let none: (fn() -> int)[] = []
     t.assertThrows(fn () { if race<int>(none) > 0 { } }, "race: no task to run")
@@ -275,5 +351,7 @@ fn main() -> uint {
     let unit6 = new TestUnit("races", "Empty, all-failed and a win after a loser fails", races)
     let unit7 = new TestUnit("waitGroups", "5000 completions with a concurrent waiter, then reuse", waitGroups)
     let suite = new UnitSet("std.concurrency", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6, unit7])
+    suite.addUnit(new TestUnit("mapOrder", "Out-of-order completion, nullable results and empty input", mapOrder))
+    suite.addUnit(new TestUnit("mapCancellation", "Failure before a blocked peer is released, in either order", mapCancellation))
     return suite.run()
 }

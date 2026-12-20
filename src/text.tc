@@ -239,7 +239,8 @@ local fn isDigit(c: uint) -> bool = c >= 48u && c <= 57u
  * @details Accepts an optional sign, digits with an optional decimal point (`.5` and
  * `5.` are allowed, a lone `.` is not), and an optional exponent such as `e-7` or
  * `E+3`, which is what `appendFloat` and string conversion write. Names such as `inf`
- * and `nan` are rejected. A value too small for `f64` becomes zero.
+ * and `nan` are rejected. Representable subnormal values survive conversion.
+ * A value that rounds to zero keeps its sign.
  *
  * @param s The text to parse.
  * @return The number, or an error starting with `invalid float:` for bad syntax or

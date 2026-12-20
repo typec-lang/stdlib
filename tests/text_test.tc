@@ -10,7 +10,7 @@ from std.testing.test import TestUnit, UnitSet
 from std.text import StringBuilder, parseBool, parseInt, parseUint, parseFloat, padStart, padEnd, lines, join
 from std.fmt import DIGITS, show, bin, hex, intToStr, uintToStr, floatToStr, withThousands, padLeft, padRight, center
 from std.common import unwrap, isErr, Result
-from std.math import inf, nan
+from std.math import inf, nan, isNaN
 
 fn builder(mut t: TestUnit) {
     let b = new StringBuilder(4u)
@@ -86,6 +86,44 @@ fn ranges(mut t: TestUnit) {
     t.assertEq("|".join(lines("a\r\nb\n")), "a|b|")
     t.assertEq(lines("").length, 1u)
     t.assertEq(lines("a\n\n").length, 3u)
+}
+
+fn floatLimits(mut t: TestUnit) {
+    let minNormal = 2.2250738585072014e-308
+    let minSubnormal = minNormal / ((1u << 52u) as f64)
+    let maxSubnormal = minNormal - minSubnormal
+    let tiny = 1.0e-307 / 10.0
+    t.assertTrue(minSubnormal > 0.0 && maxSubnormal < minNormal)
+    t.assertTrue(tiny > 0.0 && tiny < minNormal)
+    foreach v in [minSubnormal, tiny / 1.0e12, tiny, maxSubnormal, minNormal, 1.7976931348623157e308] {
+        foreach x in [v, -v] {
+            let b = new StringBuilder()
+            b.appendFloat(x)
+            let text = b.toString()
+            t.assertTrue(x != 0.0)
+            t.assertEq(text.toFloat(), x)
+            t.assertEq(unwrap(parseFloat(text)), x)
+        }
+    }
+
+    foreach sign in ["", "-"] {
+        let text = sign + "1e-400"
+        let reciprocal = if sign == "" => inf() else -inf()
+        foreach zero in [text.toFloat(), unwrap(parseFloat(text))] {
+            t.assertEq(zero, 0.0)
+            t.assertEq(1.0 / zero, reciprocal)
+        }
+        let overflow = sign + "1e999"
+        t.assertEq(overflow.toFloat(), 0.0)
+        t.assertEq(errText(parseFloat(overflow)), "out of range float: " + overflow)
+    }
+    t.assertEq("bad".toFloat(), 0.0)
+    t.assertEq("12x".toFloat(), 12.0)
+    t.assertEq(errText(parseFloat("12x")), "invalid float: 12x")
+    t.assertEq("inf".toFloat(), inf())
+    t.assertEq("-inf".toFloat(), -inf())
+    t.assertTrue(isNaN("nan".toFloat()))
+    t.assertEq(errText(parseFloat("nan")), "invalid float: nan")
 }
 
 fn fixedPoint(mut t: TestUnit) {
@@ -170,6 +208,7 @@ fn main() -> uint {
     let unit2 = new TestUnit("formats", "Radices, rounding and padding", formats)
     let unit3 = new TestUnit("ranges", "Integer limits, float syntax and range, builder length", ranges)
     let unit4 = new TestUnit("fixedPoint", "Exact float rounding, specials, integer extremes and grouping", fixedPoint)
-    let suite = new UnitSet("std.text", "", [unit0, unit1, unit2, unit3, unit4])
+    let unit5 = new TestUnit("floatLimits", "Subnormal round trips, signed underflow and parse errors", floatLimits)
+    let suite = new UnitSet("std.text", "", [unit0, unit1, unit2, unit3, unit4, unit5])
     return suite.run()
 }

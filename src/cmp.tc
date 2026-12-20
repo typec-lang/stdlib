@@ -5,12 +5,22 @@
 /**
  * @file cmp.tc
  * @brief Ordering functions, comparator composition and extrema.
+ *
+ * @details A comparator returns a negative number, zero or a positive number for less,
+ * equal or greater, and only the sign counts. Sorting, searching and the extrema here
+ * assume a strict weak ordering: no value is less than itself, "less" is transitive, and
+ * values that are not less than each other form groups of ties. Floating-point NaN breaks
+ * this under `<`, since it compares neither less nor greater than anything, so `natural`
+ * calls it tied with every value. Order NaN explicitly with a custom comparator when it
+ * can occur. `-0.0` and `0.0` are tied; infinities order normally.
  */
 
 from std.common import Option
 
 /**
  * @brief Compare two values using only the less-than operator.
+ *
+ * @details Asks `a < b`, then `b < a`, so values that are neither are tied.
  *
  * @tparam T The element type.
  * @param a The first operand.
@@ -47,17 +57,7 @@ fn reversed<T>(*cmp: fn(a: T, b: T) -> int) -> fn(a: T, b: T) -> int {
  * @return A comparator that extracts a key from each input.
  */
 fn byKey<T, K || (K < K) -> bool>(*key: fn(item: T) -> K) -> fn(a: T, b: T) -> int {
-    return fn(a: T, b: T) -> int {
-        let ka = key(a)
-        let kb = key(b)
-        if ka < kb {
-            return -1
-        }
-        if kb < ka {
-            return 1
-        }
-        return 0
-    }
+    return fn(a: T, b: T) -> int = natural(key(a), key(b))
 }
 
 /**
@@ -83,7 +83,8 @@ fn thenBy<T>(*first: fn(a: T, b: T) -> int, *second: fn(a: T, b: T) -> int) -> f
  *
  * @tparam T The element type.
  * @param arr The input array.
- * @return The minimum or `None()` for an empty array.
+ * @return The first minimum, or `None()` for an empty array. A NaN first element is
+ *         returned as is, because nothing compares less than it.
  */
 fn minOf<T || (T < T) -> bool>(*arr: T[]) -> Option<T> {
     if arr.length == 0u {
@@ -103,7 +104,7 @@ fn minOf<T || (T < T) -> bool>(*arr: T[]) -> Option<T> {
  *
  * @tparam T The element type.
  * @param arr The input array.
- * @return The maximum or `None()` for an empty array.
+ * @return The first maximum, or `None()` for an empty array.
  */
 fn maxOf<T || (T < T) -> bool>(*arr: T[]) -> Option<T> {
     if arr.length == 0u {
@@ -112,6 +113,58 @@ fn maxOf<T || (T < T) -> bool>(*arr: T[]) -> Option<T> {
     let best = arr[0u]
     foreach i in 1u, arr.length {
         if best < arr[i] {
+            best = arr[i]
+        }
+    }
+    return Option.Some(best)
+}
+
+/**
+ * @brief Find the smallest element under a comparator.
+ *
+ * @details Keeps the first of several tied smallest elements. Calls @p cmp once per
+ * element after the first.
+ *
+ * @tparam T The element type.
+ * @param arr The elements to search.
+ * @param cmp A comparator returning a negative, zero or positive integer.
+ * @return The first minimum, or `None()` for an empty array.
+ *
+ * @code
+ * let youngest = minBy(people, byKey(fn(p: Person) -> int = p.age))
+ * @endcode
+ */
+fn minBy<T>(*arr: T[], cmp: fn(a: T, b: T) -> int) -> Option<T> {
+    if arr.length == 0u {
+        return Option.None()
+    }
+    let best = arr[0u]
+    foreach i in 1u, arr.length {
+        if cmp(arr[i], best) < 0 {
+            best = arr[i]
+        }
+    }
+    return Option.Some(best)
+}
+
+/**
+ * @brief Find the largest element under a comparator.
+ *
+ * @details Keeps the first of several tied largest elements. Calls @p cmp once per
+ * element after the first.
+ *
+ * @tparam T The element type.
+ * @param arr The elements to search.
+ * @param cmp A comparator returning a negative, zero or positive integer.
+ * @return The first maximum, or `None()` for an empty array.
+ */
+fn maxBy<T>(*arr: T[], cmp: fn(a: T, b: T) -> int) -> Option<T> {
+    if arr.length == 0u {
+        return Option.None()
+    }
+    let best = arr[0u]
+    foreach i in 1u, arr.length {
+        if cmp(arr[i], best) > 0 {
             best = arr[i]
         }
     }

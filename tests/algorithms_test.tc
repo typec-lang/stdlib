@@ -7,10 +7,12 @@
  * @brief Comparator composition, stable sorting and array transforms.
  */
 from std.testing.test import TestUnit, UnitSet
-from std.cmp import natural, reversed, byKey, thenBy, minOf, maxOf
+from std.cmp import natural, reversed, byKey, thenBy, minOf, maxOf, minBy, maxBy
 from std.sort import sort, sorted, sortBy, binarySearch, lowerBound, isSorted
 from std.iter import map, filter, reduce, forEach, any, all, find, count, flatten, flatMap, zip, take, drop, reverse, iterMap, iterFilter, collect, FilterIterator
 from std.common import isNone, unwrapOpt
+from std.concurrent.primitives import ChannelStatus
+from std.math import inf, nan, isNaN
 from std.collections.list.arraylist import ArrayList
 
 fn twice(*x: int) -> int = x * 2
@@ -49,6 +51,75 @@ fn ordering(mut t: TestUnit) {
     t.assertTrue(isSorted(a))
     sort(empty)
     t.assertTrue(isSorted(empty))
+}
+
+type Tagged = struct { key: int, tag: string }
+
+fn drained(ch: channel<int>) -> int {
+    ch.close()
+    let total = 0
+    while true {
+        let (v, st) = ch.recv()
+        if st != ChannelStatus.Ok { return total }
+        total = total + v
+    }
+}
+
+fn comparators(mut t: TestUnit) {
+    let calls = channel<int>(16u)
+    let key = fn(x: int) -> int {
+        calls.send(1)
+        return x % 3
+    }
+    let cmp = byKey(key)
+    t.assertTrue(cmp(4, 2) < 0)
+    t.assertEq(drained(calls), 2)
+
+    let seconds = channel<int>(16u)
+    let second = fn(a: int, b: int) -> int {
+        seconds.send(1)
+        return natural(a, b)
+    }
+    let tieBreak = thenBy(fn(a: int, b: int) -> int = natural(a / 10, b / 10), second)
+    t.assertTrue(tieBreak(5, 25) < 0)
+    t.assertEq(tieBreak(21, 21), 0)
+    t.assertTrue(tieBreak(21, 23) < 0)
+    t.assertEq(drained(seconds), 2)
+
+    let minInt = -9223372036854775807 - 1
+    let extreme = fn(a: int, b: int) -> int = if a < b => minInt else if b < a => 9223372036854775807 else 0
+    let flipped = reversed(extreme)
+    t.assertTrue(flipped(1, 2) > 0)
+    t.assertTrue(flipped(2, 1) < 0)
+    t.assertEq(flipped(3, 3), 0)
+
+    let items: Tagged[] = [{key: 1, tag: "a"}, {key: 0, tag: "b"}, {key: 0, tag: "c"},
+                           {key: 2, tag: "d"}, {key: 2, tag: "e"}]
+    let byTaggedKey = fn(x: Tagged, y: Tagged) -> int = natural(x.key, y.key)
+    t.assertEq(unwrapOpt(minBy(items, byTaggedKey)).tag, "b")
+    t.assertEq(unwrapOpt(maxBy(items, byTaggedKey)).tag, "d")
+    let none: Tagged[] = []
+    t.assertTrue(isNone(minBy(none, byTaggedKey)))
+    t.assertTrue(isNone(maxBy(none, byTaggedKey)))
+    t.assertEq(unwrapOpt(minOf([2, 1, 1])), 1)
+
+    t.assertTrue(natural(inf(), 1.0) > 0)
+    t.assertTrue(natural(0.0 - inf(), -1.0e308) < 0)
+    t.assertEq(natural(-0.0, 0.0), 0)
+    t.assertEq(natural(nan(), 1.0), 0)
+    let nanLast = fn(a: f64, b: f64) -> int {
+        if isNaN(a) { return if isNaN(b) => 0 else 1 }
+        if isNaN(b) { return -1 }
+        return natural(a, b)
+    }
+    let floats = [3.0, nan(), 0.0 - inf(), 1.0, inf()]
+    sortBy(floats, nanLast)
+    t.assertTrue(floats[0u] == 0.0 - inf())
+    t.assertEq(floats[1u], 1.0)
+    t.assertTrue(floats[3u] == inf())
+    t.assertTrue(isNaN(floats[4u]))
+    t.assertTrue(isNaN(unwrapOpt(maxBy(floats, nanLast))))
+    t.assertTrue(unwrapOpt(minBy([nan(), 2.0, 0.5], nanLast)) == 0.5)
 }
 
 fn transforms(mut t: TestUnit) {
@@ -99,6 +170,7 @@ fn main() -> uint {
     let unit0 = new TestUnit("ordering", "Ordering and insertion boundaries", ordering)
     let unit1 = new TestUnit("transforms", "Eager array transforms", transforms)
     let unit2 = new TestUnit("lazyValues", "Lookahead and iterator composition", lazyValues)
-    let suite = new UnitSet("std.algorithms", "", [unit0, unit1, unit2])
+    let unit3 = new TestUnit("comparators", "Key calls, tie-breakers, extrema and floats", comparators)
+    let suite = new UnitSet("std.algorithms", "", [unit0, unit1, unit2, unit3])
     return suite.run()
 }

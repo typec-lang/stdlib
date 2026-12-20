@@ -8,7 +8,7 @@
  */
 from std.testing.test import TestUnit, UnitSet
 from std.fs.path import path
-from std.fs.fs import Reader, Writer, fs, open, readText, writeText, appendText, appendBytes, readBytes, writeBytes, EXCL, RDONLY, WRONLY, RDWR, CREATE, TRUNCATE, APPEND, DEFAULT_MODE, SEEK_SET, SEEK_CUR, SEEK_END
+from std.fs.fs import Reader, Writer, FileInfo, fs, open, readText, writeText, appendText, appendBytes, readBytes, writeBytes, EXCL, RDONLY, WRONLY, RDWR, CREATE, TRUNCATE, APPEND, DEFAULT_MODE, SEEK_SET, SEEK_CUR, SEEK_END
 from std.common import unwrap, isDone, isFailed, isErr, expectDone, Result, Status
 from std._ffi.stdfs import fs as fsFFI
 from std.sys import sys
@@ -192,7 +192,9 @@ fn wholeFile(mut t: TestUnit) {
     let fileInfo = unwrap(fs.stat(a))
     t.assertFalse(fileInfo.isDir)
     t.assertEq(fileInfo.size, 4u)
-    t.assertTrue(fileInfo.modifiedAt > 1700000000u)
+    let (_, _, mtime) = fsFFI.fs_stat_path(a)
+    t.assertEq(fileInfo.modifiedAt, mtime)
+    t.assertTrue(fileInfo.modifiedAt > 1700000000)
     if sys.platform() != "windows" {
         t.assertTrue(isErr(readText(root)))
         let sub = root + "/sub"
@@ -204,6 +206,14 @@ fn wholeFile(mut t: TestUnit) {
     }
     foreach _, name in unwrap(fs.listDir(root)) { t.assertTrue(isDone(fs.remove(root + "/" + name))) }
     t.assertTrue(isDone(fs.remove(root)))
+}
+
+fn timestamps(mut t: TestUnit) {
+    let times: int[] = [-2147483649, -123, -1, 0, 1, 1700000000, 2147483648]
+    foreach seconds in times {
+        let info: FileInfo = {size: 4u, isDir: false, modifiedAt: seconds}
+        t.assertEq(info.modifiedAt, seconds)
+    }
 }
 
 fn appendHandles(mut t: TestUnit) {
@@ -289,6 +299,7 @@ fn main() -> uint {
     let unit2 = new TestUnit("pathEdges", "Every path helper on empty, root, dots, separators, suffixes and Unicode", pathEdges)
     let unit3 = new TestUnit("wholeFile", "Whole-file helpers, EXCL, handles, seek modes, metadata and removal", wholeFile)
     let unit4 = new TestUnit("appendHandles", "Append at the current end across seeks and successive writers", appendHandles)
-    let suite = new UnitSet("std.filesystem", "", [unit0, unit1, unit2, unit3, unit4])
+    let unit5 = new TestUnit("timestamps", "FileInfo preserves signed Unix seconds", timestamps)
+    let suite = new UnitSet("std.filesystem", "", [unit0, unit1, unit2, unit3, unit4, unit5])
     return suite.run()
 }

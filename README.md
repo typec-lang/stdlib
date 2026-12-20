@@ -42,6 +42,14 @@ The declarations in [src/_ffi](src/_ffi) bind to native plugins supplied by
 the runtime. Function order in each `extern` block must match the plugin's
 registration order.
 
+## Migrating file timestamps
+
+[`FileInfo.modifiedAt`](src/fs/fs.tc) holds signed Unix seconds. Use `int` for
+timestamps, `int[]` for lists of timestamps and signed literals such as `0`
+in comparisons. Times before the Unix epoch are negative. If a destination
+requires `uint`, check for negative values before converting. File sizes
+remain `uint`.
+
 ## Running tests
 
 Run `typec test` from the root of this repository.

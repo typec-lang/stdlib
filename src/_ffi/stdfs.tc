@@ -77,7 +77,8 @@ extern fs from "stdfs" = {
      * permissions (S_IFDIR 0o040000, S_IFREG 0o100000).
      *
      * @param path The filesystem path.
-     * @return (size_bytes, mode_bits, mtime_seconds).
+     * @return (size_bytes, mode_bits, mtime_seconds). The timestamp is signed Unix
+     *         time in whole seconds and may be negative on success.
      */
     fn fs_stat_path(path: string) -> (int, int, int)
 

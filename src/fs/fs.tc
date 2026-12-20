@@ -133,9 +133,12 @@ type FileInfo = struct {
     isDir: bool,
 
     /**
-     * @brief The last modification time in Unix seconds.
+     * @brief The last modification time in signed Unix seconds.
+     *
+     * @details Values before 1970-01-01 00:00:00 UTC are negative. The available
+     * range depends on the filesystem and host.
      */
-    modifiedAt: uint
+    modifiedAt: int
 }
 
 /**
@@ -628,7 +631,7 @@ namespace fs {
         let info: FileInfo = {
             size: size as uint,
             isDir: (mode & 0xF000) == 0x4000,
-            modifiedAt: mtime as uint
+            modifiedAt: mtime
         }
         return Result.Ok(info)
     }

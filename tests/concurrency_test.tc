@@ -76,10 +76,87 @@ fn ownership(mut t: TestUnit) {
     t.assertFalse(event.crashed)
 }
 
+fn parkedOn(ch: channel<int>) -> int {
+    let (v, st) = ch.recv()
+    return if st == ChannelStatus.Ok => v else -1
+}
+
+fn statuses(mut t: TestUnit) {
+    let ch = channel<int>(1u)
+    let (_, empty) = ch.tryRecv()
+    t.assertTrue(empty == ChannelStatus.Empty)
+    t.assertTrue(ch.trySend(1) == ChannelStatus.Ok)
+    t.assertTrue(ch.trySend(2) == ChannelStatus.Full)
+    ch.close()
+    let (v, drained) = ch.tryRecv()
+    t.assertTrue(drained == ChannelStatus.Ok && v == 1)
+    let (_, closed) = ch.tryRecv()
+    t.assertTrue(closed == ChannelStatus.Closed)
+    t.assertTrue(ch.trySend(3) == ChannelStatus.Closed)
+
+    let gate = channel<int>(1u)
+    let blocked = spawn parkedOn(gate)
+    let (_, running) = blocked.tryAwait()
+    t.assertTrue(running == ProcessStatus.Running)
+    let exits = channel<uint>(1u)
+    t.assertEq(blocked.notify(exits), NotifyStatus.Registered as uint)
+    t.assertTrue(exits.trySend(9u) == ChannelStatus.Full)
+    blocked.kill(0u)
+    let (_, killed) = blocked.await()
+    t.assertTrue(killed == ProcessStatus.Crashed)
+    let (code, _) = blocked.getError()
+    t.assertEq(code, 0u)
+    let (packed, got) = exits.recv()
+    if got == ChannelStatus.Ok {
+        let exit = exitOf(packed)
+        t.assertEq(exit.pid, blocked.pid())
+        t.assertEq(exit.code, 0u)
+        t.assertTrue(exit.crashed)
+    } else {
+        t.fail("no exit notification after kill(0)")
+    }
+
+    let late = spawn parkedOn(gate)
+    gate.send(5)
+    let (r, lateStatus) = late.await()
+    t.assertTrue(lateStatus == ProcessStatus.Ok && r == 5)
+    let after = channel<uint>(2u)
+    t.assertEq(late.notify(after), NotifyStatus.Registered as uint)
+    let (lv, ls) = after.tryRecv()
+    if ls == ChannelStatus.Ok {
+        t.assertFalse(exitOf(lv).crashed)
+        t.assertEq(exitOf(lv).code, 0u)
+        t.assertEq(exitOf(lv).pid, late.pid())
+    } else {
+        t.fail("a late registration did not report at once")
+    }
+
+    let full = channel<uint>(1u)
+    t.assertTrue(full.trySend(0u) == ChannelStatus.Ok)
+    let waiter = spawn parkedOn(gate)
+    t.assertEq(waiter.notify(full), NotifyStatus.Full as uint)
+    let shut = channel<uint>(1u)
+    shut.close()
+    t.assertEq(waiter.notify(shut), NotifyStatus.Closed as uint)
+    let bare = channel<uint>()
+    t.assertEq(waiter.notify(bare), NotifyStatus.Unbuffered as uint)
+    gate.send(0)
+    let (_, ws) = waiter.await()
+    t.assertTrue(ws == ProcessStatus.Ok)
+
+    t.assertEq(NotifyStatus.BadTarget as uint, 2u)
+
+    let top = exitOf(0xFFFFFFFFFFFFFFFFu)
+    t.assertTrue(top.pid == 0x7FFFFFFFFFFFFFu && top.code == 255u && top.crashed)
+    let zero = exitOf(0u)
+    t.assertTrue(zero.pid == 0u && zero.code == 0u && !zero.crashed)
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("coordination", "Synchronization primitives", coordination)
     let unit1 = new TestUnit("workers", "Ordered results and pooled side effects", workers)
     let unit2 = new TestUnit("ownership", "Shared state and exit notification", ownership)
-    let suite = new UnitSet("std.concurrency", "", [unit0, unit1, unit2])
+    let unit3 = new TestUnit("statuses", "Every channel, process and notify status, kill(0) and exit packing", statuses)
+    let suite = new UnitSet("std.concurrency", "", [unit0, unit1, unit2, unit3])
     return suite.run()
 }

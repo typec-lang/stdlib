@@ -9,6 +9,9 @@
 
 /**
  * @brief The outcome of a channel operation.
+ *
+ * @details The values match the VM's channel codes; 3 is internal and never returned. The
+ * compiler recognizes `Ok` to make a received value usable.
  */
 type ChannelStatus = enum as uint {
     /**
@@ -22,7 +25,8 @@ type ChannelStatus = enum as uint {
     Empty = 1,
 
     /**
-     * @brief The channel is closed.
+     * @brief The channel is closed, and for a receive, drained: values sent before the close
+     *        still arrive with `Ok`.
      */
     Closed = 2,
 
@@ -42,18 +46,23 @@ type ProcessStatus = enum {
     Ok,
 
     /**
-     * @brief The process terminated abnormally.
+     * @brief The process terminated abnormally: a throw, a runtime fault, os.exit or kill,
+     *        including os.exit(0) and kill(0). getError() gives the code and any message.
      */
     Crashed,
 
     /**
-     * @brief The process is still running.
+     * @brief The process is still running; only tryAwait reports it.
      */
     Running
 }
 
 /**
  * @brief The outcome of registering for a process exit notification.
+ *
+ * @details `process.notify(tx)` returns a raw `uint`: compare it with `NotifyStatus.X as uint`.
+ * A successful registration reserves one buffered slot in @p tx until the exit is delivered,
+ * so a one-slot channel reports Full to other senders meanwhile.
  */
 type NotifyStatus = enum as uint {
     /**
@@ -67,7 +76,8 @@ type NotifyStatus = enum as uint {
     Full = 1,
 
     /**
-     * @brief The target is null or the calling process.
+     * @brief The target is null or the calling process. Type-C code cannot reach this case:
+     *        handles are never null and a process never holds its own handle.
      */
     BadTarget = 2,
 
@@ -84,15 +94,18 @@ type NotifyStatus = enum as uint {
 
 /**
  * @brief The decoded fields of a process exit notification.
+ *
+ * @details Check `crashed`, not `code`, to tell success from failure: a process killed with
+ * code 0 or ending with os.exit(0) has code 0 and crashed set.
  */
 type Exit = struct {
     /**
-     * @brief The process identifier.
+     * @brief The process identifier, 55 bits.
      */
     pid: uint,
 
     /**
-     * @brief The process exit code.
+     * @brief The process exit code, 8 bits (0 for a normal return).
      */
     code: uint,
 
@@ -104,6 +117,9 @@ type Exit = struct {
 
 /**
  * @brief Decode a process exit notification.
+ *
+ * @details The VM packs bits 0-54 as the pid, bits 55-62 as the code and bit 63 as the
+ * crash flag.
  *
  * @param v The packed process exit notification.
  * @return The process ID, exit code and crash flag.

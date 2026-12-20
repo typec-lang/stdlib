@@ -18,7 +18,11 @@ type ChildHandle = opaque<ptr>
 /**
  * @brief Spawn, communicate with and wait for native child processes.
  *
- * @details Combine pipe flags for stdin (1), stdout (2) and stderr (4).
+ * @details Combine pipe flags for stdin (1), stdout (2) and stderr (4), and 8 to send stderr into
+ * the stdout pipe. Two error domains are used: spawn, wait and the signal calls return the
+ * library's codes (-1 invalid, -2 out of memory, -3 pipe setup, -4 spawn, -5 not found,
+ * -6 permission denied, -7 unsupported, -8 other system error); the pipe calls return a
+ * negative errno, -9 (EBADF) when the stream was not piped.
  * Flag 8 merges stderr into stdout. Unselected streams are inherited.
  */
 extern proc from "stdproc" = {
@@ -31,12 +35,13 @@ extern proc from "stdproc" = {
      * @param envp "KEY=VALUE" strings; empty = inherit parent env.
      * @param cwd Working directory; empty = inherit parent cwd.
      * @param flags PIPE_* / COMBINE_STDERR bitmask.
-     * @return (handle, errno). handle=null on failure.
+     * @return (handle, code): code is 0 on success; on failure handle is null and code is
+     *         one of the library codes above, such as -5 for a missing executable.
      */
     fn proc_spawn(program: string, argv: string[], envp: string[], cwd: string, flags: int) -> (ChildHandle?, int)
 
     /**
-     * @brief OS pid of a live child. Returns pid > 0, or 0 once reaped.
+     * @brief OS pid of a live child. Returns pid > 0, or 0 once wait or try_wait has reaped it.
      *
      * @param child The child process.
      * @return The child's process identifier.
@@ -51,14 +56,16 @@ extern proc from "stdproc" = {
      * @param child The child process.
      * @param buf The byte buffer.
      * @param len The number of bytes to process.
-     * @return Bytes written (may be < len), or negative errno.
+     * @return Bytes written (may be < len), or negative errno: -9 without PIPE_STDIN, -32
+     *         (EPIPE) when the child closed its end.
      */
     fn proc_write_stdin(mut child: ChildHandle, buf: byte[], len: uint) -> int
 
     /**
      * @brief Read from the child's stdout pipe.
      *
-     * @details Requires PIPE_STDOUT at spawn. Suspends until data is available.
+     * @details Requires PIPE_STDOUT at spawn. Suspends until data is available. Without the
+     * pipe it returns -9 at once.
      *
      * @param child The child process.
      * @param buf The byte buffer.
@@ -70,7 +77,8 @@ extern proc from "stdproc" = {
     /**
      * @brief Read from the child's stderr pipe.
      *
-     * @details Requires PIPE_STDERR at spawn (and not COMBINE_STDERR).
+     * @details Requires PIPE_STDERR at spawn (and not COMBINE_STDERR); otherwise it returns -9
+     * at once.
      *
      * @param child The child process.
      * @param buf The byte buffer.
@@ -82,7 +90,8 @@ extern proc from "stdproc" = {
     /**
      * @brief Close the parent's stdin write-end (signals EOF to the child).
      *
-     * @details No-op if stdin was not piped. Returns 0 on success, negative errno.
+     * @details No-op returning 0 if stdin was not piped or is already closed; otherwise 0 on
+     * success or a negative errno.
      *
      * @param child The child process.
      * @return Zero on success or a negative error code.
@@ -97,7 +106,9 @@ extern proc from "stdproc" = {
      *   errno     - 0 on success, negative errno if wait itself failed
      *
      * @param child The child process.
-     * @return (exit_code, signaled, errno).
+     * @details Calling it again after the child ended returns the same result.
+     *
+     * @return (exit_code, signaled, code): code is 0, or a library code on failure.
      */
     fn proc_wait(mut child: ChildHandle) -> (int, int, int)
 
@@ -109,6 +120,10 @@ extern proc from "stdproc" = {
      *   signaled  - 1 if killed by signal (valid only when exited=1)
      *
      * @param child The child process.
+     * @details exited is 1 for any end, a normal exit or a signal; then exit_code holds the
+     * code or the signal number, as wait does. All three are 0 while the child runs. After
+     * the child is reaped, by this call or by wait, every call returns the same result.
+     *
      * @return (exited, exit_code, signaled).
      */
     fn proc_try_wait(mut child: ChildHandle) -> (int, int, int)
@@ -118,23 +133,29 @@ extern proc from "stdproc" = {
      *
      * @param child The child process.
      * @param sig The signal number.
-     * @return 0 on success, negative errno. No-op if already reaped.
+     * @return 0 on success (also when the child was already reaped), or a library code.
      */
     fn proc_signal(mut child: ChildHandle, sig: int) -> int
 
     /**
      * @brief Graceful stop — sends SIGTERM (or TerminateProcess on Windows).
      *
+     * @details On POSIX wait then reports signaled=1 with exit_code 15. Windows has no
+     * graceful stop: the child ends at once with exit code 1 and signaled=0.
+     *
      * @param child The child process.
-     * @return 0 on success, negative errno.
+     * @return 0 on success, or a library code.
      */
     fn proc_terminate(mut child: ChildHandle) -> int
 
     /**
      * @brief Hard stop — sends SIGKILL (or TerminateProcess with force on Windows).
      *
+     * @details On POSIX wait then reports signaled=1 with exit_code 9. On Windows the child
+     * ends with exit code 1 and signaled=0.
+     *
      * @param child The child process.
-     * @return 0 on success, negative errno.
+     * @return 0 on success, or a library code.
      */
     fn proc_kill(mut child: ChildHandle) -> int
 }

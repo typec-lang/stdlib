@@ -1,0 +1,120 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file proc_binding_test.tc
+ * @brief Every native process slot on POSIX: exit, signals, polling, pipes and errors.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std._ffi.stdproc import proc, ChildHandle
+from std.sys import sys
+from std.time import time, fromMillis
+
+let const PIPE_IN = 0x01
+let const PIPE_OUT = 0x02
+let const PIPE_ERR = 0x04
+let const COMBINE = 0x08
+
+fn run(argv: string[], flags: int) -> ChildHandle {
+    let none: string[] = []
+    let (child, err) = proc.proc_spawn(argv[0u], argv, none, "", flags)
+    if child == null { throw "spawn failed: " + err }
+    return child
+}
+
+fn readAll(child: ChildHandle) -> string {
+    let out = ""
+    let buf: byte[] = []
+    buf.resize(64u, 0 as byte)
+    while true {
+        let n = proc.proc_read_stdout(child, buf, 64u)
+        if n <= 0 { return out }
+        out = out + string(buf.slice(0u, n as uint))
+    }
+}
+
+fn pollUntilDone(mut child: ChildHandle) -> (int, int, int) {
+    foreach _ in 0u, 400u {
+        let (done, code, signaled) = proc.proc_try_wait(child)
+        if done == 1 { return (done, code, signaled) }
+        time.sleep(fromMillis(5u))
+    }
+    return (0, 0, 0)
+}
+
+fn exits(mut t: TestUnit) {
+    let c = run(["/bin/sh", "-c", "exit 3"], 0)
+    let (code, signaled, err) = proc.proc_wait(c)
+    t.assertTrue(code == 3 && signaled == 0 && err == 0)
+    let (done, tcode, tsig) = proc.proc_try_wait(c)
+    t.assertTrue(done == 1 && tcode == 3 && tsig == 0)
+    let (again, _, _) = proc.proc_wait(c)
+    t.assertEq(again, 3)
+    t.assertEq(proc.proc_pid(c), 0)
+    let (missing, merr) = proc.proc_spawn("/nonexistent/typec-binary", ["/nonexistent/typec-binary"], [], "", 0)
+    t.assertTrue(missing == null)
+    t.assertEq(merr, -5)
+}
+
+fn signals(mut t: TestUnit) {
+    let live = run(["/bin/sleep", "5"], 0)
+    t.assertTrue(proc.proc_pid(live) > 0)
+    let (running, _, _) = proc.proc_try_wait(live)
+    t.assertEq(running, 0)
+    t.assertEq(proc.proc_signal(live, 0), 0)
+    t.assertEq(proc.proc_terminate(live), 0)
+    let (done, code, signaled) = pollUntilDone(live)
+    t.assertTrue(done == 1 && code == 15 && signaled == 1)
+    let (wcode, wsig, werr) = proc.proc_wait(live)
+    t.assertTrue(wcode == 15 && wsig == 1 && werr == 0)
+    let (done2, code2, sig2) = proc.proc_try_wait(live)
+    t.assertTrue(done2 == 1 && code2 == 15 && sig2 == 1)
+    t.assertEq(proc.proc_terminate(live), 0)
+    let hard = run(["/bin/sleep", "5"], 0)
+    t.assertEq(proc.proc_kill(hard), 0)
+    let (kc, kcode, ksig) = proc.proc_wait(hard)
+    t.assertTrue(kc == 9 && kcode == 1 && ksig == 0)
+    let (kd, kcode2, ksig2) = proc.proc_try_wait(hard)
+    t.assertTrue(kd == 1 && kcode2 == 9 && ksig2 == 1)
+}
+
+fn pipes(mut t: TestUnit) {
+    let echo = run(["/bin/sh", "-c", "echo out; echo err 1>&2"], PIPE_OUT | COMBINE)
+    let merged = readAll(echo)
+    t.assertTrue(merged.contains("out") && merged.contains("err"))
+    let buf: byte[] = []
+    buf.resize(8u, 0 as byte)
+    t.assertEq(proc.proc_read_stderr(echo, buf, 8u), -9)
+    let (_, _, _) = proc.proc_wait(echo)
+    let bare = run(["/bin/sh", "-c", "exit 0"], 0)
+    t.assertEq(proc.proc_read_stdout(bare, buf, 8u), -9)
+    t.assertEq(proc.proc_write_stdin(bare, buf, 8u), -9)
+    t.assertEq(proc.proc_close_stdin(bare), 0)
+    let (_, _, _) = proc.proc_wait(bare)
+    let cat = run(["/bin/cat"], PIPE_IN | PIPE_OUT)
+    t.assertEq(proc.proc_write_stdin(cat, "héllo".bytes(), 100u), 6)
+    t.assertEq(proc.proc_close_stdin(cat), 0)
+    t.assertEq(readAll(cat), "héllo")
+    let (cc, _, _) = proc.proc_wait(cat)
+    t.assertEq(cc, 0)
+    let (envChild, envErr) = proc.proc_spawn("/bin/sh", ["/bin/sh", "-c", "echo $TYPEC_X; pwd"], ["TYPEC_X=bar"], "/", PIPE_OUT)
+    t.assertEq(envErr, 0)
+    if envChild != null {
+        t.assertEq(readAll(envChild), "bar\n/\n")
+        let (_, _, _) = proc.proc_wait(envChild)
+    }
+    let split = run(["/bin/sh", "-c", "echo e 1>&2"], PIPE_ERR)
+    let n = proc.proc_read_stderr(split, buf, 8u)
+    t.assertEq(n, 2)
+    let (_, _, _) = proc.proc_wait(split)
+}
+
+fn main() -> uint {
+    if sys.platform() == "windows" { return 0u }
+    let unit0 = new TestUnit("exits", "Ordinary exit, repeated wait and try_wait, reaped pid, missing executable", exits)
+    let unit1 = new TestUnit("signals", "terminate and kill, bounded try_wait polling against wait, repeated calls", signals)
+    let unit2 = new TestUnit("pipes", "Merged stderr, absent pipes, stdin round trip, env and cwd, separate stderr", pipes)
+    let suite = new UnitSet("std._ffi.stdproc", "", [unit0, unit1, unit2])
+    return suite.run()
+}

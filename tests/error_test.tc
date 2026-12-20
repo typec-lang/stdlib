@@ -7,7 +7,7 @@
  * @brief Public API tests for std.error.
  */
 from std.testing.test import TestUnit, UnitSet
-from std.error import Error, ChainedError, err, errCode, wrap, cause, rootCause
+from std.error import Error, StdError, ChainedError, WrappedError, err, errCode, wrap, cause, rootCause
 
 type CustomError = class ChainedError {
     let local inner: Error
@@ -43,8 +43,58 @@ fn checkError(mut t: TestUnit) {
     t.assertEq(outer.toString(), "outer\n  caused by: custom failure")
 }
 
+fn checkValues(mut t: TestUnit) {
+    let plain = err("missing")
+    t.assertEq(plain.message(), "missing")
+    t.assertEq(plain.errorMessage, "missing")
+    t.assertEq(plain.code(), 0)
+    t.assertEq(plain.toString(), "missing")
+    let negative = errCode("refused", -13)
+    t.assertEq(negative.message(), "refused")
+    t.assertEq(negative.errorCode, -13)
+    t.assertEq(negative.toString(), "[-13] refused")
+    let direct = new StdError("", 0)
+    t.assertEq(direct.message(), "")
+    t.assertEq(direct.toString(), "")
+    let asError: Error = errCode("busy", 16)
+    t.assertEq(asError.message(), "busy")
+    t.assertEq(asError.code(), 16)
+
+    let empty: WrappedError = wrap("", negative)
+    t.assertEq(empty.context, "")
+    t.assertEq(empty.message(), "")
+    t.assertEq(empty.code(), -13)
+    t.assertEq(empty.toString(), "\n  caused by: [-13] refused")
+    t.assertTrue(rootCause(empty) == negative)
+    let zero = wrap("open", errCode("closed", 0))
+    t.assertEq(zero.code(), 0)
+    t.assertEq(zero.toString(), "open\n  caused by: closed")
+}
+
+fn checkLongChain(mut t: TestUnit) {
+    let base = errCode("disk", 5)
+    let custom = new CustomError(base)
+    let e: Error = custom
+    foreach i in 0u, 2000u {
+        e = wrap("layer " + i, e)
+    }
+    t.assertEq(e.code(), 17)
+    t.assertTrue(rootCause(e) == base)
+    let text = e.toString()
+    let lines = text.split("\n  caused by: ")
+    t.assertEq(lines.length, 2001u)
+    t.assertEq(lines[0u], "layer 1999")
+    t.assertEq(lines[1999u], "layer 0")
+    t.assertEq(lines[2000u], "custom failure")
+    let first = cause(e)
+    t.assertTrue(first != null)
+    t.assertEq(first!.message(), "layer 1998")
+}
+
 fn main() -> uint {
     let unit = new TestUnit("chains", "Context and causes", checkError)
-    let suite = new UnitSet("std.error", "", [unit])
+    let values = new TestUnit("values", "Messages, codes and empty context", checkValues)
+    let long = new TestUnit("longChain", "2000 wrappers ending in a custom cause", checkLongChain)
+    let suite = new UnitSet("std.error", "", [unit, values, long])
     return suite.run()
 }

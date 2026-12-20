@@ -133,7 +133,9 @@ type ChainedError = interface Error {
 /**
  * @brief An error that adds context while preserving the original error code.
  *
- * @details Use @ref wrap to add a layer. Only `toString()` formats the chain.
+ * @details Use @ref wrap to add a layer. `message()` is this layer's context only,
+ * `code()` comes from the first cause that is not a wrapper, and `toString()` formats
+ * every layer. Both walk consecutive wrappers in one pass.
  */
 type WrappedError = class ChainedError {
     /**
@@ -163,9 +165,18 @@ type WrappedError = class ChainedError {
     /**
      * @brief Preserve the underlying error code.
      *
-     * @return The code reported by the immediate cause.
+     * @details Skips consecutive wrappers in one loop and asks the first other error,
+     * so a custom @ref ChainedError keeps its own code.
+     *
+     * @return The code of the first cause that is not a @ref WrappedError.
      */
-    fn code() -> int = this.inner.code()
+    fn code() -> int {
+        let current = this.inner
+        while current is WrappedError {
+            current = current.inner
+        }
+        return current.code()
+    }
 
     /**
      * @brief Inspect the error wrapped at this layer.
@@ -177,9 +188,28 @@ type WrappedError = class ChainedError {
     /**
      * @brief Format the context and the underlying failure on separate lines.
      *
-     * @return The outer message followed by `caused by:` and the cause's display text.
+     * @details Collects the context of each consecutive wrapper and joins them once, so
+     * the cost grows with the length of the text rather than with its square. The first
+     * cause that is not a @ref WrappedError formats itself with its own `toString()`.
+     *
+     * @return The outer message followed by one `caused by:` line per cause.
+     *
+     * @code
+     * let e = wrap("Failed to initialize", wrap("Failed to load configuration",
+     *                                           errCode("File not found", 2)))
+     * // "Failed to initialize\n  caused by: Failed to load configuration\n  caused by: [2] File not found"
+     * @endcode
      */
-    fn toString() -> string = this.context + "\n  caused by: " + this.inner.toString()
+    fn toString() -> string {
+        let parts: string[] = [this.context]
+        let current = this.inner
+        while current is WrappedError {
+            parts.push(current.context)
+            current = current.inner
+        }
+        parts.push(current.toString())
+        return "\n  caused by: ".join(parts)
+    }
 }
 
 /**
@@ -216,6 +246,9 @@ fn cause(*error: Error) -> Error? {
  *
  * @param error The error to inspect.
  * @return The innermost error, or @p error itself if it has no cause.
+ *
+ * @warning A custom @ref ChainedError whose causes form a cycle makes this loop forever.
+ * Wrappers made with @ref wrap cannot form one: each takes a cause that already exists.
  *
  * @see cause
  */

@@ -34,6 +34,9 @@ namespace os {
     /**
      * @brief The command-line arguments given to the process.
      *
+     * @details The arguments after the program name, the same as `main(args)` receives. Each
+     * call returns a new array, so changing it changes nothing else.
+     *
      * @return The command-line arguments.
      */
     fn args() -> string[] {
@@ -57,6 +60,9 @@ namespace os {
     /**
      * @brief The current working directory. Empty string on error.
      *
+     * @details One directory is shared by every Type-C process in the VM and by child
+     * programs started afterwards.
+     *
      * @return The current working directory.
      */
     fn cwd() -> string {
@@ -65,6 +71,10 @@ namespace os {
 
     /**
      * @brief Change the current working directory.
+     *
+     * @details Changes it for the whole VM: every Type-C process sees the new directory and
+     * relative paths resolve against it, so change it once at startup rather than per
+     * task. A failed change leaves the directory as it was.
      *
      * @param path The filesystem path.
      * @return `Done()` on success or `Failed` with the error code.
@@ -99,7 +109,9 @@ namespace env {
     /**
      * @brief Get an environment variable's value, or None if it is not set.
      *
-     * @details A present empty value is returned as `Some("")`.
+     * @details A present empty value is returned as `Some("")`. One native lookup, so
+     * presence and value come from the same moment even while other processes change the
+     * variable.
      *
      * @param name The name to look up.
      * @return The value in `Some` or `None()` for an unset variable.
@@ -112,6 +124,9 @@ namespace env {
      * @brief Get an environment variable's value, or `fallback` if it is not set.
      *
      * @param name The name to look up.
+     * @details One native lookup, like get. A present empty value is returned, not the
+     * fallback.
+     *
      * @param fallback The value to use only when the variable is absent.
      * @return The environment value or the supplied fallback.
      */
@@ -123,6 +138,10 @@ namespace env {
      * @brief Set an environment variable (overwrites if already set).
      *
      * @note On Windows, setting an empty value removes the variable.
+     *
+     * @details The environment is shared by every Type-C process in the VM and inherited
+     * by child programs started afterwards. An empty name or one containing `=` fails with
+     * -22.
      *
      * @param name The environment variable to assign.
      * @param value The new environment value.
@@ -139,8 +158,8 @@ namespace env {
     /**
      * @brief Remove a variable from the process environment.
      *
-     * @param name The variable name.
-     * @return Done on success or the operating system error.
+     * @param name The variable name. Removing an absent variable succeeds.
+     * @return Done on success or the operating system error (-22 for an invalid name).
      */
     fn unset(name: string) -> Status<int> {
         let rc = envFFI.env_unset(name)
@@ -149,6 +168,10 @@ namespace env {
 
     /**
      * @brief Copy the current environment into name and value pairs.
+     *
+     * @details Copies every variable on each call, so prefer get for a few names. The name
+     * ends at the first `=`; Windows' hidden entries whose names start with `=` are left
+     * out. Later changes do not affect the returned array.
      *
      * @return A snapshot in platform order. Values can contain equals signs.
      * @see get

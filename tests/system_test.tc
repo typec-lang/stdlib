@@ -10,7 +10,7 @@ from std.testing.test import TestUnit, UnitSet
 from std.os import os, env
 from std.sys import sys
 from std.fs.fs import fs
-from std.common import unwrapOpt, isNone, isDone, isFailed, expectDone
+from std.common import unwrapOpt, isNone, isDone, isFailed, expectDone, Status
 from std.concurrent.primitives import ProcessStatus
 
 fn host(mut t: TestUnit) {
@@ -155,11 +155,69 @@ fn userRoots(mut t: TestUnit) {
     t.assertTrue(config == null || config.length() > 1u)
 }
 
+fn exitWith(code: uint) -> int {
+    os.exit(code)
+}
+
+fn moveTo(dir: string) -> int {
+    if isFailed(os.chdir(dir)) { return 1 }
+    return 0
+}
+
+fn statusCode(st: Status<int>) -> int = match st {
+    Status.Failed(c) => c,
+    _ => 0
+}
+
+fn processState(mut t: TestUnit) {
+    let child = spawn exitWith(7u)
+    let (_, st) = child.await()
+    t.assertTrue(st == ProcessStatus.Crashed)
+    let (code, msg) = child.getError()
+    t.assertEq(code, 7u)
+    t.assertTrue(msg == null)
+    let wrapped = spawn exitWith(263u)
+    let (_, st2) = wrapped.await()
+    t.assertTrue(st2 == ProcessStatus.Crashed)
+    let (code2, _) = wrapped.getError()
+    t.assertEq(code2, 7u)
+    let start = os.cwd()
+    let dir = sys.tempDir() + "/typec-os-cwd-" + sys.pid()
+    t.assertTrue(isDone(fs.mkdir(dir)))
+    let mover = spawn moveTo(dir)
+    let (moved, moveStatus) = mover.await()
+    if moveStatus == ProcessStatus.Ok { t.assertEq(moved, 0) } else { t.fail("the chdir process did not finish") }
+    t.assertTrue(os.cwd().endsWith("/typec-os-cwd-" + sys.pid()))
+    t.assertEq(statusCode(os.chdir(dir + "/none")), -2)
+    t.assertTrue(os.cwd().endsWith("/typec-os-cwd-" + sys.pid()))
+    t.assertTrue(isDone(os.chdir(start)))
+    t.assertEq(os.cwd(), start)
+    t.assertTrue(isDone(fs.remove(dir)))
+    let args = os.args()
+    args.push("extra")
+    t.assertEq(os.args().length, 0u)
+    let name = "TYPEC_TEST_UNICODE_" + sys.pid()
+    expectDone(env.set(name, "é 日本=x"))
+    t.assertEq(unwrapOpt(env.get(name)), "é 日本=x")
+    t.assertEq(env.getOr(name, "absent"), "é 日本=x")
+    let found = false
+    foreach entry in env.all() {
+        if entry.key == name { found = entry.value == "é 日本=x" }
+    }
+    t.assertTrue(found)
+    expectDone(env.unset(name))
+    expectDone(env.unset(name))
+    t.assertEq(statusCode(env.set("", "v")), -22)
+    t.assertEq(statusCode(env.set("A=B", "v")), -22)
+    t.assertEq(statusCode(env.unset("A=B")), -22)
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("host", "System information", host)
     let unit1 = new TestUnit("environment", "Environment lifetime", environment)
     let unit2 = new TestUnit("concurrent", "Lookups during environment changes", concurrentEnvironment)
     let unit3 = new TestUnit("userRoots", "Configuration and cache roots from the environment", userRoots)
-    let suite = new UnitSet("std.system", "", [unit0, unit1, unit2, unit3])
+    let unit4 = new TestUnit("processState", "Child exit codes, the shared working directory, args and env values", processState)
+    let suite = new UnitSet("std.system", "", [unit0, unit1, unit2, unit3, unit4])
     os.exit(suite.run())
 }

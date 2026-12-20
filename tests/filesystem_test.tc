@@ -84,9 +84,48 @@ fn files(mut t: TestUnit) {
     t.assertFalse(fs.exists(root))
 }
 
+fn pathEdges(mut t: TestUnit) {
+    t.assertEq(path.split("").length, 0u)
+    t.assertEq(path.split("/").length, 0u)
+    t.assertEq(",".join(path.split("a//b/")), "a,b")
+    t.assertTrue(path.isAbsolute("/"))
+    t.assertTrue(path.isAbsolute("//x"))
+    t.assertFalse(path.isAbsolute("a/"))
+    let none: string[] = []
+    t.assertEq(path.join(none), "")
+    t.assertEq(path.join(["/"]), "/")
+    t.assertEq(path.join(["a", "/b"]), "a/b")
+    t.assertEq(path.join(["", "a"]), "a")
+    t.assertEq(path.join(["/", "", "x/"]), "/x")
+    let dirs = [["", "."], ["/", "/"], ["//", "/"], ["a", "."], ["a/", "."], ["/a", "/"],
+                ["a//b///c", "a/b"], ["../a", ".."], ["./a", "."], ["a/./b", "a/."],
+                ["/données/été.txt", "/données"]]
+    foreach _, c in dirs { t.assertEq(path.dirname(c[0u]), c[1u]) }
+    let bases = [["", ""], ["/", ""], ["//", ""], ["a", "a"], ["a///", "a"], ["/a/b", "b"],
+                 ["..", ".."], ["a/..", ".."], ["/données/été.txt", "été.txt"]]
+    foreach _, c in bases { t.assertEq(path.basename(c[0u]), c[1u]) }
+    let exts = [["", "", ""], ["/", "", ""], [".", "", "."], ["..", "", ".."], ["..foo", "", "..foo"],
+                ["...", "", "..."], [".bashrc", "", ".bashrc"], [".a.conf", ".conf", ".a"],
+                ["file.", ".", "file"], ["a.tar.gz", ".gz", "a.tar"], ["dir.d/file", "", "file"],
+                ["été.txt", ".txt", "été"], ["a.b/", ".b", "a"], ["x/y.tar.", ".", "y.tar"]]
+    foreach _, c in exts {
+        t.assertEq(path.extname(c[0u]), c[1u])
+        t.assertEq(path.stem(c[0u]), c[2u])
+        t.assertEq(path.stem(c[0u]) + path.extname(c[0u]), path.basename(c[0u]))
+    }
+    let norms = [["", "."], ["/", "/"], [".", "."], ["./", "."], ["a/./b/../c", "a/c"],
+                 ["../a/../..", "../.."], ["/../a", "/a"], ["a/b/../../..", ".."],
+                 ["//a//b//", "/a/b"], ["été/./x/..", "été"]]
+    foreach _, c in norms {
+        t.assertEq(path.normalize(c[0u]), c[1u])
+        t.assertEq(path.normalize(path.normalize(c[0u])), c[1u])
+    }
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("paths", "Slash-separated paths", paths)
     let unit1 = new TestUnit("files", "Text, bytes, metadata and seeking", files)
-    let suite = new UnitSet("std.filesystem", "", [unit0, unit1])
+    let unit2 = new TestUnit("pathEdges", "Every path helper on empty, root, dots, separators, suffixes and Unicode", pathEdges)
+    let suite = new UnitSet("std.filesystem", "", [unit0, unit1, unit2])
     return suite.run()
 }

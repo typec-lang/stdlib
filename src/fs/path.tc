@@ -42,12 +42,7 @@ namespace path {
      * @param p The path to inspect.
      * @return True if the path is absolute.
      */
-    fn isAbsolute(p: string) -> bool {
-        if p.length() == 0u {
-            return false
-        }
-        return p.substring(0u, 1u) == "/"
-    }
+    fn isAbsolute(p: string) -> bool = p.startsWith("/")
 
     /**
      * @brief Join path components with "/", collapsing empties.
@@ -80,9 +75,13 @@ namespace path {
     /**
      * @brief Directory portion of a path (everything before the last segment).
      *
-     * @details   dirname("/a/b/c") -> "/a/b"
+     * @details Repeated separators in the result collapse to one; "." and ".." are kept
+     * as written (use normalize() to resolve them).
+     *   dirname("/a/b/c") -> "/a/b"
+     *   dirname("a//b/")  -> "a"
      *   dirname("a")      -> "."
      *   dirname("/a")     -> "/"
+     *   dirname("")       -> "."
      *
      * @param p The path to inspect.
      * @return The directory portion.
@@ -90,14 +89,9 @@ namespace path {
     fn dirname(p: string) -> string {
         let segs = split(p)
         let absolute = isAbsolute(p)
-
-        if segs.length == 0u {
+        if segs.length <= 1u {
             return if absolute => "/" else "."
         }
-        if segs.length == 1u {
-            return if absolute => "/" else "."
-        }
-
         let parent: string[] = segs.slice(0u, segs.length - 1u)
         let body = "/".join(parent)
         if absolute {
@@ -109,44 +103,71 @@ namespace path {
     /**
      * @brief Final segment of a path.
      *
-     * @details   basename("/a/b/c.txt") -> "c.txt"
+     * @details Trailing separators are ignored. Only the end of the path is read.
+     *   basename("/a/b/c.txt") -> "c.txt"
+     *   basename("a/b/")       -> "b"
      *   basename("/")          -> ""
      *
      * @param p The path to inspect.
      * @return The final path component.
      */
     fn basename(p: string) -> string {
-        let segs = split(p)
-        if segs.length == 0u {
-            return ""
-        }
-        return segs[segs.length - 1u]
+        let t = p.trimEnd("/")
+        let at = t.lastIndexOf("/")
+        return if at == 0xFFFFFFFFFFFFFFFFu => t else t.substring(at + 1u, t.length())
     }
 
     /**
      * @brief File extension of the final segment, including the dot, or "" if none.
      *
-     * @details A leading dot (dotfile) is not treated as an extension.
-     *   extname("a/b.txt") -> ".txt"
-     *   extname("a/b")     -> ""
-     *   extname(".bashrc") -> ""
+     * @details The extension starts at the last dot, but leading dots belong to the name:
+     * a dotfile, "." and ".." have none. A trailing dot is an extension of its own.
+     * stem(p) + extname(p) is always basename(p).
+     *   extname("a/b.txt")    -> ".txt"
+     *   extname("a.tar.gz")   -> ".gz"
+     *   extname("a/b")        -> ""
+     *   extname(".bashrc")    -> ""
+     *   extname(".a.conf")    -> ".conf"
+     *   extname("..")         -> ""
+     *   extname("file.")      -> "."
      *
      * @param p The path to inspect.
      * @return The file extension.
      */
     fn extname(p: string) -> string {
         let name = basename(p)
-        let pos = name.lastIndexOf(".")
-        if pos == 0u || pos == 0xFFFFFFFFFFFFFFFFu { return "" }
-        return name.substring(pos, name.length())
+        let at = name.lastIndexOf(".")
+        if at == 0xFFFFFFFFFFFFFFFFu { return "" }
+        let leading = name.length() - name.trimStart(".").length()
+        return if at < leading => "" else name.substring(at, name.length())
+    }
+
+    /**
+     * @brief The final segment without its extension.
+     *
+     * @details Uses the same rule as extname(), so dotfiles keep their name.
+     *   stem("a/b.txt")  -> "b"
+     *   stem("a.tar.gz") -> "a.tar"
+     *   stem(".bashrc")  -> ".bashrc"
+     *   stem("file.")    -> "file"
+     *
+     * @param p The path to inspect.
+     * @return The final path component without its extension.
+     */
+    fn stem(p: string) -> string {
+        let name = basename(p)
+        return name.substring(0u, name.length() - extname(name).length())
     }
 
     /**
      * @brief Normalize a path: collapse "." and resolve ".." segments and redundant separators.
      *
      * @details Preserves a leading "/" (absolute) and otherwise returns "." for an empty result.
+     * A relative path keeps the ".." segments that climb above its start, and normalizing
+     * twice gives the same result as once.
      *   normalize("a/./b/../c") -> "a/c"
      *   normalize("/a/../..")   -> "/"
+     *   normalize("../a/../..") -> "../.."
      *
      * @param p The path to inspect.
      * @return The normalized path.

@@ -169,6 +169,58 @@ fn domains(mut t: TestUnit) {
     t.assertEq(utcOffset, 0)
 }
 
+fn timerContracts(mut t: TestUnit) {
+    t.assertThrows(fn () {
+        let r = timeout(fromSecs(5u), fn() -> int { throw "task failed" })
+        if isNone(r) { }
+    }, "timeout: the task failed")
+    let late = channel<int>(4u)
+    let lateTx = late.getSender()
+    let expired = timeout(fromMillis(5u), fn() -> int {
+        time.sleep(fromMillis(40u))
+        lateTx.send(1)
+        return 1
+    })
+    t.assertTrue(isNone(expired))
+    time.sleep(fromMillis(80u))
+    let (_, lateStatus) = late.tryRecv()
+    t.assertTrue(lateStatus == ChannelStatus.Empty)
+    let ran = channel<int>(4u)
+    let ranTx = ran.getSender()
+    let pending = after(fromMillis(40u), fn() { ranTx.send(1) })
+    t.assertTrue(pending.isActive())
+    pending.cancel()
+    pending.cancel()
+    t.assertFalse(pending.isActive())
+    time.sleep(fromMillis(80u))
+    let (_, ranStatus) = ran.tryRecv()
+    t.assertTrue(ranStatus == ChannelStatus.Empty)
+    let done = channel<int>(4u)
+    let doneTx = done.getSender()
+    let shot = after(fromMillis(1u), fn() { doneTx.send(2) })
+    let (v, vs) = done.recv()
+    if vs == ChannelStatus.Ok { t.assertEq(v, 2) } else { t.fail("one-shot did not run") }
+    time.sleep(fromMillis(20u))
+    t.assertFalse(shot.isActive())
+    let stalled = tickChan(fromMillis(1u))
+    time.sleep(fromMillis(20u))
+    stalled.close()
+    let zero: Duration = {nanos: 0u}
+    t.assertThrows(fn () { every({nanos: 0u}, fn() {}).cancel() }, "every: the interval must be positive")
+    t.assertThrows(fn () { tickChan({nanos: 0u}).close() }, "tickChan: the interval must be positive")
+    let tiny: Duration = {nanos: 1000u}
+    let fast = channel<int>(8u)
+    let fastTx = fast.getSender()
+    let start = time.monotonic()
+    let rep = every(tiny, fn() { fastTx.send(3) })
+    let (_, sa) = fast.recv()
+    let (_, sb) = fast.recv()
+    rep.cancel()
+    t.assertTrue(sa == ChannelStatus.Ok && sb == ChannelStatus.Ok)
+    t.assertTrue(elapsedMonotonic(start).nanos >= 2u * NANOS_PER_MILLI)
+    t.assertEq(zero.nanos, 0u)
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("clocks", "Time sources", clocks)
     let unit1 = new TestUnit("calendar", "Leap day and timezone conversion", calendar)
@@ -176,6 +228,7 @@ fn main() -> uint {
     let unit3 = new TestUnit("ranges", "Epoch, pre-epoch and too-late inputs, offsets, invalid fields, overflow", ranges)
     let unit4 = new TestUnit("days", "Signed whole days around the 24-hour boundary", days)
     let unit5 = new TestUnit("domains", "Wall and monotonic readings, sleeps, formatting and offsets", domains)
-    let suite = new UnitSet("std.time", "", [unit0, unit1, unit2, unit3, unit4, unit5])
+    let unit6 = new TestUnit("timerContracts", "Timeout failure and expiry, cancellation, completion, stalled tickers, intervals", timerContracts)
+    let suite = new UnitSet("std.time", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6])
     return suite.run()
 }

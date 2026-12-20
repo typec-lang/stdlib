@@ -8,6 +8,34 @@
  */
 
 from std._ffi.stdsys import sys as sysFFI
+from std._ffi.stdenv import env as envFFI
+
+local fn isRooted(p: string, windows: bool) -> bool {
+    if !windows { return p.startsWith("/") }
+    if p.startsWith("\\\\") { return true }
+    if p.bytesLength() < 3u || p.byteAt(1u) != 0x3Au { return false }
+    let sep = p.byteAt(2u)
+    return sep == 0x5Cu || sep == 0x2Fu
+}
+
+local fn underHome(tail: string) -> string? {
+    let home = sysFFI.sys_homedir()
+    if !isRooted(home, false) { return null }
+    let base = if home.endsWith("/") => home.substring(0u, home.length() - 1u) else home
+    return base + tail
+}
+
+local fn userRoot(xdg: string, unixTail: string, macTail: string, windowsVar: string) -> string? {
+    let platform = sysFFI.sys_platform()
+    if platform == "windows" {
+        let value = envFFI.env_get(windowsVar) ?? ""
+        return if isRooted(value, true) => value else null
+    }
+    if platform == "darwin" { return underHome(macTail) }
+    let value = envFFI.env_get(xdg) ?? ""
+    if isRooted(value, false) { return value }
+    return underHome(unixTail)
+}
 
 /**
  * @brief Information about the current platform and runtime.
@@ -37,7 +65,10 @@ namespace sys {
     }
 
     /**
-     * @brief Number of logical CPUs available to the runtime (>= 1).
+     * @brief Number of logical CPUs the process may run on, at least 1.
+     *
+     * @details On Linux this follows the affinity mask (taskset, cgroup cpusets), which is
+     * also what the VM sizes its workers from. `TV_WORKERS` does not change it.
      *
      * @return The logical CPU count.
      */
@@ -46,7 +77,7 @@ namespace sys {
     }
 
     /**
-     * @brief Host machine name. Empty string on error.
+     * @brief Host machine name, or an empty string when the system cannot report it.
      *
      * @return The host name.
      */
@@ -75,7 +106,7 @@ namespace sys {
     }
 
     /**
-     * @brief Type-C runtime version string (e.g. "1.4.0"), or empty string if unavailable.
+     * @brief Type-C runtime version string, for example "0.1.0"; never empty.
      *
      * @return The runtime version string.
      */
@@ -86,6 +117,9 @@ namespace sys {
     /**
      * @brief Locate the current user's home directory.
      *
+     * @details POSIX reads `HOME` (an empty `HOME` gives an empty result), then the user
+     * database. Windows reads the profile folder.
+     *
      * @return The directory path or an empty string when unavailable.
      */
     fn homeDir() -> string = sysFFI.sys_homedir()
@@ -93,7 +127,10 @@ namespace sys {
     /**
      * @brief Locate the system directory for temporary files.
      *
-     * @return The platform's temporary directory path.
+     * @details POSIX reads the first non-empty of `TMPDIR`, `TMP` and `TEMP`, then uses
+     * "/tmp". Windows uses GetTempPath. A trailing separator is removed except on a root.
+     *
+     * @return The platform's temporary directory path; never empty.
      */
     fn tempDir() -> string = sysFFI.sys_tmpdir()
 
@@ -103,4 +140,31 @@ namespace sys {
      * @return Total physical memory in bytes or zero when unknown.
      */
     fn totalMemory() -> uint = sysFFI.sys_total_memory()
+
+    /**
+     * @brief Locate the directory for the user's configuration files.
+     *
+     * @details Linux and other Unix systems use `XDG_CONFIG_HOME` when it is an absolute
+     * path and `$HOME/.config` otherwise; a relative value is ignored, as the XDG
+     * specification says. macOS uses `$HOME/Library/Application Support` and Windows
+     * `%APPDATA%`. Each call reads the environment again. Nothing is created or checked
+     * on disk: create an application folder under the result before writing.
+     *
+     * @return The absolute directory path, or `null` when the home directory (or on
+     *         Windows `%APPDATA%`) is unset, empty or relative.
+     */
+    fn configDir() -> string? = userRoot("XDG_CONFIG_HOME", "/.config", "/Library/Application Support", "APPDATA")
+
+    /**
+     * @brief Locate the directory for the user's cached, re-creatable data.
+     *
+     * @details Linux and other Unix systems use `XDG_CACHE_HOME` when it is an absolute
+     * path and `$HOME/.cache` otherwise; a relative value is ignored. macOS uses
+     * `$HOME/Library/Caches` and Windows `%LOCALAPPDATA%`. Each call reads the environment
+     * again, and nothing is created or checked on disk.
+     *
+     * @return The absolute directory path, or `null` when the home directory (or on
+     *         Windows `%LOCALAPPDATA%`) is unset, empty or relative.
+     */
+    fn cacheDir() -> string? = userRoot("XDG_CACHE_HOME", "/.cache", "/Library/Caches", "LOCALAPPDATA")
 }

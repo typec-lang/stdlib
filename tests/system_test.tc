@@ -101,10 +101,65 @@ fn concurrentEnvironment(mut t: TestUnit) {
     t.assertTrue(isNone(env.get(name)))
 }
 
+fn put(name: string, value: string?) {
+    if value == null { expectDone(env.unset(name)) } else { expectDone(env.set(name, value)) }
+}
+
+fn saved(name: string) -> string? = if isNone(env.get(name)) => null else unwrapOpt(env.get(name))
+
+fn userRoots(mut t: TestUnit) {
+    let platform = sys.platform()
+    t.assertFalse(sys.arch().isEmpty())
+    let keys = ["HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "APPDATA", "LOCALAPPDATA"]
+    let before: string?[] = []
+    foreach _, k in keys { before.push(saved(k)) }
+    if platform == "windows" {
+        put("APPDATA", "C:\\Users\\u\\AppData\\Roaming")
+        put("LOCALAPPDATA", "D:/cache")
+        t.assertEq(sys.configDir() ?? "", "C:\\Users\\u\\AppData\\Roaming")
+        t.assertEq(sys.cacheDir() ?? "", "D:/cache")
+        put("APPDATA", "relative\\dir")
+        t.assertNull(sys.configDir())
+        put("LOCALAPPDATA", null)
+        t.assertNull(sys.cacheDir())
+    } else {
+        let missing = "/var/typec-missing-" + sys.pid()
+        put("HOME", missing + "/")
+        put("XDG_CONFIG_HOME", null)
+        put("XDG_CACHE_HOME", "")
+        if platform == "darwin" {
+            t.assertEq(sys.configDir() ?? "", missing + "/Library/Application Support")
+            t.assertEq(sys.cacheDir() ?? "", missing + "/Library/Caches")
+            put("XDG_CONFIG_HOME", "/elsewhere")
+            t.assertEq(sys.configDir() ?? "", missing + "/Library/Application Support")
+        } else {
+            t.assertEq(sys.configDir() ?? "", missing + "/.config")
+            t.assertEq(sys.cacheDir() ?? "", missing + "/.cache")
+            put("XDG_CONFIG_HOME", "/elsewhere/config")
+            put("XDG_CACHE_HOME", "relative/cache")
+            t.assertEq(sys.configDir() ?? "", "/elsewhere/config")
+            t.assertEq(sys.cacheDir() ?? "", missing + "/.cache")
+            put("XDG_CONFIG_HOME", null)
+        }
+        t.assertFalse(fs.exists(missing))
+        put("HOME", "/")
+        t.assertTrue((sys.cacheDir() ?? "").startsWith("/") && !(sys.cacheDir() ?? "").startsWith("//"))
+        put("HOME", "")
+        t.assertNull(sys.configDir())
+        t.assertNull(sys.cacheDir())
+        put("HOME", "relative/home")
+        t.assertNull(sys.configDir())
+    }
+    foreach i, k in keys { put(k, before[i]) }
+    let config = sys.configDir()
+    t.assertTrue(config == null || config.length() > 1u)
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("host", "System information", host)
     let unit1 = new TestUnit("environment", "Environment lifetime", environment)
     let unit2 = new TestUnit("concurrent", "Lookups during environment changes", concurrentEnvironment)
-    let suite = new UnitSet("std.system", "", [unit0, unit1, unit2])
+    let unit3 = new TestUnit("userRoots", "Configuration and cache roots from the environment", userRoots)
+    let suite = new UnitSet("std.system", "", [unit0, unit1, unit2, unit3])
     os.exit(suite.run())
 }

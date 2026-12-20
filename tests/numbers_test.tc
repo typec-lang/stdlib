@@ -10,6 +10,7 @@ from std.testing.test import TestUnit, UnitSet
 from std.math import PI, E, TAU, inf, nan, isNaN, isInf, isFinite, absI, absF, minI, minF, maxI, maxF, clampI, clampF, floor, ceil, round, trunc, sqrt, pow, exp, log, log2, log10, sin, cos, tan, atan2, hypot
 from std.random import rngNew, rngNewSeeded, nextRange, nextFloat, nextBool, shuffle, choice, uuid4, uuid5, uuid7, nanoid, nanoidSize, nanoidCustom, UUID_NAMESPACE_DNS, UUID_NAMESPACE_OID, UUID_NAMESPACE_URL
 from std.common import unwrapOpt, isNone
+from std.time import time, fromMillis
 from std.sort import sort
 from std._ffi.stdmath import MathAPI
 
@@ -84,6 +85,95 @@ fn ids(mut t: TestUnit) {
     t.assertEq(nanoidCustom("x", 4u), "xxxx")
 }
 
+fn scripted(*values: uint[]) -> fn() -> uint {
+    let stream = coro cfn() -> uint {
+        foreach _, v in values { yield v }
+        return 999u
+    }
+    return fn() -> uint = stream()
+}
+
+fn sources(mut t: TestUnit) {
+    let seeded = rngNewSeeded(42u)
+    t.assertEq(seeded(), 45454805674u)
+    t.assertEq(seeded(), 11532217803599905471u)
+    t.assertEq(seeded(), 10021416941527320954u)
+    let zero = rngNewSeeded(0u)
+    t.assertEq(zero(), 15860402102123842989u)
+    foreach _, r in [rngNewSeeded(7u), rngNew()] {
+        t.assertTrue(nextRange(r, 10u, 20u) >= 10u)
+        t.assertTrue(nextRange(r, 10u, 20u) < 20u)
+        let f = nextFloat(r)
+        t.assertTrue(f >= 0.0 && f < 1.0)
+        if nextBool(r) { t.assertTrue(true) } else { t.assertFalse(false) }
+        let items = [5, 6, 7, 8, 9]
+        shuffle(r, items)
+        sort(items)
+        t.assertEq(items[0u], 5)
+        t.assertEq(items[4u], 9)
+        t.assertEq(unwrapOpt(choice(r, [42])), 42)
+    }
+    let a = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    let b = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    shuffle(rngNewSeeded(99u), a)
+    shuffle(rngNewSeeded(99u), b)
+    foreach i, v in a { t.assertEq(v, b[i]) }
+    let sum = 0
+    foreach _, v in a { sum = sum + v }
+    t.assertEq(sum, 45)
+}
+
+fn sampling(mut t: TestUnit) {
+    let retry = scripted([0u, 4u, 7u])
+    t.assertEq(nextRange(retry, 10u, 13u), 11u)
+    t.assertEq(retry(), 7u)
+    let wide = scripted([1u, 18446744073709551615u])
+    t.assertEq(nextRange(wide, 0u, 9223372036854775809u), 9223372036854775806u)
+    let pow2 = scripted([0u])
+    t.assertEq(nextRange(pow2, 5u, 9u), 5u)
+    let none = scripted([])
+    t.assertEq(nextRange(none, 5u, 5u), 5u)
+    t.assertEq(nextRange(none, 6u, 5u), 6u)
+    let one: int[] = [3]
+    shuffle(none, one)
+    let empty: int[] = []
+    t.assertTrue(isNone(choice(none, empty)))
+    t.assertEq(none(), 999u)
+    t.assertEq(nextFloat(fn() -> uint = 0u), 0.0)
+    let top = nextFloat(fn() -> uint = 18446744073709551615u)
+    t.assertTrue(top < 1.0)
+    t.assertEq(top, 9007199254740991.0 / 9007199254740992.0)
+}
+
+fn uuidShape(mut t: TestUnit, id: string, version: string) {
+    t.assertEq(id.length(), 36u)
+    t.assertEq(id.substring(8u, 9u) + id.substring(13u, 14u) + id.substring(18u, 19u) + id.substring(23u, 24u), "----")
+    t.assertEq(id.substring(14u, 15u), version)
+    let variant = id.substring(19u, 20u)
+    t.assertTrue(variant == "8" || variant == "9" || variant == "a" || variant == "b")
+    t.assertEq(id.toLowerCase(), id)
+}
+
+fn uuids(mut t: TestUnit) {
+    uuidShape(t, uuid4(), "4")
+    uuidShape(t, uuid5(UUID_NAMESPACE_URL, "https://example.com"), "5")
+    uuidShape(t, uuid7(), "7")
+    t.assertEq(uuid5(UUID_NAMESPACE_DNS, "www.example.com"), "2ed6657d-e927-568b-95e1-2665a8aea6a2")
+    t.assertEq(uuid5(UUID_NAMESPACE_DNS, ""), uuid5(UUID_NAMESPACE_DNS, ""))
+    t.assertThrows(fn () { if uuid5([1 as byte, 2 as byte], "x").isEmpty() { } }, "uuid5: the namespace must be 16 bytes")
+    t.assertThrows(fn () {
+        let long: byte[] = []
+        long.resize(17u, 0 as byte)
+        if uuid5(long, "x").isEmpty() { }
+    }, "uuid5: the namespace must be 16 bytes")
+    let first = uuid7()
+    time.sleep(fromMillis(3u))
+    let second = uuid7()
+    t.assertTrue(first.compareTo(second) < 0)
+    t.assertEq(nanoidSize(0u), "")
+    t.assertEq(nanoidCustom("aa", 4u), "")
+}
+
 fn negZero(x: f64) -> bool = x == 0.0 && 1.0 / x < 0.0
 
 fn extremes(mut t: TestUnit) {
@@ -128,6 +218,9 @@ fn main() -> uint {
     let unit1 = new TestUnit("draws", "Deterministic draws and sampling", draws)
     let unit2 = new TestUnit("ids", "UUID and NanoID contracts", ids)
     let unit3 = new TestUnit("extremes", "NaN, signed zeros, minimum int, ties, clamp and hypot", extremes)
-    let suite = new UnitSet("std.numbers", "", [unit0, unit1, unit2, unit3])
+    let unit4 = new TestUnit("sources", "Factories passed straight to every helper, fixed seeded draws", sources)
+    let unit5 = new TestUnit("sampling", "Rejection and retry, empty intervals without drawing, fraction bounds", sampling)
+    let unit6 = new TestUnit("uuids", "UUID version, variant, v5 vector, namespace length and v7 order", uuids)
+    let suite = new UnitSet("std.numbers", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6])
     return suite.run()
 }

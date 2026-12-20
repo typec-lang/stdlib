@@ -11,9 +11,14 @@ from std.common import Option
 from std._ffi.stdsys import sys
 from std._ffi.stdcrypto import crypto
 from std._ffi.stdrandom import rng as _nanoid
+from std.encoding import hex
 
 /**
  * @brief A callable source of pseudorandom unsigned integers.
+ *
+ * @details rngNew and rngNewSeeded return one; any `fn() -> uint` also works, which is
+ * how tests inject fixed values. The helpers take it as `mut` because calling a
+ * generator advances its state.
  */
 type Random = fn() -> uint
 
@@ -24,60 +29,78 @@ local fn rngSeed() -> uint {
     return if mixed == 0u => 0x9E3779B97F4A7C15u else mixed
 }
 
-local fn makeRng(seed: uint) -> coro() -> uint {
+local fn makeRng(seed: uint) -> Random {
     let s = if seed == 0u => 0x9E3779B97F4A7C15u else seed
-    return coro cfn() -> uint {
+    let stream = coro cfn() -> uint {
         let state = s
-        while true {
+        while state != 0u {
             state = state ^ (state << 13u)
             state = state ^ (state >> 7u)
             state = state ^ (state << 17u)
             yield state
         }
+        return 0u
     }
+    return fn() -> uint = stream()
 }
 
 /**
  * @brief Create a pseudorandom generator with an automatic seed.
  *
- * @return A callable stream of unsigned integers.
+ * @details A xorshift64 generator seeded from the monotonic clock and the process id. Not
+ * cryptographic: use uuid4, nanoid or std._ffi.stdcrypto for secrets.
+ *
+ * @return A Random to pass straight to the sampling helpers.
  *
  * @see rngNewSeeded
  */
-fn rngNew() -> coro() -> uint = makeRng(rngSeed())
+fn rngNew() -> Random = makeRng(rngSeed())
 
 /**
  * @brief Create a reproducible pseudorandom sequence.
  *
+ * @details The same seed gives the same sequence on every platform. Seed 0 is replaced by
+ * a fixed nonzero constant, since xorshift needs a nonzero state.
+ *
  * @param seed The initial generator state.
- * @return A generator initialized with the supplied seed.
+ * @return A Random to pass straight to the sampling helpers.
  *
  * @see rngNew
  */
-fn rngNewSeeded(seed: uint) -> coro() -> uint = makeRng(seed)
+fn rngNewSeeded(seed: uint) -> Random = makeRng(seed)
 
 /**
  * @brief Draw a pseudorandom integer between two bounds.
+ *
+ * @details Every value in the interval is equally likely: draws below 2^64 mod (hi - lo)
+ * are discarded and drawn again, so a source may be called more than once. An empty
+ * interval returns @p lo without calling the source.
  *
  * @param rng The random number source.
  * @param lo The lower bound.
  * @param hi The exclusive upper bound.
  * @return A value in `[lo, hi)` or @p lo when the interval is empty.
  */
-fn nextRange(rng: Random, lo: uint, hi: uint) -> uint {
+fn nextRange(mut rng: Random, lo: uint, hi: uint) -> uint {
     if hi <= lo {
         return lo
     }
-    return lo + (rng() % (hi - lo))
+    let span = hi - lo
+    let floor = (0xFFFFFFFFFFFFFFFFu - span + 1u) % span
+    let x = rng()
+    while x < floor {
+        x = rng()
+    }
+    return lo + x % span
 }
 
 /**
  * @brief Draw a pseudorandom fraction.
  *
  * @param rng The random number source.
- * @return A value in `[0, 1)`.
+ * @return A value in `[0, 1)`: the top 53 bits of one draw divided by 2^53.
  */
-fn nextFloat(rng: Random) -> f64 {
+fn nextFloat(mut rng: Random) -> f64 {
     return (rng() >> 11u) as f64 / 9007199254740992.0
 }
 
@@ -87,18 +110,21 @@ fn nextFloat(rng: Random) -> f64 {
  * @param rng The random number source.
  * @return True when the generated integer is even.
  */
-fn nextBool(rng: Random) -> bool {
+fn nextBool(mut rng: Random) -> bool {
     return rng() % 2u == 0u
 }
 
 /**
  * @brief Randomly permute the array in place.
  *
+ * @details Fisher-Yates with nextRange, so every order is equally likely for an unbiased
+ * source. Arrays of fewer than two elements are left alone without drawing.
+ *
  * @tparam T The element type.
  * @param rng The random number source.
  * @param arr The input array.
  */
-fn shuffle<T>(rng: Random, mut arr: T[]) -> void {
+fn shuffle<T>(mut rng: Random, mut arr: T[]) -> void {
     let n = arr.length
     if n < 2u {
         return
@@ -121,7 +147,7 @@ fn shuffle<T>(rng: Random, mut arr: T[]) -> void {
  * @param arr The input array.
  * @return The selected value or `None()` for an empty array.
  */
-fn choice<T>(rng: Random, *arr: T[]) -> Option<T> {
+fn choice<T>(mut rng: Random, *arr: T[]) -> Option<T> {
     let n = arr.length
     if n == 0u {
         return Option.None()
@@ -129,31 +155,14 @@ fn choice<T>(rng: Random, *arr: T[]) -> Option<T> {
     return Option.Some(arr[nextRange(rng, 0u, n)])
 }
 
-local fn hexChar(n: uint) -> string {
-    if n < 10u {
-        return "" + (n as int)
-    }
-    return match n {
-        10u => "a",
-        11u => "b",
-        12u => "c",
-        13u => "d",
-        14u => "e",
-        _ => "f"
-    }
-}
-
-local fn bytesToHex(b: byte[]) -> string {
-    let s = ""
-    foreach i: uint in 0u, b.length {
-        let v = b[i] as uint
-        s = s + hexChar(v >> 4u) + hexChar(v & 0xFu)
-    }
-    return s
+local fn randomBlock(what: string) -> byte[] {
+    let b = crypto.crypto_random_bytes(16u)
+    if b == null { throw what + ": the platform random generator failed" }
+    return b
 }
 
 local fn formatUUID(b: byte[]) -> string {
-    let h = bytesToHex(b)
+    let h = hex.encode(b)
     return h.substring(0u, 8u) + "-" +
          h.substring(8u, 12u) + "-" +
          h.substring(12u, 16u) + "-" +
@@ -164,10 +173,13 @@ local fn formatUUID(b: byte[]) -> string {
 /**
  * @brief Generate a random version 4 UUID.
  *
+ * @details 122 bits from the platform's cryptographic generator, lowercase hex.
+ *
  * @return The UUID in hyphenated notation.
+ * @throws "uuid4: the platform random generator failed" when no random bytes are available.
  */
 fn uuid4() -> string {
-    let b = crypto.crypto_random_bytes(16u)!
+    let b = randomBlock("uuid4")
     // version 4: high nibble of byte 6 = 0100
     b[6u] = (((b[6u] as uint) & 0x0Fu) | 0x40u) as byte
     // variant 10xx: high two bits of byte 8
@@ -178,21 +190,17 @@ fn uuid4() -> string {
 /**
  * @brief Derive a version 5 UUID from a namespace and name.
  *
- * @param ns The namespace UUID bytes.
+ * @details SHA-1 of the namespace bytes followed by the name's UTF-8 bytes, as RFC 9562
+ * specifies, so the same pair always gives the same UUID.
+ *
+ * @param ns The namespace UUID bytes: exactly 16, such as UUID_NAMESPACE_DNS.
  * @param name The name within the namespace.
  * @return The deterministic UUID in hyphenated notation.
+ * @throws "uuid5: the namespace must be 16 bytes" for any other length.
  */
 fn uuid5(ns: byte[], name: string) -> string {
-    let nameBytes = name.bytes()
-    let total = ns.length + nameBytes.length
-    let input = new byte[](total, 0)
-    foreach i: uint in 0u, ns.length {
-        input[i] = ns[i]
-    }
-    foreach i: uint in 0u, nameBytes.length {
-        input[ns.length + i] = nameBytes[i]
-    }
-    let hash = crypto.crypto_sha1(input)
+    if ns.length != 16u { throw "uuid5: the namespace must be 16 bytes" }
+    let hash = crypto.crypto_sha1(ns.concat(name.bytes()))
     let b = hash.slice(0u, 16u)
     // version 5: high nibble of byte 6 = 0101
     b[6u] = (((b[6u] as uint) & 0x0Fu) | 0x50u) as byte
@@ -204,10 +212,16 @@ fn uuid5(ns: byte[], name: string) -> string {
 /**
  * @brief Generate a time-ordered version 7 UUID.
  *
+ * @details The first 48 bits are the Unix time in milliseconds and the remaining 74
+ * bits are random. UUIDs from different milliseconds sort by creation time as strings;
+ * within one millisecond their order is random, and a wall clock set backwards is not
+ * corrected.
+ *
  * @return The UUID in hyphenated notation.
+ * @throws "uuid7: the platform random generator failed" when no random bytes are available.
  */
 fn uuid7() -> string {
-    let b = crypto.crypto_random_bytes(16u)!
+    let b = randomBlock("uuid7")
 
     // Wall-clock in milliseconds
     let nanos = sys.sys_wallclock_nanos()
@@ -256,7 +270,10 @@ let const UUID_NAMESPACE_OID: byte[] = [
 /**
  * @brief Generate a URL-safe NanoID.
  *
- * @return The identifier or an empty string on failure.
+ * @details 21 symbols from the 64-symbol alphabet `-_0-9a-zA-Z`, from the platform's
+ * cryptographic generator (about 126 bits).
+ *
+ * @return The identifier, or an empty string when the generator fails.
  */
 fn nanoid() -> string {
     let id = _nanoid.nanoid_simple()
@@ -266,8 +283,9 @@ fn nanoid() -> string {
 /**
  * @brief Generate a URL-safe NanoID of the requested length.
  *
- * @param size The requested identifier length.
- * @return The identifier or an empty string on failure.
+ * @param size The requested identifier length, from 1 to 2147483647.
+ * @return The identifier, or an empty string for a size outside that range or a failed
+ *         generator.
  */
 fn nanoidSize(size: uint) -> string {
     let id = _nanoid.nanoid_generate(size)
@@ -277,9 +295,14 @@ fn nanoidSize(size: uint) -> string {
 /**
  * @brief Generate a NanoID with a custom alphabet.
  *
+ * @details Every symbol is equally likely, which is why the alphabet must hold 1 to 127
+ * distinct ASCII characters other than U+0000: a repeated symbol would be drawn more
+ * often, and a multi-byte character would be split.
+ *
  * @param alphabet The characters available for the identifier.
- * @param size The requested identifier length.
- * @return The identifier or an empty string on failure.
+ * @param size The requested identifier length, from 1 to 2147483647.
+ * @return The identifier, or an empty string for a rejected alphabet or size or a failed
+ *         generator.
  */
 fn nanoidCustom(alphabet: string, size: uint) -> string {
     let id = _nanoid.nanoid_custom(alphabet, size)

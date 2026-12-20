@@ -32,6 +32,17 @@ fn digests(mut t: TestUnit) {
     t.assertEq(hex.encode(crypto.crypto_md5(empty)), "d41d8cd98f00b204e9800998ecf8427e")
     t.assertEq(hex.encode(crypto.crypto_md5("abc".bytes())), "900150983cd24fb0d6963f7d28e17f72")
     t.assertEq(hex.encode(crypto.crypto_md5("The quick brown fox jumps over the lazy dog".bytes())), "9e107d9d372bb6826bd81d3542a419d6")
+
+    // Both ends cross the signed shift boundary so this tests both byte orders.
+    let low: byte[] = [127, 16, 32, 127]
+    let high: byte[] = [128, 16, 32, 128]
+    t.assertEq(hex.encode(crypto.crypto_sha1(low)), "971820ee121e58bdaa921fb0409366fab08911b8")
+    t.assertEq(hex.encode(crypto.crypto_sha1(high)), "1bb114ff088a767cf6a6ca86916d57b392d80950")
+    t.assertEq(hex.encode(crypto.crypto_sha256(low)), "985e182ed6dc1233d8c9666e7c7b3786729ad6b99726ed16376ed204b5cb545a")
+    t.assertEq(hex.encode(crypto.crypto_sha256(high)), "79f6571a9144444694be0b2bcfd8b06adbbf97d30881294c9b1dc0acb5e69b1c")
+    t.assertEq(hex.encode(crypto.crypto_md5(low)), "dcb828366b0623feca65d30c7c727154")
+    t.assertEq(hex.encode(crypto.crypto_md5(high)), "af9ed50c281b5107ac2602010633b9f7")
+
     t.assertEq(crypto.crypto_sha256(empty).length, 32u)
     t.assertEq(crypto.crypto_sha512(empty).length, 64u)
     t.assertEq(crypto.crypto_sha1(empty).length, 20u)

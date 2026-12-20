@@ -194,6 +194,7 @@ type File = class Reader, Writer {
      * @brief Write up to len bytes from buf at the cursor or, with APPEND, at the end.
      *
      * @details The cursor advances from the write position by the actual byte count.
+     * A closed handle returns -9 even for a zero-byte write.
      *
      * @param buf The byte buffer.
      * @param len The number of bytes to process.
@@ -233,15 +234,16 @@ type File = class Reader, Writer {
      * @brief Write a UTF-8 string at the cursor or, with APPEND, at the end.
      *
      * @details Continues after short writes from the next byte. An error leaves the
-     * cursor unchanged even if part of the text reached the file.
+     * cursor unchanged even if part of the text reached the file. A closed handle
+     * returns -9 even for empty text.
      *
      * @param content The text to write.
      * @return The byte count or an error code.
      */
     mut fn writeText(content: string) -> Result<uint, int> {
-        let data = content.bytes()
         let (offset, err) = writeOffset(this.fd, this.cursor, this.append)
         if err != 0 { return Result.Err(err) }
+        let data = content.bytes()
         let written = writeAll(this.fd, data, data.length, offset)
         if written < 0 {
             return Result.Err(written)
@@ -325,8 +327,8 @@ type File = class Reader, Writer {
 }
 
 local fn writeOffset(fd: int, cursor: uint, append: bool) -> (uint, int) {
-    if !append { return (cursor, 0) }
     if fd < 0 { return (0u, -9) }
+    if !append { return (cursor, 0) }
     return file.file_stat(fd)
 }
 

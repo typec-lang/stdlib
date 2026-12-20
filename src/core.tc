@@ -10,8 +10,12 @@
 /**
  * @brief Define a total ordering for values.
  *
- * @details When a type also implements @ref Equatable, comparing equal must agree with
- * `eq(other)`. The sign of `compareTo` determines the order.
+ * @details Only the sign of `compareTo` matters. Zero means the two values hold the same
+ * position, which stable sorts use to keep their original order. When a type also
+ * implements @ref Equatable, comparing equal must agree with `eq(other)`.
+ *
+ * @warning Subtracting two fields can overflow for wide values. Compare them with `<`
+ * and `>` instead.
  *
  * @tparam T The type to compare against.
  */
@@ -21,6 +25,7 @@ type Comparable<T> = interface {
      *
      * @param other The value to compare against.
      * @return A negative number, zero or a positive number for less, equal or greater.
+     *         Swapping the operands must flip the sign.
      */
     fn compareTo(other: T) -> int
 }
@@ -46,7 +51,12 @@ type Equatable<T> = interface {
 /**
  * @brief Supply a hash for use in sets and maps.
  *
- * @details Equal values must produce the same hash. Distinct values can share a hash.
+ * @details Equal values must produce the same hash. Distinct values can share a hash;
+ * maps and sets then fall back to `eq`, so collisions cost time but not correctness.
+ *
+ * @warning Do not change the fields that `hash` or `eq` read while the value is a key
+ * in a map or set. Lookups would probe the wrong slot and miss the entry, while
+ * `size()` and iteration still count it.
  */
 type Hashable = interface {
     /**
@@ -74,7 +84,11 @@ type ToString = interface {
 /**
  * @brief Create a copy with independent owned state.
  *
- * @details Changes to the copy’s owned state must leave the original unchanged.
+ * @details Changes to the copy’s owned state must leave the original unchanged. For a
+ * collection, owned state is its storage: adding, removing or replacing elements in the
+ * copy leaves the original alone. A clone is shallow unless the type says otherwise.
+ * Referenced elements stay shared, so changing a field of a shared object is visible
+ * through both.
  *
  * @tparam T The type of the copy.
  */
@@ -82,7 +96,8 @@ type Clone<T> = interface {
     /**
      * @brief Copy this value.
      *
-     * @return A copy following the implementing type's cloning policy.
+     * @return A copy with its own storage, following the implementing type's policy
+     *         for referenced elements.
      */
     fn *clone() -> T
 }
@@ -90,24 +105,34 @@ type Clone<T> = interface {
 /**
  * @brief Produce key and value pairs for iteration.
  *
- * @details Call `hasNext()` before `next()`. Sequences typically yield an unsigned
- * index and an element. Maps yield a key and its associated value.
+ * @details Sequences typically yield an unsigned index and an element. Maps yield a
+ * key and its associated value. `foreach` drives an iterator by calling `hasNext()`
+ * once before each `next()`.
+ *
+ * `hasNext()` only looks ahead. Calling it several times in a row returns the same
+ * answer and consumes nothing, and once it returns false it keeps returning false.
+ *
+ * @warning Call `next()` only after `hasNext()` returned true. The standard collections
+ * do not check this, so a call past the end can return a stale or default value
+ * instead of failing. Changing the source collection during a traversal leaves the
+ * remaining entries unspecified: start a new traversal after the change.
  *
  * @tparam U The iteration key type.
  * @tparam V The value type.
  */
 type Iterator<U, V> = interface {
     /**
-     * @brief Check whether another entry is available.
+     * @brief Check whether another entry is available, without consuming it.
      *
-     * @return True when another call to `next` can yield an entry.
+     * @return True when the next call to `next` yields an entry.
      */
     mut fn *hasNext() -> bool
 
     /**
-     * @brief Advance the iterator.
+     * @brief Return the next entry and advance.
      *
      * @return The next key and value.
+     * @warning Requires a preceding `hasNext()` that returned true.
      */
     mut fn *next() -> (U, V)
 }
@@ -116,7 +141,9 @@ type Iterator<U, V> = interface {
  * @brief Provide a fresh iterator for each traversal.
  *
  * @details Each call to `getIterator()` starts an independent traversal through
- * an @ref Iterator. Advancing one iterator leaves the others in place.
+ * an @ref Iterator. Advancing one iterator leaves the others in place. Iterators read
+ * the collection's storage directly instead of copying it, so starting one is cheap and
+ * the mutation rule of @ref Iterator applies to each of them.
  *
  * @tparam U The iteration key type.
  * @tparam V The value type.

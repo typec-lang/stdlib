@@ -76,6 +76,53 @@ fn checkList(mut t: TestUnit) {
     t.assertEq(snapshot[0u], "abc")
 }
 
+type Cell = class {
+    let value: int
+    mut fn init(value: int) { this.value = value }
+}
+
+fn checkTraversal(mut t: TestUnit) {
+    let a = new ArrayList<int>()
+    a.addAll([10, 20, 30])
+    let seq: Iterable<uint, int> = a
+    let left = seq.getIterator()
+    let right = seq.getIterator()
+    let total = 0
+    foreach step in 0u, 3u {
+        t.assertTrue(left.hasNext())
+        t.assertTrue(left.hasNext())
+        let (i, x) = left.next()
+        t.assertTrue(right.hasNext())
+        let (j, y) = right.next()
+        t.assertEq(i, step)
+        t.assertEq(j, step)
+        t.assertEq(x, y)
+        total = total + x
+    }
+    t.assertEq(total, 60)
+    t.assertFalse(left.hasNext())
+    t.assertFalse(left.hasNext())
+    t.assertFalse(right.hasNext())
+    let fresh = seq.getIterator()
+    t.assertTrue(fresh.hasNext())
+
+    let cells = new ArrayList<Cell>()
+    cells.add(new Cell(1))
+    cells.add(new Cell(2))
+    let copyable: Clone<ArrayList<Cell>> = cells
+    let copy = copyable.clone()
+    t.assertTrue(copy.get(0u) == cells.get(0u))
+    copy.get(0u).value = 7
+    t.assertEq(cells.get(0u).value, 7)
+    copy.set(1u, new Cell(3))
+    copy.add(new Cell(4))
+    t.assertEq(cells.get(1u).value, 2)
+    t.assertEq(cells.size(), 2u)
+    t.assertEq(copy.size(), 3u)
+    cells.removeAt(0u)
+    t.assertEq(copy.get(0u).value, 7)
+}
+
 fn checkDeque(mut t: TestUnit) {
     let a = new ArrayDeque<int>(2u)
     let q: Deque<int> = a
@@ -219,6 +266,7 @@ fn main() -> uint {
     let unit3 = new TestUnit("checkEmptyDeque", "Empty peeks and removals throw at both ends", checkEmptyDeque)
     let unit4 = new TestUnit("checkDequeReuse", "Clear a wrapped buffer and reuse both ends", checkDequeReuse)
     let unit5 = new TestUnit("checkNullableDeque", "Stored nulls survive growth and iteration", checkNullableDeque)
-    let suite = new UnitSet("std.collections", "", [unit0, unit1, unit2, unit3, unit4, unit5])
+    let unit6 = new TestUnit("checkTraversal", "Independent cursors, lookahead and shallow clones", checkTraversal)
+    let suite = new UnitSet("std.collections", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6])
     return suite.run()
 }

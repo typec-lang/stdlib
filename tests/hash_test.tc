@@ -90,6 +90,40 @@ fn checkKeys(mut t: TestUnit) {
     t.assertTrue(set.isEmpty())
 }
 
+fn checkContracts(mut t: TestUnit) {
+    let a = new Key(1u)
+    let same = new Key(1u)
+    let collides = new Key(5u)
+    let equality: Equatable<Key> = a
+    let hashing: Hashable = a
+    let other: Hashable = same
+    let order: Comparable<Key> = a
+    let reverse: Comparable<Key> = collides
+    t.assertTrue(equality.eq(same))
+    t.assertEq(hashing.hash(), other.hash())
+    t.assertEq(order.compareTo(same), 0)
+    t.assertFalse(equality.eq(collides))
+    t.assertEq(hashing.hash(), collides.hash())
+    t.assertTrue(order.compareTo(collides) < 0)
+    t.assertTrue(reverse.compareTo(a) > 0)
+    let m = new HashMap<Key, string>()
+    m.set(a, "first")
+    m.set(collides, "collision")
+    m.set(same, "replaced")
+    t.assertEq(m.size(), 2u)
+    t.assertEq(m.get(a), "replaced")
+    t.assertEq(m.get(collides), "collision")
+    let it = m.getIterator()
+    t.assertTrue(it.hasNext())
+    t.assertTrue(it.hasNext())
+    let (k0, _) = it.next()
+    t.assertTrue(it.hasNext())
+    let (k1, _) = it.next()
+    t.assertFalse(it.hasNext())
+    t.assertFalse(it.hasNext())
+    t.assertEq(k0.n + k1.n, 6u)
+}
+
 fn readMissingKey(useBrackets: bool) -> int {
     let key = new Key(1u)
     if useBrackets {
@@ -183,6 +217,7 @@ fn main() -> uint {
     let unit1 = new TestUnit("checkProbes", "Reuse tombstones and rehash live entries", checkProbes)
     let unit2 = new TestUnit("checkNullableLookup", "Stored nulls and zero values", checkNullableLookup)
     let unit3 = new TestUnit("checkMissingKey", "Missing keys throw on get and bracket reads", checkMissingKey)
-    let suite = new UnitSet("std.hash", "", [unit0, unit1, unit2, unit3])
+    let unit4 = new TestUnit("checkContracts", "Equal pairs, collisions and ties through interfaces", checkContracts)
+    let suite = new UnitSet("std.hash", "", [unit0, unit1, unit2, unit3, unit4])
     return suite.run()
 }

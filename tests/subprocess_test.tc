@@ -11,6 +11,9 @@ from std.subprocess.subprocess import Command, PIPE_STDIN, PIPE_STDOUT, PIPE_STD
 from std.common import unwrap, expectDone, isErr
 from std.sys import sys
 from std.os import os, env
+from std.timer import timeout
+from std.time import fromSecs
+from std.common import isNone, unwrapOpt
 
 fn childEnvironment(mut t: TestUnit) {
     let key = "TYPEC_TEST_CHILD_" + sys.pid()
@@ -75,10 +78,63 @@ fn pipes(mut t: TestUnit) {
     t.assertTrue(unwrap(another.wait()).signaled)
 }
 
+fn countByte(data: byte[], b: byte) -> uint {
+    let n = 0u
+    foreach _, v in data { if v == b { n = n + 1u } }
+    return n
+}
+
+fn capture(mut t: TestUnit) {
+    if sys.platform() == "windows" { return }
+    let errFirst = timeout(fromSecs(20u), fn() -> uint {
+        let r = unwrap(new Command("/bin/sh").args(["-c", "head -c 200000 /dev/zero | tr '\\000' e >&2; head -c 150000 /dev/zero | tr '\\000' o; exit 3"]).output())
+        if r.status.code != 3 { return 1u }
+        if r.stderr.length != 200000u || countByte(r.stderr, 101 as byte) != 200000u { return 2u }
+        if r.stdout.length != 150000u || countByte(r.stdout, 111 as byte) != 150000u { return 3u }
+        return 0u
+    })
+    t.assertFalse(isNone(errFirst))
+    t.assertEq(unwrapOpt(errFirst), 0u)
+    let both = timeout(fromSecs(20u), fn() -> uint {
+        let r = unwrap(new Command("/bin/sh").args(["-c", "(head -c 300000 /dev/zero | tr '\\000' o) & (head -c 300000 /dev/zero | tr '\\000' e >&2) & wait"]).output())
+        if r.stdout.length != 300000u || r.stderr.length != 300000u { return 1u }
+        return 0u
+    })
+    t.assertFalse(isNone(both))
+    t.assertEq(unwrapOpt(both), 0u)
+    let cmd = new Command("/bin/sh")
+    cmd.args(["-c", "printf one; printf two >&2; exit 4"])
+    let first = unwrap(cmd.output())
+    let second = unwrap(cmd.output())
+    t.assertEq(string(first.stdout), "one")
+    t.assertEq(string(second.stderr), "two")
+    t.assertEq(second.status.code, 4)
+    t.assertEq(unwrap(cmd.run()).code, 4)
+    t.assertEq(cmd.pipeFlags, 0)
+    let piped = new Command("/bin/sh")
+    piped.pipeFlags = PIPE_STDOUT
+    piped.args(["-c", "exit 0"])
+    t.assertEq(unwrap(piped.run()).code, 0)
+    let o = unwrap(piped.output())
+    t.assertEq(o.status.code, 0)
+    t.assertEq(piped.pipeFlags, PIPE_STDOUT)
+    let dup = unwrap(new Command("/bin/sh").args(["-c", "printf %s \"$TYPEC_DUP\""]).envVar("TYPEC_DUP", "1").envVar("TYPEC_DUP", "2").output())
+    t.assertEq(string(dup.stdout), "2")
+    let term = unwrap(new Command("/bin/sleep").arg("10").start())
+    expectDone(term.terminate())
+    let ts = unwrap(term.wait())
+    t.assertTrue(ts.signaled && ts.code == 15)
+    let killed = unwrap(new Command("/bin/sleep").arg("10").start())
+    killed.close()
+    let ks = unwrap(killed.wait())
+    t.assertTrue(ks.signaled && ks.code == 9)
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("commands", "Collect status and separate streams", commands)
     let unit1 = new TestUnit("pipes", "Write, read and terminate owned children", pipes)
     let unit2 = new TestUnit("environment", "Inherited and explicit environments", childEnvironment)
-    let suite = new UnitSet("std.subprocess", "", [unit0, unit1, unit2])
+    let unitC = new TestUnit("capture", "Stderr filled first, both streams past capacity, reuse, flags, duplicate keys, signals", capture)
+    let suite = new UnitSet("std.subprocess", "", [unitC, unit0, unit1, unit2])
     return suite.run()
 }

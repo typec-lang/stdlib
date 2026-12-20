@@ -9,6 +9,7 @@
 
 from std.common import Result, Status
 from std._ffi.stdproc import proc, ChildHandle
+from std.concurrent.primitives import ProcessStatus
 
 /**
  * @brief Connect a pipe to the child's standard input.
@@ -132,6 +133,9 @@ type Child = class {
     /**
      * @brief Request termination using the platform's default mechanism.
      *
+     * @details SIGTERM on POSIX, where wait() then reports signaled with code 15; on Windows
+     * the child ends at once with code 1. Call wait() afterwards to reap the child.
+     *
      * @return Done if the request was sent or a native error.
      * @see wait
      */
@@ -225,7 +229,8 @@ type Child = class {
     /**
      * @brief Best-effort terminate: SIGKILL the child, ignoring any error.
      *
-     * @details Use when you no longer care about the child and just want it gone.
+     * @details Use when you no longer care about the child and just want it gone. Call wait()
+     * afterwards to reap it; on POSIX it reports signaled with code 9.
      */
     mut fn close() -> void {
         proc.proc_kill(this.handle)
@@ -301,12 +306,23 @@ type Command = class {
     /**
      * @brief Set an environment variable (overrides inheriting the parent env).
      *
+     * @details Setting any variable gives the child exactly the variables set here, not the
+     * parent's: copy what it needs, such as PATH or HOME, from std.os.env. The program
+     * itself is still looked up on the parent's PATH. Setting a key again replaces its value.
+     *
      * @param key The variable name.
      * @param value The supplied value.
      * @return This instance for chaining.
      */
     mut fn *envVar(key: string, value: string) -> Self {
-        this.envp.push(key + "=" + value)
+        let prefix = key + "="
+        foreach i in 0u, this.envp.length {
+            if this.envp[i].startsWith(prefix) {
+                this.envp[i] = prefix + value
+                return this
+            }
+        }
+        this.envp.push(prefix + value)
         return this
     }
 
@@ -324,19 +340,21 @@ type Command = class {
     /**
      * @brief Launch the child.
      *
-     * @details Ok(Child) on success, Err(errno) if spawn failed (errno != 0 or the FFI handed back
-     * a null handle).
+     * @details Connects the streams named by `pipeFlags`. Ok(Child) on success, or Err with a
+     * spawn code (-5 for a missing executable, -6 for permission denied; see std._ffi.stdproc).
      *
      * NOTE: named `start` because `spawn` is a reserved keyword in Type-C and
      * cannot be a method name. `run()`/`output()` are the common entry points.
      *
      * @return A handle to the child or an error code.
      */
-    fn *start() -> Result<Child, int> {
+    fn *start() -> Result<Child, int> = this.startWith(this.pipeFlags)
+
+    local fn *startWith(flags: int) -> Result<Child, int> {
         let program = this.argv[0u]
-        let (handle, errno) = proc.proc_spawn(program, this.argv, this.envp, this.workdir, this.pipeFlags)
-        if errno != 0 {
-            return Result.Err(errno)
+        let (handle, code) = proc.proc_spawn(program, this.argv, this.envp, this.workdir, flags)
+        if code != 0 {
+            return Result.Err(code)
         }
         if handle is null {
             return Result.Err(-1)
@@ -345,139 +363,73 @@ type Command = class {
     }
 
     /**
-     * @brief Spawn with inherited stdio, then wait. Ok(status) / Err(errno).
+     * @brief Run the command with inherited standard streams and wait for it.
      *
-     * @return The exit status or an error code.
+     * @details Ignores `pipeFlags` and leaves it unchanged, so the command can be reused.
+     *
+     * @return The exit status or a spawn or wait error code.
      */
     mut fn run() -> Result<ExitStatus, int> {
-        this.pipeFlags = 0
-        let spawned = this.start()
-        if spawned is Result.Err {
-            return Result.Err(errOf(spawned))
+        return match this.startWith(0) {
+            Result.Ok(child) => child.wait(),
+            Result.Err(e) => Result.Err(e)
         }
-        let child = okChild(spawned)
-        return child.wait()
     }
 
     /**
-     * @brief Spawn with stdout+stderr piped, drain both to EOF, then wait.
+     * @brief Run the command, capture stdout and stderr, and wait for it.
      *
-     * @warning Output is drained one stream at a time. A child writing large
-     * amounts to both streams can block while its stderr pipe is full.
+     * @details Both pipes are read at the same time, stderr by a helper process, so a child
+     * that fills one pipe while the other is still open cannot block. The child is reaped on
+     * every path; if reading stdout fails, the child is killed first. Standard input is
+     * inherited, and `pipeFlags` is left unchanged.
      *
-     * @return The exit status and captured streams or an error code.
+     * @return The exit status with the stdout and stderr bytes, or an error code.
      */
     mut fn output() -> Result<ProcOutput, int> {
-        this.pipeFlags = PIPE_STDOUT | PIPE_STDERR
-        let spawned = this.start()
-        if spawned is Result.Err {
-            return Result.Err(errOf(spawned))
-        }
-        let child = okChild(spawned)
-
-        let outBytes = this.drain(child, true)
-        if outBytes is Result.Err {
-            return Result.Err(errBytesOf(outBytes))
-        }
-        let stdoutBuf = okBytes(outBytes)
-
-        let errBytes = this.drain(child, false)
-        if errBytes is Result.Err {
-            return Result.Err(errBytesOf(errBytes))
-        }
-        let stderrBuf = okBytes(errBytes)
-
-        let waited = child.wait()
-        if waited is Result.Err {
-            return Result.Err(errStatusOf(waited))
-        }
-        let status = okStatus(waited)
-
-        let result: ProcOutput = {status: status, stdout: stdoutBuf, stderr: stderrBuf}
-        return Result.Ok(result)
-    }
-
-    /**
-     * @brief Read one of the child's pipes to EOF, accumulating into a growing byte[].
-     *
-     * @details `useStdout` selects stdout (true) vs stderr (false).
-     *
-     * @param child The child process.
-     * @param useStdout Read standard output when true and standard error otherwise.
-     * @return The collected bytes or an error code.
-     */
-    fn drain(child: Child, useStdout: bool) -> Result<byte[], int> {
-        let acc: byte[] = new byte[](0u, 0)
-        let chunk: byte[] = new byte[](4096u, 0)
-        while true {
-            let r = if useStdout => child.readStdout(chunk, 4096u) else child.readStderr(chunk, 4096u)
-            if r is Result.Err {
-                return Result.Err(errUintOf(r))
-            }
-            let n = okUint(r)
-            if n == 0u {
-                break
-            }
-            foreach i in 0u, n {
-                acc.push(chunk[i])
+        match this.startWith(PIPE_STDOUT | PIPE_STDERR) {
+            Result.Err(e) { return Result.Err(e) }
+            Result.Ok(child) {
+                let errTask = spawn drainStream(child.handle, false)
+                let out = drainStream(child.handle, true)
+                if out.code != 0 { child.close() }
+                let (err, errStatus) = errTask.await()
+                let waited = child.wait()
+                if out.code != 0 { return Result.Err(out.code) }
+                if errStatus != ProcessStatus.Ok { return Result.Err(-5) }
+                if err.code != 0 { return Result.Err(err.code) }
+                match waited {
+                    Result.Err(e) { return Result.Err(e) }
+                    Result.Ok(status) {
+                        let result: ProcOutput = {status: status, stdout: out.bytes, stderr: err.bytes}
+                        return Result.Ok(result)
+                    }
+                }
             }
         }
-        return Result.Ok(acc)
     }
 }
 
-local fn okChild(*r: Result<Child, int>) -> Child {
-    return match r {
-        Result.Ok(c) => c,
-        Result.Err(_) => unreachable
-    }
+local type Drained = struct {
+    bytes: byte[],
+    code: int
 }
 
-local fn okBytes(*r: Result<byte[], int>) -> byte[] {
-    return match r {
-        Result.Ok(b) => b,
-        Result.Err(_) => unreachable
-    }
-}
-
-local fn okStatus(*r: Result<ExitStatus, int>) -> ExitStatus {
-    return match r {
-        Result.Ok(s) => s,
-        Result.Err(_) => unreachable
-    }
-}
-
-local fn okUint(r: Result<uint, int>) -> uint {
-    return match r {
-        Result.Ok(n) => n,
-        Result.Err(_) => unreachable
-    }
-}
-
-local fn errOf(r: Result<Child, int>) -> int {
-    return match r {
-        Result.Ok(_) => 0,
-        Result.Err(e) => e
-    }
-}
-
-local fn errBytesOf(r: Result<byte[], int>) -> int {
-    return match r {
-        Result.Ok(_) => 0,
-        Result.Err(e) => e
-    }
-}
-
-local fn errStatusOf(r: Result<ExitStatus, int>) -> int {
-    return match r {
-        Result.Ok(_) => 0,
-        Result.Err(e) => e
-    }
-}
-
-local fn errUintOf(r: Result<uint, int>) -> int {
-    return match r {
-        Result.Ok(_) => 0,
-        Result.Err(e) => e
+local fn drainStream(handle: ChildHandle, useStdout: bool) -> Drained {
+    let acc: byte[] = []
+    let chunk: byte[] = new byte[](4096u, 0)
+    while true {
+        let n = if useStdout => proc.proc_read_stdout(handle, chunk, 4096u) else proc.proc_read_stderr(handle, chunk, 4096u)
+        if n < 0 {
+            let failed: Drained = {bytes: acc, code: n}
+            return failed
+        }
+        if n == 0 {
+            let done: Drained = {bytes: acc, code: 0}
+            return done
+        }
+        let at = acc.length
+        acc.resize(at + (n as uint), 0 as byte)
+        acc.copyFrom(at, if n == 4096 => chunk else chunk.slice(0u, n as uint))
     }
 }

@@ -9,6 +9,7 @@
 
 from std.core import Equatable, ToString
 from std.io import print, println, flush
+from std.concurrent.primitives import ProcessStatus
 
 // ANSI escape helpers
 let local const RESET:    string = "\u{001B}[0m"
@@ -137,6 +138,7 @@ type ConsoleReporter = class Reporter {
      * @param name The test or suite name.
      */
     mut fn onSuiteStart(name: string) -> void {
+        this.pendingFailures = []
         println("")
         println(BOLD + FG_CYAN + " RUN " + RESET + " " + name)
         print("  ")   // indent the progress bar
@@ -198,12 +200,12 @@ type ConsoleReporter = class Reporter {
         let totalAsserts: uint = passedAsserts + failedAsserts
 
         if failedUnits != 0u {
-            println(DIM + " Test Files " + RESET + "  " +
+            println(DIM + " Test Units " + RESET + "  " +
                     FG_GREEN + passedUnits + " passed" + RESET + " | " +
                     FG_RED   + failedUnits + " failed" + RESET +
                     DIM + " (" + totalUnits + ")" + RESET)
         } else {
-            println(DIM + " Test Files " + RESET + "  " +
+            println(DIM + " Test Units " + RESET + "  " +
                     FG_GREEN + passedUnits + " passed" + RESET +
                     DIM + " (" + totalUnits + ")" + RESET)
         }
@@ -229,6 +231,28 @@ type ConsoleReporter = class Reporter {
 
         println("")
     }
+}
+
+local fn runThrowing(f: fn () -> void) -> int {
+    f()
+    return 0
+}
+
+local fn throwResult(*f: fn () -> void, expected: string?) -> AssertionResult {
+    let task = spawn runThrowing(f)
+    let (_, status) = task.await()
+    if status != ProcessStatus.Crashed {
+        return AssertionResult.Failed("Expected a throw but the callback returned")
+    }
+    let (code, message) = task.getError()
+    if code != 255u || message == null {
+        return AssertionResult.Failed("Expected a throw but the process ended with code " + code
+                                      + (if message == null => "" else ": " + message))
+    }
+    if expected != null && message != expected {
+        return AssertionResult.Failed("Expected the throw \"" + expected + "\" but got \"" + message + "\"")
+    }
+    return AssertionResult.Ok()
 }
 
 /**
@@ -280,8 +304,13 @@ type TestUnit = class {
 
     /**
      * @brief Execute this unit's test body.
+     *
+     * @details Clears the results and state of any earlier run first, so running a
+     * unit again reports only the new run.
      */
     mut fn run() -> void {
+        this.results = []
+        this.state = UnitState.NotProcessed
         this.runner(this)
     }
 
@@ -290,32 +319,14 @@ type TestUnit = class {
      *
      * @return True if any assertion failed.
      */
-    mut fn check() -> bool {
-        let failed = false
-
-        let i: uint = 0u
-        while i < this.results.length {
-            if this.results[i] is AssertionResult.Failed {
-                failed = true
-            }
-            i += 1u
-        }
-
-        if failed {
-            this.state = UnitState.Failed
-        } else {
-            this.state = UnitState.Passed
-        }
-
-        return failed
-    }
+    mut fn check() -> bool = this.summarize().length > 0u
 
     /**
      * @brief Inspect the last recorded unit state.
      *
      * @return The current test state.
      */
-    mut fn getState() -> UnitState {
+    fn getState() -> UnitState {
         return this.state
     }
 
@@ -324,7 +335,7 @@ type TestUnit = class {
      *
      * @return The number of failed assertions.
      */
-    mut fn countFailedAssertions() -> uint {
+    fn countFailedAssertions() -> uint {
         let failedCount: uint = 0u
         let i: uint = 0u
         while i < this.results.length {
@@ -341,7 +352,7 @@ type TestUnit = class {
      *
      * @return The number of passing assertions.
      */
-    mut fn countPassedAssertions() -> uint {
+    fn countPassedAssertions() -> uint {
         return this.results.length - this.countFailedAssertions()
     }
 
@@ -352,14 +363,18 @@ type TestUnit = class {
      */
     fn collectFailures() -> string[] {
         let failures: string[] = []
-        let i: uint = 0u
-        while i < this.results.length {
-            if this.results[i] is AssertionResult.Failed {
-                let failedResult = (this.results[i] as? AssertionResult.Failed)!
-                failures.push("Assertion " + i + ": " + failedResult.message)
+        foreach i, result in this.results {
+            let failed = result as? AssertionResult.Failed
+            if failed != null {
+                failures.push("Assertion " + i + ": " + failed.message)
             }
-            i += 1u
         }
+        return failures
+    }
+
+    local mut fn summarize() -> string[] {
+        let failures = this.collectFailures()
+        this.state = if failures.length > 0u => UnitState.Failed else UnitState.Passed
         return failures
     }
 
@@ -431,6 +446,10 @@ type TestUnit = class {
     /**
      * @brief Compare double-precision values with a tolerance.
      *
+     * @details Passes when the absolute difference is strictly below @p precision, so a
+     * precision of zero never passes. NaN never passes, and neither do two equal
+     * infinities, because their difference is NaN.
+     *
      * @param actual The observed value.
      * @param expected The expected value.
      * @param precision The allowed difference.
@@ -447,6 +466,8 @@ type TestUnit = class {
 
     /**
      * @brief Compare single-precision values with a tolerance.
+     *
+     * @details Same rule as @ref assertF64EqPre, computed in `f32`.
      *
      * @param actual The observed value.
      * @param expected The expected value.
@@ -506,14 +527,31 @@ type TestUnit = class {
     }
 
     /**
-     * @brief Record a failure because throws cannot currently be intercepted.
+     * @brief Require the callback to end with `throw`.
      *
-     * @details The callback is never invoked.
+     * @details A `throw` ends the whole process, so the callback runs in a new process
+     * that this call awaits. It passes only when that process crashed with code 255 and
+     * a message, which is what `throw` produces, the empty message included. A normal
+     * return, a run-time trap such as an index out of bounds, and `process.exit(255)`
+     * all fail. Like any spawned process, the callback works on copies of what it
+     * captures, and the VM prints the uncaught message on stderr.
      *
-     * @param f The operation that would be tested if throw interception were available.
+     * @param f The operation expected to throw.
      */
-    mut fn assertThrows(f: fn () -> void) -> void {
-        this.pushResult(AssertionResult.Failed("assertThrows not supported (Type-C has no try/catch to capture a throw)"))
+    mut fn assertThrows(*f: fn () -> void) -> void {
+        this.pushResult(throwResult(f, null))
+    }
+
+    /**
+     * @brief Require the callback to end with `throw` and a specific message.
+     *
+     * @details Runs like @ref assertThrows and also compares the thrown message.
+     *
+     * @param f The operation expected to throw.
+     * @param message The exact message the throw must carry.
+     */
+    mut fn assertThrows(*f: fn () -> void, message: string) -> void {
+        this.pushResult(throwResult(f, message))
     }
 
     /**
@@ -547,7 +585,11 @@ type TestUnit = class {
  * returns a process exit code (0 = all passed, 1 = at least one failed).
  *
  * Each unit is reported immediately after it finishes so that the progress
- * bar updates in real time.
+ * bar updates in real time. Running the set again starts every unit afresh. A unit's
+ * body can build and run another set, which reports through its own reporter.
+ *
+ * Units run one after another in the calling process. A `throw` or trap inside a body
+ * ends the whole run; use @ref TestUnit.assertThrows for code that is meant to throw.
  */
 type UnitSet = class {
     /**
@@ -616,57 +658,48 @@ type UnitSet = class {
     mut fn run() -> uint {
         this.reporter.onSuiteStart(this.name)
 
-        let suiteFailed = false
         let passedUnits: uint = 0u
         let failedUnits: uint = 0u
         let passedAssertions: uint = 0u
         let failedAssertions: uint = 0u
 
-        let i: uint = 0u
-        while i < this.units.length {
-            this.units[i].run()
-            let unitFailed = this.units[i].check()
-            suiteFailed = suiteFailed || unitFailed
-
-            let failedForUnit = this.units[i].countFailedAssertions()
-            let passedForUnit = this.units[i].countPassedAssertions()
-
+        foreach _, unit in this.units {
+            unit.run()
+            let failures = unit.collectFailures()
+            let failedForUnit = failures.length
+            unit.state = if failedForUnit > 0u => UnitState.Failed else UnitState.Passed
+            let passedForUnit = unit.results.length - failedForUnit
             failedAssertions += failedForUnit
             passedAssertions += passedForUnit
-
-            if unitFailed {
+            if failedForUnit > 0u {
                 failedUnits += 1u
             } else {
                 passedUnits += 1u
             }
-
-            this.reporter.onUnitResult(this.units[i].name, passedForUnit, failedForUnit,
-                                       this.units[i].collectFailures())
-            i += 1u
+            this.reporter.onUnitResult(unit.name, passedForUnit, failedForUnit, failures)
         }
 
         this.reporter.onSuiteEnd(this.name, passedUnits, failedUnits,
                                  passedAssertions, failedAssertions)
 
-        return if suiteFailed => 1u else 0u
+        return if failedUnits > 0u => 1u else 0u
     }
 
     /**
      * @brief Run the set without printing or reporting.
      *
-     * @details Useful for a custom display/reporting driven from the accumulated results.
+     * @details Runs and checks every unit, even after one fails, so each unit's state
+     * and results are ready for a custom display afterwards.
      *
      * @return Zero on success or one if any unit fails.
      */
     mut fn runSilent() -> uint {
         let failed = false
-        let i: uint = 0u
-        while i < this.units.length {
-            this.units[i].run()
-            failed = failed || this.units[i].check()
-            i += 1u
+        foreach _, unit in this.units {
+            unit.run()
+            let unitFailed = unit.check()
+            failed = failed || unitFailed
         }
-
         return if failed => 1u else 0u
     }
 }

@@ -1,0 +1,193 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file testing_test.tc
+ * @brief The test framework checked through a recording reporter and nested suites.
+ */
+from std.testing.test import TestUnit, UnitSet, Reporter, ConsoleReporter, AssertionResult, UnitState
+from std.core import Equatable, ToString
+from std.math import inf, nan
+
+type Recorder = class Reporter {
+    let events: string[]
+    mut fn init() { this.events = [] }
+    mut fn onSuiteStart(name: string) -> void { this.events.push("start " + name) }
+    mut fn onUnitResult(name: string, passed: uint, failed: uint, failures: string[]) -> void {
+        this.events.push("unit " + name + " " + passed + "/" + failed)
+        foreach _, failure in failures { this.events.push("  " + failure) }
+    }
+    mut fn onSuiteEnd(name: string, passedUnits: uint, failedUnits: uint,
+                      passedAsserts: uint, failedAsserts: uint) -> void {
+        this.events.push("end " + name + " " + passedUnits + " " + failedUnits + " "
+                         + passedAsserts + " " + failedAsserts)
+    }
+}
+
+type Pt = class Equatable<Pt>, ToString {
+    let x: int
+    mut fn init(x: int) { this.x = x }
+    fn eq(other: Pt) -> bool = this.x == other.x
+    fn toString() -> string = "pt " + this.x
+}
+
+fn passingBody(mut u: TestUnit) {
+    u.assertEq(1, 1)
+    u.assertTrue(true)
+}
+
+fn failingBody(mut u: TestUnit) {
+    u.assertEq(1, 2)
+    u.assertTrue(true)
+    u.fail("custom")
+}
+
+fn passingAssertions(mut u: TestUnit) {
+    let none: string? = null
+    let some: string? = "x"
+    u.assertEq(3, 3)
+    u.assertEq("a", "a")
+    u.assertNeq(1, 2)
+    u.assertTrue(true)
+    u.assertFalse(false)
+    u.assertF64EqPre(1.0, 1.05, 0.1)
+    u.assertF32EqPre(1.0f, 1.05f, 0.1f)
+    u.assertNull(none)
+    u.assertNotNull(some)
+    u.assertEqObj(new Pt(1), new Pt(1))
+    u.assertThrows(fn () { throw "boom" })
+    u.assertThrows(fn () { throw "" })
+    u.assertThrows(fn () { throw "exact" }, "exact")
+    u.assertReachable()
+}
+
+fn failingAssertions(mut u: TestUnit) {
+    let none: string? = null
+    let some: string? = "x"
+    u.assertEq(1, 2)
+    u.assertNeq(5, 5)
+    u.assertTrue(false)
+    u.assertFalse(true)
+    u.assertF64EqPre(1.0, 1.0, 0.0)
+    u.assertF64EqPre(inf(), inf(), 1.0)
+    u.assertF64EqPre(nan(), nan(), 1.0)
+    u.assertF32EqPre(1.0f, 2.0f, 0.5f)
+    u.assertNull(some)
+    u.assertNotNull(none)
+    u.assertEqObj(new Pt(1), new Pt(2))
+    u.assertThrows(fn () { })
+    u.assertThrows(fn () {
+        let a = [1]
+        if a[5u] > 0 { }
+    })
+    u.assertThrows(fn () { process.exit(255u) })
+    u.assertThrows(fn () { throw "other" }, "exact")
+    u.assertUnreachable()
+    u.fail("custom")
+}
+
+fn checkAssertions(mut t: TestUnit) {
+    let good = new TestUnit("good", "", passingAssertions)
+    t.assertTrue(good.getState() == UnitState.NotProcessed)
+    good.run()
+    t.assertFalse(good.check())
+    t.assertTrue(good.getState() == UnitState.Passed)
+    t.assertEq(good.countPassedAssertions(), 14u)
+    t.assertEq(good.countFailedAssertions(), 0u)
+    t.assertEq(good.collectFailures().length, 0u)
+    t.assertTrue(good.results[0u] is AssertionResult.Ok)
+
+    let bad = new TestUnit("bad", "", failingAssertions)
+    bad.run()
+    t.assertTrue(bad.check())
+    t.assertTrue(bad.getState() == UnitState.Failed)
+    t.assertEq(bad.countFailedAssertions(), 17u)
+    t.assertEq(bad.countPassedAssertions(), 0u)
+    let failures = bad.collectFailures()
+    t.assertEq(failures.length, 17u)
+    t.assertEq(failures[0u], "Assertion 0: Expected 2 but got 1")
+    t.assertEq(failures[1u], "Assertion 1: Expected 5 to be != to 5")
+    t.assertEq(failures[2u], "Assertion 2: Expected condition to be true but got false")
+    t.assertEq(failures[3u], "Assertion 3: Expected condition to be false but got true")
+    t.assertEq(failures[8u], "Assertion 8: Expected null but got non-null")
+    t.assertEq(failures[9u], "Assertion 9: Expected non-null but got null")
+    t.assertEq(failures[10u], "Assertion 10: Expected pt 2 but got pt 1")
+    t.assertEq(failures[11u], "Assertion 11: Expected a throw but the callback returned")
+    t.assertTrue(failures[12u].startsWith("Assertion 12: Expected a throw but the process ended with code 4: index out of bounds"))
+    t.assertEq(failures[13u], "Assertion 13: Expected a throw but the process ended with code 255")
+    t.assertEq(failures[14u], "Assertion 14: Expected the throw \"exact\" but got \"other\"")
+    t.assertEq(failures[15u], "Assertion 15: Unreachable code reached")
+    t.assertEq(failures[16u], "Assertion 16: custom")
+    let first = bad.results[0u] as? AssertionResult.Failed
+    t.assertTrue(first != null && first.message == "Expected 2 but got 1")
+}
+
+fn nestedBody(mut u: TestUnit) {
+    let inner = new Recorder()
+    let set = new UnitSet("nested", "", [new TestUnit("fail", "", failingBody)], inner)
+    u.assertEq(set.run(), 1u)
+    u.assertEq(inner.events.length, 5u)
+    u.assertEq(inner.events[4u], "end nested 0 1 1 2")
+}
+
+fn checkSuite(mut t: TestUnit) {
+    let rec = new Recorder()
+    let pass = new TestUnit("pass", "", passingBody)
+    let fail = new TestUnit("fail", "", failingBody)
+    let set = new UnitSet("outer", "", [pass], rec)
+    set.addUnit(fail)
+    set.addUnit(new TestUnit("nested", "", nestedBody))
+    t.assertEq(set.run(), 1u)
+    let want = ["start outer", "unit pass 2/0", "unit fail 1/2",
+                "  Assertion 0: Expected 2 but got 1", "  Assertion 2: custom",
+                "unit nested 3/0", "end outer 2 1 6 2"]
+    t.assertEq(rec.events.length, want.length)
+    foreach i, line in want {
+        t.assertEq(rec.events[i], line)
+    }
+    t.assertTrue(fail.getState() == UnitState.Failed)
+
+    t.assertEq(set.run(), 1u)
+    t.assertEq(rec.events.length, want.length * 2u)
+    foreach i, line in want {
+        t.assertEq(rec.events[want.length + i], line)
+    }
+    t.assertEq(fail.results.length, 3u)
+
+    let quiet = new Recorder()
+    let ok = new UnitSet("ok", "", [new TestUnit("p", "", passingBody)], quiet)
+    t.assertEq(ok.run(), 0u)
+    t.assertEq(quiet.events[2u], "end ok 1 0 2 0")
+}
+
+fn checkSilent(mut t: TestUnit) {
+    let rec = new Recorder()
+    let first = new TestUnit("f", "", failingBody)
+    let later = new TestUnit("p", "", passingBody)
+    let set = new UnitSet("silent", "", [first, later], rec)
+    t.assertEq(set.runSilent(), 1u)
+    t.assertTrue(first.getState() == UnitState.Failed)
+    t.assertTrue(later.getState() == UnitState.Passed)
+    t.assertEq(rec.events.length, 0u)
+    t.assertEq(set.runSilent(), 1u)
+    t.assertEq(first.results.length, 3u)
+    let clean = new UnitSet("clean", "", [new TestUnit("p", "", passingBody)])
+    t.assertEq(clean.runSilent(), 0u)
+}
+
+fn checkConsoleRerun(mut t: TestUnit) {
+    let console = new ConsoleReporter()
+    console.pendingFailures.push("left from an earlier run")
+    console.onSuiteStart("std.testing rerun")
+    t.assertEq(console.pendingFailures.length, 0u)
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("checkAssertions", "Every assertion on passing and failing input", checkAssertions)
+    let unit1 = new TestUnit("checkSuite", "Ordered callbacks, totals, nesting and reruns", checkSuite)
+    let unit2 = new TestUnit("checkSilent", "Silent runs check every unit", checkSilent)
+    let unit3 = new TestUnit("checkConsoleRerun", "The console drops an earlier run's failures", checkConsoleRerun)
+    let suite = new UnitSet("std.testing", "", [unit0, unit1, unit2, unit3])
+    return suite.run()
+}

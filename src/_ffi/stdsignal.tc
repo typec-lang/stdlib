@@ -6,8 +6,18 @@
  * @file stdsignal.tc
  * @brief Native signal registration and delivery.
  *
- * @details The host queues signals for polling outside the signal handler.
- * Portable IDs are 1 (hangup), 2 (interrupt), 10 and 12 (user signals), and 15 (termination).
+ * @details The host queues signals for polling outside the signal handler. Portable IDs are 1
+ * (hangup), 2 (interrupt), 10 and 12 (user signals), and 15 (termination); any other ID
+ * gives -ENOTSUP from every call.
+ *
+ * There is one queue for the whole VM, in arrival order, so two pollers share its events.
+ * It can lose events when full: on POSIX a pipe with room for about 64 KiB of pending
+ * signals, on Windows a ring of 64 that overwrites the oldest. Dispositions are process-wide
+ * and independent per signal.
+ *
+ * On Windows only interrupt (Ctrl-C and console close) and termination (Ctrl-Break) come from
+ * outside; hangup and the user signals exist only inside the process, through signal_raise,
+ * and are queued only after signal_notify.
  */
 
 /**
@@ -19,7 +29,7 @@ extern signal from "stdsignal" = {
      * @brief Start trapping a signal: install the host handler that enqueues a message when this
      * signal fires.
      *
-     * @details Idempotent per signal id.
+     * @details Idempotent per signal id; also undoes signal_ignore.
      *
      * @param sig The portable signal ID.
      * @return 0 on success, -ENOTSUP if unsupported on this platform, negative errno on other error.
@@ -28,6 +38,9 @@ extern signal from "stdsignal" = {
 
     /**
      * @brief Restore the operating system’s default handling of the signal.
+     *
+     * @details Affects only this signal: other registrations keep working. After a reset the
+     * default action applies, which for most signals ends the process when one arrives.
      *
      * @param sig The signal to configure.
      * @return Zero on success or a negative error code.
@@ -46,7 +59,8 @@ extern signal from "stdsignal" = {
      * @brief Drain one pending signal from the runtime queue.
      *
      * @details Suspends the calling process until a trapped signal is pending (other processes keep
-     * running).
+     * running). It has no timeout: a process waiting here ends only when a signal arrives or
+     * the process is killed, so a loop that must stop on request should use signal_try_poll.
      *
      * @return The portable signal id (SIG_*) of the next pending signal, or negative errno on error.
      */
@@ -61,6 +75,9 @@ extern signal from "stdsignal" = {
 
     /**
      * @brief Raise a signal in the current process (for testing/self-signaling).
+     *
+     * @details A signal that is neither trapped nor ignored gets its default action, which on
+     * POSIX usually ends the process. On Windows an untrapped hangup or user signal is dropped.
      *
      * @param sig The signal to configure.
      * @return 0 on success, negative errno on error.

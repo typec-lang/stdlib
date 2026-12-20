@@ -1,0 +1,66 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file signal_binding_test.tc
+ * @brief Every native signal slot with in-process signals only: order, IDs and cycles.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std._ffi.stdsignal import signal
+
+fn ids(mut t: TestUnit) {
+    t.assertEq(signal.signal_try_poll(), 0)
+    foreach _, bad in [0, 3, 9, 99, -1] {
+        t.assertTrue(signal.signal_notify(bad) < 0)
+        t.assertTrue(signal.signal_reset(bad) < 0)
+        t.assertTrue(signal.signal_ignore(bad) < 0)
+        t.assertTrue(signal.signal_raise(bad) < 0)
+    }
+    t.assertEq(signal.signal_try_poll(), 0)
+}
+
+fn order(mut t: TestUnit) {
+    t.assertEq(signal.signal_notify(12), 0)
+    t.assertEq(signal.signal_notify(10), 0)
+    t.assertEq(signal.signal_notify(10), 0)
+    t.assertEq(signal.signal_raise(10), 0)
+    t.assertEq(signal.signal_raise(12), 0)
+    t.assertEq(signal.signal_raise(10), 0)
+    t.assertEq(signal.signal_try_poll(), 10)
+    t.assertEq(signal.signal_try_poll(), 12)
+    t.assertEq(signal.signal_poll(), 10)
+    t.assertEq(signal.signal_try_poll(), 0)
+    t.assertEq(signal.signal_notify(1), 0)
+    t.assertEq(signal.signal_raise(1), 0)
+    t.assertEq(signal.signal_poll(), 1)
+    t.assertEq(signal.signal_reset(1), 0)
+}
+
+fn cycles(mut t: TestUnit) {
+    t.assertEq(signal.signal_ignore(10), 0)
+    t.assertEq(signal.signal_raise(10), 0)
+    t.assertEq(signal.signal_try_poll(), 0)
+    t.assertEq(signal.signal_reset(10), 0)
+    t.assertEq(signal.signal_notify(10), 0)
+    t.assertEq(signal.signal_raise(10), 0)
+    t.assertEq(signal.signal_try_poll(), 10)
+    t.assertEq(signal.signal_ignore(12), 0)
+    t.assertEq(signal.signal_raise(10), 0)
+    t.assertEq(signal.signal_try_poll(), 10)
+    t.assertEq(signal.signal_raise(12), 0)
+    t.assertEq(signal.signal_try_poll(), 0)
+    t.assertEq(signal.signal_reset(12), 0)
+    t.assertEq(signal.signal_raise(10), 0)
+    t.assertEq(signal.signal_try_poll(), 10)
+    t.assertEq(signal.signal_ignore(10), 0)
+    t.assertEq(signal.signal_ignore(12), 0)
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("ids", "Invalid IDs on every call and an empty queue", ids)
+    let unit1 = new TestUnit("order", "Arrival order, repeated notify, blocking poll with a pending signal, hangup", order)
+    let unit2 = new TestUnit("cycles", "Ignore, reset and notify again; resetting one signal leaves the other", cycles)
+    let suite = new UnitSet("std._ffi.stdsignal", "", [unit0, unit1, unit2])
+    return suite.run()
+}

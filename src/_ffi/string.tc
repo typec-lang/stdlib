@@ -55,11 +55,11 @@ extern __str from "string" = {
     fn substr2(s: string, start: uint, length: uint) -> string
 
     /**
-     * @brief Access a character by position.
+     * @brief Access a character counted backward from the end.
      *
      * @param s The input string.
-     * @param index The zero-based position.
-     * @return The character as a string.
+     * @param index The one-based distance from the end: 1 is the last character.
+     * @return The character as a string, or `""` for zero or an index past the start.
      */
     fn nat(s: string, index: uint) -> string
 
@@ -99,7 +99,7 @@ extern __str from "string" = {
      * @param s The input string.
      * @param substring The text to find.
      * @param position The search position.
-     * @return The first matching position or the missing-index sentinel.
+     * @return The first matching position in code points, or the largest `uint` when absent.
      */
     fn index_of2(s: string, substring: string, position: uint) -> uint
 
@@ -109,7 +109,7 @@ extern __str from "string" = {
      * @param s The input string.
      * @param substring The text to find.
      * @param position The search position.
-     * @return The last matching position or the missing-index sentinel.
+     * @return The last matching position in code points, or the largest `uint` when absent.
      */
     fn last_index_of2(s: string, substring: string, position: uint) -> uint
 
@@ -193,8 +193,8 @@ extern __str from "string" = {
      * @brief Strip selected characters at both ends.
      *
      * @param s The input string.
-     * @param chars The characters to trim.
-     * @return The interior substring.
+     * @param chars The characters to trim, each matched as a whole character.
+     * @return The interior substring, always valid UTF-8.
      */
     fn trim_chars(s: string, chars: string) -> string
 
@@ -202,7 +202,7 @@ extern __str from "string" = {
      * @brief Strip selected leading characters.
      *
      * @param s The input string.
-     * @param chars The characters to trim.
+     * @param chars The characters to trim, each matched as a whole character.
      * @return The remaining suffix.
      */
     fn trim_start_chars(s: string, chars: string) -> string
@@ -211,7 +211,7 @@ extern __str from "string" = {
      * @brief Strip selected trailing characters.
      *
      * @param s The input string.
-     * @param chars The characters to trim.
+     * @param chars The characters to trim, each matched as a whole character.
      * @return The remaining prefix.
      */
     fn trim_end_chars(s: string, chars: string) -> string
@@ -230,7 +230,7 @@ extern __str from "string" = {
      * @brief Split at line boundaries.
      *
      * @param s The input string.
-     * @return The individual lines.
+     * @return The lines without their `\n` or `\r\n` endings.
      */
     fn split_by_lines(s: string) -> string[]
 
@@ -289,7 +289,7 @@ extern __str from "string" = {
      * @brief Decode Base64 text.
      *
      * @param s The input string.
-     * @return The decoded string.
+     * @return The decoded string; decoded bytes that are not valid UTF-8 become U+FFFD.
      */
     fn from_base64(s: string) -> string
 
@@ -305,7 +305,7 @@ extern __str from "string" = {
      * @brief Decode URL escapes.
      *
      * @param s The input string.
-     * @return The decoded string.
+     * @return The decoded string; decoded bytes that are not valid UTF-8 become U+FFFD.
      */
     fn url_decode(s: string) -> string
 
@@ -321,16 +321,14 @@ extern __str from "string" = {
      * @brief Decode HTML entities.
      *
      * @param s The input string.
-     * @return The decoded text.
+     * @return The decoded text; the result is repaired to valid UTF-8 like the others.
      */
     fn html_decode(s: string) -> string
-    // The string re-encoded as bytes: UTF-16 and UTF-32 little-endian, two
-    // and four bytes per unit.
     /**
      * @brief Convert text to UTF-16.
      *
      * @param s The input string.
-     * @return The encoded bytes.
+     * @return The little-endian encoding, two bytes per code unit, without a byte order mark.
      */
     fn to_utf16(s: string) -> byte[]
 
@@ -338,7 +336,7 @@ extern __str from "string" = {
      * @brief Convert text to UTF-32.
      *
      * @param s The input string.
-     * @return The encoded bytes.
+     * @return The little-endian encoding, four bytes per scalar, without a byte order mark.
      */
     fn to_utf32(s: string) -> byte[]
 
@@ -346,8 +344,8 @@ extern __str from "string" = {
      * @brief Keep only characters in the allowed set.
      *
      * @param s The input string.
-     * @param allowed The characters to keep.
-     * @return The filtered string.
+     * @param allowed The characters to keep, each matched as a whole character.
+     * @return The kept characters in order, always valid UTF-8.
      */
     fn filter(s: string, allowed: string) -> string
 
@@ -355,9 +353,10 @@ extern __str from "string" = {
      * @brief Shorten text with a suffix.
      *
      * @param s The input string.
-     * @param max_length The maximum output length.
+     * @param max_length The maximum output length in code points, suffix included.
      * @param suffix The suffix string.
-     * @return The truncated text or the original if it fits.
+     * @return @p s if it fits; otherwise its leading characters followed by @p suffix,
+     *         or @p suffix itself cut to @p max_length when the suffix alone reaches it.
      */
     fn truncate2(s: string, max_length: uint, suffix: string) -> string
 
@@ -522,9 +521,6 @@ extern __str from "string" = {
      */
     fn json_lit_into(mut buf: byte[], off: uint, which: uint, sep: bool) -> uint
 
-    // Byte searches in buf[start, end): the index of the first match, or
-    // `end` when absent. copy_within moves n bytes from src to dst inside
-    // one array (overlap allowed); returns dst + n, or 0 when out of range.
     /**
      * @brief Search a byte range for one byte.
      *
@@ -543,7 +539,8 @@ extern __str from "string" = {
      * @param start The inclusive start position.
      * @param end The exclusive end position.
      * @param pat The byte sequence to find.
-     * @return The first matching index or @p end if absent.
+     * @return The first matching index, or @p end if absent. An empty pattern, one longer
+     *         than the range, or an invalid range is reported as absent.
      */
     fn find_bytes(buf: byte[], start: uint, end: uint, pat: byte[]) -> uint
 
@@ -554,23 +551,22 @@ extern __str from "string" = {
      * @param dst The destination byte offset.
      * @param src The source byte offset.
      * @param n The byte count.
-     * @return The destination offset after the copy or zero for an invalid range.
+     * @return `dst + n`, or zero when either range falls outside the buffer.
      */
     fn copy_within(mut buf: byte[], dst: uint, src: uint, n: uint) -> uint
 
-    // The next decimal number in buf[start, end): non-digits before it are
-    // skipped; out[0] is the offset past the digits, out[1] is 1 when a digit
-    // run was found and fits in 64 bits. Returns the value, 0 when it does not
-    // fit (out[1] is 0 then, out[0] still past the run). out must be a
-    // uint[]; any other element size is answered with 0 and out untouched.
     /**
      * @brief Scan for the next unsigned decimal integer.
+     *
+     * @details Skips non-digits from @p start, then reads one run of digits before
+     * @p end. `out[0]` becomes the offset just past the run (or @p end), and `out[1]`
+     * becomes 1 when a run was found and fits in 64 bits, else 0.
      *
      * @param buf The byte buffer.
      * @param start The inclusive start position.
      * @param end The exclusive end position.
-     * @param out The destination buffer.
-     * @return The parsed value with scan progress stored in @p out.
+     * @param out At least two slots for the end offset and the found flag.
+     * @return The parsed value, or zero when no run was found or it overflows.
      */
     fn next_uint(buf: byte[], start: uint, end: uint, mut out: uint[]) -> uint
 }

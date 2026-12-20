@@ -1,0 +1,135 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file strings_test.tc
+ * @brief The native string binding through built-in methods and direct byte-helper calls.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std.encoding import hex
+from std._ffi.string import __str
+
+fn valid(s: string) -> bool = string.validate(s.bytes()) != null
+
+fn utf8Boundaries(mut t: TestUnit) {
+    let cut = "éxy".truncate(2u, ".")
+    t.assertEq(hex.encode(cut.bytes()), "c3a92e")
+    t.assertTrue(valid(cut))
+    t.assertEq("héllo".truncate(3u, "..."), "...")
+    t.assertEq("héllo".truncate(2u, "..."), "..")
+    t.assertEq("héllo".truncate(5u, "..."), "héllo")
+    t.assertEq("héllo wörld".truncate(6u, "…"), "héllo…")
+    let trimmed = "ñaé".trim("é")
+    t.assertEq(trimmed, "ña")
+    t.assertTrue(valid(trimmed))
+    t.assertEq("ñab".trimStart("é"), "ñab")
+    t.assertEq("éébé".trimStart("é"), "bé")
+    t.assertEq("baññ".trimEnd("ñ"), "ba")
+    t.assertEq("aéñ".trimEnd("é"), "aéñ")
+    t.assertEq("  x  ".trim(" "), "x")
+    t.assertEq("ééé".trim("é"), "")
+    let kept = "ñéaé".filter("é")
+    t.assertEq(kept, "éé")
+    t.assertTrue(valid(kept))
+    t.assertEq("a1b2".filter("0123456789"), "12")
+    t.assertEq("😀x😁".filter("😁x"), "x😁")
+}
+
+fn builtins(mut t: TestUnit) {
+    let s = "héllo wörld"
+    t.assertEq(s.slice(1, -1), "éllo wörl")
+    t.assertEq(s.slice(-5), "wörld")
+    t.assertEq(s.substr(1u, 3u), "éll")
+    t.assertEq(s.nat(2u), "l")
+    t.assertEq(s.nat(1u), "d")
+    t.assertEq(s.nat(0u), "")
+    t.assertEq(s.nat(99u), "")
+    t.assertTrue(s.startsWith("ll", 2u))
+    t.assertTrue(s.startsWith("é", 1u))
+    t.assertTrue(s.endsWith("lo", 5u))
+    t.assertFalse(s.endsWith("lo", 4u))
+    t.assertTrue(s.contains("ö", 7u))
+    t.assertFalse(s.contains("h", 1u))
+    t.assertEq(s.indexOf("l", 3u), 3u)
+    t.assertEq(s.indexOf("zz", 0u), 18446744073709551615u)
+    t.assertEq(s.lastIndexOf("o", 5u), 4u)
+    t.assertEq(s.lastIndexOf("zz", 99u), 18446744073709551615u)
+    t.assertTrue("abc123".matches("[a-z]+[0-9]+"))
+    t.assertFalse("abc".matches("^[0-9]+$"))
+    t.assertEq("id=42;x".search("[0-9]+"), "42")
+    t.assertEq("a1b22c".replacePattern("[0-9]+", "#"), "a#b#c")
+    t.assertEq(",".join("a1b22c".splitByPattern("[0-9]+")), "a,b,c")
+    t.assertEq(",".join("a1b22c333".extractAll("[0-9]+")), "1,22,333")
+    t.assertEq("aXbXc".replaceFirst("X", "-"), "a-bXc")
+    t.assertEq("aXbXc".replaceLast("X", "-"), "aXb-c")
+    t.assertEq("aXbXc".replaceAll("X", "--"), "a--b--c")
+    t.assertEq("abc".replaceAll("zz", "-"), "abc")
+    t.assertEq("|".join("a,b,c,d".split(",", 2u)), "a|b,c,d")
+    t.assertEq("|".join("hé!".splitByChars()), "h|é|!")
+    t.assertEq("hé".splitByBytes().length, 3u)
+    t.assertTrue("é".equals("é"))
+    t.assertFalse("a".equals("A"))
+    t.assertTrue("AbC".equalsIgnoreCase("aBc"))
+    t.assertTrue("abc".compareToIgnoreCase("ABD") < 0)
+    t.assertTrue("B".compareToIgnoreCase("a") > 0)
+    t.assertEq("hé".toBase64(), "aMOp")
+    t.assertEq("aMOp".fromBase64(), "hé")
+    t.assertEq("/w==".fromBase64(), "\u{FFFD}")
+    t.assertEq("a b&é".urlEncode(), "a%20b%26%C3%A9")
+    t.assertEq("a%20b%26%C3%A9".urlDecode(), "a b&é")
+    t.assertEq("<a href=\"x\">&'".htmlEncode(), "&lt;a href=&quot;x&quot;&gt;&amp;&#39;")
+    t.assertEq("&lt;b&gt;&amp;&quot;&#39;".htmlDecode(), "<b>&\"'")
+    let u16 = "é😀".toUtf16()
+    t.assertEq(u16.length, 6u)
+    t.assertEq(hex.encode(u16), "e9003dd800de")
+    let u32 = "é😀".toUtf32()
+    t.assertEq(hex.encode(u32), "e900000000f60100")
+    t.assertEq("a\nb".indent(2u), "  a\n  b")
+    t.assertEq("a\nb".indent("> "), "> a\n> b")
+    t.assertEq("  a\n    b".dedent(), "a\n  b")
+}
+
+fn byteHelpers(mut t: TestUnit) {
+    let buf = new byte[](8u, 0)
+    t.assertEq(__str.copy_into(buf, 2u, "abc".bytes(), 3u), 5u)
+    t.assertEq(string(buf.slice(2u, 5u)), "abc")
+    t.assertEq(__str.copy_into(buf, 7u, "abc".bytes(), 3u), 0u)
+    let hay = "abcabc".bytes()
+    t.assertEq(__str.find_byte(hay, 1u, 6u, 97u), 3u)
+    t.assertEq(__str.find_byte(hay, 0u, 3u, 122u), 3u)
+    t.assertEq(__str.find_bytes(hay, 1u, 6u, "ca".bytes()), 2u)
+    t.assertEq(__str.find_bytes(hay, 0u, 6u, "zz".bytes()), 6u)
+    t.assertEq(__str.find_bytes(hay, 0u, 6u, new byte[](0u, 0)), 6u)
+    t.assertEq(__str.find_bytes(hay, 4u, 6u, "abc".bytes()), 6u)
+    let mv = "abcdef".bytes()
+    t.assertEq(__str.copy_within(mv, 1u, 0u, 4u), 5u)
+    t.assertEq(string(mv), "aabcdf")
+    t.assertEq(__str.copy_within(mv, 0u, 2u, 4u), 4u)
+    t.assertEq(string(mv), "bcdfdf")
+    t.assertEq(__str.copy_within(mv, 4u, 0u, 4u), 0u)
+    let out = new uint[](2u, 0u)
+    let digits = "x 42 y 18446744073709551616 z".bytes()
+    t.assertEq(__str.next_uint(digits, 0u, digits.length, out), 42u)
+    t.assertEq(out[0u], 4u)
+    t.assertEq(out[1u], 1u)
+    t.assertEq(__str.next_uint(digits, out[0u], digits.length, out), 0u)
+    t.assertEq(out[0u], 27u)
+    t.assertEq(out[1u], 0u)
+    t.assertEq(__str.next_uint(digits, out[0u], digits.length, out), 0u)
+    t.assertEq(out[0u], digits.length)
+    t.assertEq(out[1u], 0u)
+    let zero = "007".bytes()
+    t.assertEq(__str.next_uint(zero, 0u, 3u, out), 7u)
+    t.assertEq(out[1u], 1u)
+    let partial = __str.from_bytes("héllo".bytes(), 2u)
+    t.assertEq(partial, "h\u{FFFD}")
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("utf8Boundaries", "Trim, filter and truncate keep whole characters", utf8Boundaries)
+    let unit1 = new TestUnit("builtins", "Every string slot through its built-in method", builtins)
+    let unit2 = new TestUnit("byteHelpers", "Byte copies, searches, moves and number scans", byteHelpers)
+    let suite = new UnitSet("std.strings", "", [unit0, unit1, unit2])
+    return suite.run()
+}

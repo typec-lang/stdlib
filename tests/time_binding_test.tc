@@ -1,0 +1,152 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file time_binding_test.tc
+ * @brief Every native time slot: zones, conversions, gaps, folds, strict ISO text, day counts.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std._ffi.stdtime import time, TimezoneHandle
+
+fn zone(name: string) -> TimezoneHandle {
+    let z = time.time_tz_lookup(name)
+    if z == null { throw "no zone " + name }
+    return z
+}
+
+fn civil(y: int, mo: int, d: int, h: int, mi: int, s: int) -> string =
+    "" + y + "-" + mo + "-" + d + " " + h + ":" + mi + ":" + s
+
+fn zones(mut t: TestUnit) {
+    t.assertTrue(time.time_tz_valid("Europe/Berlin"))
+    t.assertTrue(time.time_tz_valid("UTC"))
+    t.assertFalse(time.time_tz_valid("Not/A_Zone"))
+    t.assertNull(time.time_tz_lookup("Not/A_Zone"))
+    t.assertNotNull(time.time_tz_lookup("Asia/Kolkata"))
+}
+
+fn toCivil(mut t: TestUnit) {
+    let (y0, m0, d0, h0, i0, s0) = time.time_unix_to_utc(0)
+    t.assertEq(civil(y0, m0, d0, h0, i0, s0), "1970-1-1 0:0:0")
+    let (y1, m1, d1, h1, i1, s1) = time.time_unix_to_utc(-1)
+    t.assertEq(civil(y1, m1, d1, h1, i1, s1), "1969-12-31 23:59:59")
+    let (y2, m2, d2, h2, i2, s2) = time.time_unix_to_utc(951782400)
+    t.assertEq(civil(y2, m2, d2, h2, i2, s2), "2000-2-29 0:0:0")
+    let (y3, m3, d3, h3, i3, s3) = time.time_unix_to_utc(-2203891200)
+    t.assertEq(civil(y3, m3, d3, h3, i3, s3), "1900-3-1 0:0:0")
+    let berlin = zone("Europe/Berlin")
+    let (by, bm, bd, bh, bi, bs, boff) = time.time_unix_to_local(1711846799, berlin)
+    t.assertEq(civil(by, bm, bd, bh, bi, bs), "2024-3-31 1:59:59")
+    t.assertEq(boff, 3600)
+    let (cy, cm, cd, ch, ci, cs, coff) = time.time_unix_to_local(1711846800, berlin)
+    t.assertEq(civil(cy, cm, cd, ch, ci, cs), "2024-3-31 3:0:0")
+    t.assertEq(coff, 7200)
+    let kolkata = zone("Asia/Kolkata")
+    let (ky, km, kd, kh, ki, ks, koff) = time.time_unix_to_local(-1, kolkata)
+    t.assertEq(civil(ky, km, kd, kh, ki, ks), "1970-1-1 5:29:59")
+    t.assertEq(koff, 19800)
+}
+
+fn fromCivil(mut t: TestUnit) {
+    let berlin = zone("Europe/Berlin")
+    let (before, e1) = time.time_local_to_unix(2024, 3, 31, 1, 59, 59, berlin)
+    t.assertEq(e1, 0)
+    t.assertEq(before, 1711846799)
+    let (gap, e2) = time.time_local_to_unix(2024, 3, 31, 2, 30, 0, berlin)
+    t.assertEq(e2, -3)
+    t.assertEq(gap, 1711848600)
+    let (after, e3) = time.time_local_to_unix(2024, 3, 31, 3, 0, 0, berlin)
+    t.assertEq(e3, 0)
+    t.assertEq(after, 1711846800)
+    let (lastSummer, e4) = time.time_local_to_unix(2024, 10, 27, 1, 59, 59, berlin)
+    t.assertEq(e4, 0)
+    t.assertEq(lastSummer, 1729987199)
+    let (fold, e5) = time.time_local_to_unix(2024, 10, 27, 2, 30, 0, berlin)
+    t.assertEq(e5, -2)
+    t.assertEq(fold, 1729989000)
+    let (foldStart, e6) = time.time_local_to_unix(2024, 10, 27, 2, 0, 0, berlin)
+    t.assertEq(e6, -2)
+    t.assertEq(foldStart, 1729987200)
+    let (winter, e7) = time.time_local_to_unix(2024, 10, 27, 3, 0, 0, berlin)
+    t.assertEq(e7, 0)
+    t.assertEq(winter, 1729994400)
+    let utc = zone("UTC")
+    let (epoch, e8) = time.time_local_to_unix(1970, 1, 1, 0, 0, 0, utc)
+    t.assertTrue(epoch == 0 && e8 == 0)
+    let (minusOne, e9) = time.time_local_to_unix(1969, 12, 31, 23, 59, 59, utc)
+    t.assertTrue(minusOne == -1 && e9 == 0)
+    let (kol, e10) = time.time_local_to_unix(2024, 1, 1, 5, 30, 0, zone("Asia/Kolkata"))
+    t.assertTrue(kol == 1704067200 && e10 == 0)
+    let (leap, e11) = time.time_local_to_unix(2024, 2, 29, 12, 0, 0, utc)
+    t.assertEq(e11, 0)
+    t.assertEq(leap, 1709208000)
+}
+
+fn invalidFields(mut t: TestUnit) {
+    let utc = zone("UTC")
+    let (_, a) = time.time_local_to_unix(2024, 2, 30, 0, 0, 0, utc)
+    let (_, b) = time.time_local_to_unix(2023, 2, 29, 0, 0, 0, utc)
+    let (_, c) = time.time_local_to_unix(2024, 13, 1, 0, 0, 0, utc)
+    let (_, d) = time.time_local_to_unix(2024, 0, 1, 0, 0, 0, utc)
+    let (_, e) = time.time_local_to_unix(2024, 1, 0, 0, 0, 0, utc)
+    let (_, f) = time.time_local_to_unix(2024, 1, 1, 24, 0, 0, utc)
+    let (_, g) = time.time_local_to_unix(2024, 1, 1, 0, 60, 0, utc)
+    let (_, h) = time.time_local_to_unix(2024, 1, 1, 0, 0, 60, utc)
+    let (_, i) = time.time_local_to_unix(2024, 1, 1, -1, 0, 0, utc)
+    let (_, j) = time.time_local_to_unix(1900, 2, 29, 0, 0, 0, utc)
+    foreach _, code in [a, b, c, d, e, f, g, h, i, j] { t.assertEq(code, -4) }
+    let (_, k) = time.time_local_to_unix(2000, 2, 29, 0, 0, 0, utc)
+    t.assertEq(k, 0)
+}
+
+fn iso(mut t: TestUnit) {
+    let (z, zoff, zok) = time.time_parse_iso8601("2024-01-01T00:00:00Z")
+    t.assertTrue(z == 1704067200 && zoff == 0 && zok == 1)
+    let (k, koff, kok) = time.time_parse_iso8601("2024-01-01T05:30:00+05:30")
+    t.assertTrue(k == 1704067200 && koff == 19800 && kok == 1)
+    let (w, woff, wok) = time.time_parse_iso8601("2024-01-01T00:00:00-05:00")
+    t.assertTrue(w == 1704085200 && woff == -18000 && wok == 1)
+    let (l, _, lok) = time.time_parse_iso8601("2024-01-01t00:00:00z")
+    t.assertTrue(l == 1704067200 && lok == 1)
+    let (n, _, nok) = time.time_parse_iso8601("1969-12-31T23:59:59-00:00")
+    t.assertTrue(n == -1 && nok == 1)
+    let (_, _, leap) = time.time_parse_iso8601("2024-02-29T23:59:59Z")
+    t.assertEq(leap, 1)
+    let bad = [
+        "2024-02-30T00:00:00Z", "2023-02-29T00:00:00Z", "2024-13-01T00:00:00Z",
+        "2024-01-01T24:00:00Z", "2024-01-01T23:60:00Z", "2024-01-01T23:59:60Z",
+        "2024-01-01T00:00:00+99:99", "2024-01-01T00:00:00+24:00", "2024-01-01T00:00:00+05:60",
+        "2024-01-01T00:00:00+0530", "2024-1-1T00:00:00Z", "2024-01-01 00:00:00Z",
+        "2024-01-01T00:00:00 +00:00", "2024-01-01T00:00:00.5Z", "2024-01-01T00:00:00",
+        "2024-01-01T00:00:00+00:00x", "", "yesterday"
+    ]
+    foreach _, s in bad {
+        let (ts, off, ok) = time.time_parse_iso8601(s)
+        t.assertTrue(ts == 0 && off == 0 && ok == 0)
+    }
+}
+
+fn days(mut t: TestUnit) {
+    t.assertEq(time.time_diff_days(0, 259200), 3)
+    t.assertEq(time.time_diff_days(259200, 0), -3)
+    t.assertEq(time.time_diff_days(0, 86399), 0)
+    t.assertEq(time.time_diff_days(0, -86399), 0)
+    t.assertEq(time.time_diff_days(0, -86400), -1)
+    t.assertEq(time.time_diff_days(0, -90000), -1)
+    t.assertEq(time.time_diff_days(-1, 86399), 1)
+    t.assertEq(time.time_diff_days(-86401, -1), 1)
+    t.assertEq(time.time_diff_days(1729987200, 1729994400), 0)
+    t.assertEq(time.time_diff_days(-9000000000000000000, 9000000000000000000), 208333333333333)
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("zones", "Zone lookup and validity", zones)
+    let unit1 = new TestUnit("toCivil", "UTC and local civil time, negative seconds, a half-hour zone", toCivil)
+    let unit2 = new TestUnit("fromCivil", "Berlin's 2024 gap and fold, the times around them, UTC and Kolkata", fromCivil)
+    let unit3 = new TestUnit("invalidFields", "Every invalid field is -4", invalidFields)
+    let unit4 = new TestUnit("iso", "The strict whole-second grammar", iso)
+    let unit5 = new TestUnit("days", "Signed, truncated day differences", days)
+    let suite = new UnitSet("std._ffi.stdtime", "", [unit0, unit1, unit2, unit3, unit4, unit5])
+    return suite.run()
+}

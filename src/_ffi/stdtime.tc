@@ -15,13 +15,15 @@
  * Timezone handles are GC-traced opaque<ptr> values wrapping timelib_tzinfo*.
  * The C finalizer calls timelib_tzinfo_dtor on collection.
  *
- * All wall-clock instants are Unix timestamps in **seconds** (not nanoseconds).
- * The public `std.time` layer converts to/from `Instant.nanos`.
+ * All wall-clock instants are Unix timestamps in **seconds** (not nanoseconds), negative
+ * before 1970. Offsets are seconds east of UTC (Berlin in winter is 3600). The calendar is
+ * the proleptic Gregorian one. The public `std.time` layer converts to/from `Instant.nanos`.
  *
  * Return conventions:
- *   - Nullable opaque: null on lookup/parse failure
+ *   - Nullable opaque: null on lookup failure
  *   - Tuple returns: multiple output registers (see per-function docs)
- *   - errno slot in time_local_to_unix: 0 = ok, -1 = bad handle, -2 = DST fold
+ *   - errno slot in time_local_to_unix: 0 = ok, -1 = bad handle, -2 = repeated local time
+ *     (fold), -3 = skipped local time (gap), -4 = invalid field
  */
 type TimezoneHandle = opaque<ptr>
 
@@ -51,7 +53,8 @@ extern time from "stdtime" = {
     /**
      * @brief Convert a Unix timestamp to local civil time in `tz`.
      *
-     * @details offset_secs is the UTC offset for this instant (may include DST).
+     * @details offset_secs is the UTC offset for this instant, in seconds east, including
+     * daylight saving. A null handle gives 1970-01-01 00:00:00 with offset 0.
      *
      * @param ts Unix seconds since epoch (UTC).
      * @param tz Timezone handle from time_tz_lookup.
@@ -77,22 +80,37 @@ extern time from "stdtime" = {
      * @param min The minute.
      * @param s The second within the minute.
      * @param tz Timezone handle.
-     * @return (ts, errno). errno: 0 = ok, -1 = bad handle, -2 = ambiguous DST fold.
+     * @details Fields are checked before any conversion: month 1-12, a day that exists in
+     * that month, hour 0-23, minute and second 0-59, year within ±1,000,000. Nothing is
+     * normalized, so February 30 or 24:00 is refused rather than moved to the next day.
+     *
+     * @return (ts, errno). errno 0: ts is the one instant. -1: null handle, ts 0. -2: the
+     *         local time occurs twice (clocks set back); ts is the earlier instant. -3: the
+     *         local time does not occur (clocks set forward); ts reads the fields with the
+     *         offset in force before the change, so it shows a later local time. -4: an
+     *         invalid field, ts 0.
      */
     fn time_local_to_unix(y: int, m: int, d: int, h: int, min: int, s: int, tz: TimezoneHandle) -> (int, int)
 
     /**
-     * @brief Parse an ISO-8601 datetime string (format "Y-m-dTH:i:sP").
+     * @brief Parse an ISO 8601 / RFC 3339 timestamp with whole seconds.
      *
-     * @details ts is Unix seconds; offset_secs is the parsed UTC offset in seconds.
+     * @details Exactly `YYYY-MM-DDTHH:MM:SS` followed by `Z` or `+HH:MM`/`-HH:MM`, 20 or 25
+     * characters (`T` and `Z` in either case). Every field is checked, offset hours 0-23 and
+     * minutes 0-59. Fractional seconds, basic offsets such as `+0530`, unpadded fields,
+     * spaces and leap seconds (`:60`) are refused. The text is read by length, so U+0000
+     * makes it invalid rather than failing the process.
      *
      * @param str The timestamp text.
-     * @return (ts, offset_secs, ok). ok = 1 on success, 0 on parse error.
+     * @return (ts, offset_secs, ok). ok = 1 on success; on failure all three are 0.
      */
     fn time_parse_iso8601(str: string) -> (int, int, int)
 
     /**
      * @brief Whole days between two Unix timestamps (sign: positive if ts2 > ts1).
+     *
+     * @details `(ts2 - ts1) / 86400` truncated toward zero, so 23 hours is 0 and minus 25
+     * hours is -1. UTC days: a daylight-saving change in some zone does not matter.
      *
      * @param ts1 The first Unix timestamp.
      * @param ts2 The second Unix timestamp.

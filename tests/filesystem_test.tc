@@ -9,7 +9,7 @@
 from std.testing.test import TestUnit, UnitSet
 from std.fs.path import path
 from std.fs.fs import Reader, Writer, fs, open, readText, writeText, appendText, appendBytes, readBytes, writeBytes, EXCL, RDONLY, WRONLY, RDWR, CREATE, TRUNCATE, APPEND, DEFAULT_MODE, SEEK_SET, SEEK_CUR, SEEK_END
-from std.common import unwrap, isDone, isFailed, isErr, expectDone, Result
+from std.common import unwrap, isDone, isFailed, isErr, expectDone, Result, Status
 from std._ffi.stdfs import fs as fsFFI
 from std.sys import sys
 
@@ -31,8 +31,13 @@ fn paths(mut t: TestUnit) {
 fn files(mut t: TestUnit) {
     let root = ".typec-stdlib-test-" + sys.pid()
     expectDone(fs.mkdir(root))
+    let empty = fs.mkdirAll("")
+    t.assertTrue(empty is Status.Failed && empty.error == -22)
+    t.assertFalse(fs.isDir(""))
+    t.assertEq(unwrap(fs.listDir(root)).length, 0u)
+    t.assertTrue(isDone(fs.mkdirAll("/")))
     let dir = root + "/nested/data"
-    expectDone(fs.mkdirAll(dir))
+    expectDone(fs.mkdirAll(root + "//nested///data/"))
     t.assertTrue(isDone(fs.mkdirAll(dir)))
     t.assertTrue(fs.isDir(dir))
     let name = dir + "/sample"

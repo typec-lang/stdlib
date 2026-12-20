@@ -535,14 +535,14 @@ namespace fs {
     /**
      * @brief Create a directory and all missing parents (like `mkdir -p`).
      *
-     * @details Each path segment is created in turn; an already-existing segment is not
-     * an error. Status.Done() on success.
+     * @details Existing directories and the root succeed. Repeated slashes are ignored.
      *
      * @param path The filesystem path.
-     * @return `Done()` on success or `Failed` with the error code.
+     * @return `Done()` on success, `Failed(-22)` for an empty path or the filesystem error.
      */
     fn mkdirAll(path: string) -> Status<int> {
-        let absolute = path.length() > 0u && path.substring(0u, 1u) == "/"
+        if path.isEmpty() { return Status.Failed(-22) }
+        let absolute = path.startsWith("/")
         let raw = path.split("/")
         let segs: string[] = []
         foreach seg in raw {

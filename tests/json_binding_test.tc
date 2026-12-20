@@ -1,0 +1,154 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file json_binding_test.tc
+ * @brief Every native JSON slot, nested traversal through both cursors, and error offsets.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std._ffi.json import stdjson, JsonHandle
+from std.json import parse, ParseResult
+
+fn handle(text: string) -> JsonHandle {
+    let doc = stdjson.parse(text)
+    if doc == null { throw "parse returned no handle" }
+    return doc
+}
+
+fn slots(mut t: TestUnit) {
+    let doc = handle("{\"a\":[1,{\"b\":false},[],{}],\"n\":0,\"neg\":-3,\"r\":1.5,\"s\":\"é\",\"z\":null}")
+    t.assertTrue(stdjson.parse_ok(doc))
+    t.assertNull(stdjson.parse_error_msg(doc))
+    let (pos, failed) = stdjson.parse_error_pos(doc)
+    t.assertFalse(failed)
+    t.assertEq(pos, 0u)
+    let (root, rootOk) = stdjson.root(doc)
+    t.assertTrue(rootOk)
+    t.assertEq(root, 0u)
+    t.assertEq(stdjson.kind(doc, root), 7)
+    t.assertEq(stdjson.kind(doc, 999999u), -1)
+    let (n, nOk) = stdjson.obj_get(doc, root, "n")
+    t.assertTrue(nOk)
+    t.assertEq(stdjson.kind(doc, n), 2)
+    let (zero, zeroOk) = stdjson.as_uint(doc, n)
+    t.assertTrue(zeroOk)
+    t.assertEq(zero, 0u)
+    let (neg, _) = stdjson.obj_get(doc, root, "neg")
+    t.assertEq(stdjson.kind(doc, neg), 3)
+    let (negVal, negOk) = stdjson.as_sint(doc, neg)
+    t.assertTrue(negOk && negVal == -3)
+    let (_, wrongKind) = stdjson.as_uint(doc, neg)
+    t.assertFalse(wrongKind)
+    let (r, _) = stdjson.obj_get(doc, root, "r")
+    t.assertEq(stdjson.kind(doc, r), 4)
+    let (real, realOk) = stdjson.as_real(doc, r)
+    t.assertTrue(realOk && real == 1.5)
+    let (s, _) = stdjson.obj_get(doc, root, "s")
+    t.assertEq(stdjson.kind(doc, s), 5)
+    t.assertEq(stdjson.as_string(doc, s) ?? "", "é")
+    t.assertNull(stdjson.as_string(doc, n))
+    let (z, _) = stdjson.obj_get(doc, root, "z")
+    t.assertEq(stdjson.kind(doc, z), 0)
+    let (_, missing) = stdjson.obj_get(doc, root, "absent")
+    t.assertFalse(missing)
+    let (a, _) = stdjson.obj_get(doc, root, "a")
+    t.assertEq(stdjson.kind(doc, a), 6)
+    let (size, sizeOk) = stdjson.node_size(doc, a)
+    t.assertTrue(sizeOk && size == 4)
+    let (_, negIndex) = stdjson.arr_get(doc, a, -1)
+    t.assertFalse(negIndex)
+    let (second, secondOk) = stdjson.arr_get(doc, a, 1)
+    t.assertTrue(secondOk)
+    let (b, _) = stdjson.obj_get(doc, second, "b")
+    let (falseVal, boolOk) = stdjson.as_bool(doc, b)
+    t.assertTrue(boolOk)
+    t.assertFalse(falseVal)
+    let (first, count, flat, iterOk) = stdjson.iter_begin(doc, a)
+    t.assertTrue(iterOk)
+    t.assertEq(count, 4u)
+    t.assertFalse(flat)
+    let kinds: int[] = []
+    let cursor = first
+    foreach _ in 0u, count {
+        let (v, next, ok) = stdjson.arr_iter_step(doc, cursor)
+        t.assertTrue(ok)
+        kinds.push(stdjson.kind(doc, v))
+        cursor = next
+    }
+    t.assertEq(kinds.length, 4u)
+    t.assertTrue(kinds[0u] == 2 && kinds[1u] == 7 && kinds[2u] == 6 && kinds[3u] == 7)
+    let (ofirst, ocount, _, oOk) = stdjson.iter_begin(doc, root)
+    t.assertTrue(oOk)
+    t.assertEq(ocount, 6u)
+    let keys: string[] = []
+    let oc = ofirst
+    foreach _ in 0u, ocount {
+        let (k, _, next, ok) = stdjson.obj_iter_step(doc, oc)
+        t.assertTrue(ok)
+        keys.push(k ?? "?")
+        oc = next
+    }
+    t.assertEq(",".join(keys), "a,n,neg,r,s,z")
+    let (_, _, _, scalarIter) = stdjson.iter_begin(doc, n)
+    t.assertFalse(scalarIter)
+    t.assertEq(stdjson.serialize(doc, second, false) ?? "", "{\"b\":false}")
+    t.assertTrue((stdjson.serialize(doc, second, true) ?? "").contains("\n"))
+    let flatDoc = handle("[1,2,3]")
+    let (_, _, isFlat, _) = stdjson.iter_begin(flatDoc, 0u)
+    t.assertTrue(isFlat)
+}
+
+fn errors(mut t: TestUnit) {
+    let bad = handle("{\"é\": tru}")
+    t.assertFalse(stdjson.parse_ok(bad))
+    t.assertNotNull(stdjson.parse_error_msg(bad))
+    let (pos, ok) = stdjson.parse_error_pos(bad)
+    t.assertTrue(ok)
+    t.assertEq(pos, 7u)
+    let (_, rootOk) = stdjson.root(bad)
+    t.assertFalse(rootOk)
+    t.assertEq(stdjson.kind(bad, 0u), -1)
+    let result = parse("[1, 2,")
+    let at = match result {
+        ParseResult.Err(e) => e.position,
+        _ => 999u
+    }
+    t.assertEq(at, 6u)
+}
+
+fn nested(mut t: TestUnit) {
+    let result = parse("[[1,[2,3]],{\"k\":[4]},[],{},5]")
+    let root = match result {
+        ParseResult.Ok(j) => j,
+        _ => throw "parse failed"
+    }
+    let seen: string[] = []
+    let values = root.values()!
+    let lastIndex = 0u
+    while values.hasNext() {
+        let (i, v) = values.next()
+        lastIndex = i
+        seen.push(v.toString() ?? "?")
+    }
+    t.assertEq(lastIndex, 4u)
+    t.assertEq("|".join(seen), "[1,[2,3]]|{\"k\":[4]}|[]|{}|5")
+    let obj = match parse("{\"a\":{\"x\":[1,2]},\"b\":[],\"c\":{}}") { ParseResult.Ok(j) => j, _ => throw "parse failed" }
+    let keys: string[] = []
+    let entries = obj.entries()!
+    while entries.hasNext() {
+        let (k, v) = entries.next()
+        keys.push(k + "=" + (v.toString() ?? "?"))
+    }
+    t.assertEq(";".join(keys), "a={\"x\":[1,2]};b=[];c={}")
+    let empty = match parse("[]") { ParseResult.Ok(j) => j, _ => throw "parse failed" }
+    t.assertFalse(empty.values()!.hasNext())
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("slots", "All 18 native calls with zero, false and wrong-kind payloads", slots)
+    let unit1 = new TestUnit("errors", "Failed parses and UTF-8 byte offsets", errors)
+    let unit2 = new TestUnit("nested", "Nested containers followed by siblings, and empty ones", nested)
+    let suite = new UnitSet("std.json.binding", "", [unit0, unit1, unit2])
+    return suite.run()
+}

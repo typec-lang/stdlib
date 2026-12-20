@@ -14,6 +14,13 @@ type JsonHandle = opaque<ptr>
 
 /**
  * @brief Native JSON parsing, navigation and serialization.
+ *
+ * @details A handle owns its parsed document; the collector frees it when the handle is
+ * unreachable. Nodes are addressed by index within one document, and an index or cursor
+ * is meaningful only with the handle it came from. The root is always index 0. Calls that
+ * return a tuple end with a success flag: the other slots are zero when it is false, so a
+ * zero, `false` or index 0 payload is valid only when the flag is true. std.json wraps
+ * all of this; other code should not use the binding directly.
  */
 extern stdjson from "stdjson" = {
     /**
@@ -44,7 +51,8 @@ extern stdjson from "stdjson" = {
      * @brief Locate a parse failure.
      *
      * @param doc The parsed document handle.
-     * @return The byte offset and a validity flag.
+     * @return The zero-based byte offset of the error in the UTF-8 text, and a flag that
+     *         is false for a successful parse.
      */
     fn parse_error_pos(doc: JsonHandle) -> (uint, bool)
 
@@ -52,7 +60,8 @@ extern stdjson from "stdjson" = {
      * @brief Locate the document root.
      *
      * @param doc The parsed document handle.
-     * @return The root index and a success flag.
+     * @return The root index, always 0, and a flag that is false for a failed parse or an
+     *         empty document.
      */
     fn root(doc: JsonHandle) -> (uint, bool)
 
@@ -61,7 +70,8 @@ extern stdjson from "stdjson" = {
      *
      * @param doc The parsed document handle.
      * @param idx The node index in the parsed document.
-     * @return The node's numeric type tag.
+     * @return The node's type tag: 0 null, 1 bool, 2 unsigned integer, 3 negative
+     *         integer, 4 real, 5 string, 6 array, 7 object, and -1 for an invalid index.
      */
     fn kind(doc: JsonHandle, idx: uint) -> int
 
@@ -125,7 +135,7 @@ extern stdjson from "stdjson" = {
      *
      * @param doc The parsed document handle.
      * @param idx The node index in the parsed document.
-     * @param index The zero-based position.
+     * @param index The zero-based position; a negative position fails.
      * @return The node index and a success flag.
      */
     fn arr_get(doc: JsonHandle, idx: uint, index: int) -> (uint, bool)
@@ -144,7 +154,9 @@ extern stdjson from "stdjson" = {
      *
      * @param doc The parsed document handle.
      * @param idx The node index in the parsed document.
-     * @return The initial cursor, item count, flat layout flag and success flag.
+     * @return The first cursor, the item count, whether the array is flat (all scalars,
+     *         so the next cursor is the current one plus one) and a success flag. The
+     *         count bounds how many steps a cursor may take.
      */
     fn iter_begin(doc: JsonHandle, idx: uint) -> (uint, uint, bool, bool)
 
@@ -153,7 +165,8 @@ extern stdjson from "stdjson" = {
      *
      * @param doc The parsed document handle.
      * @param cursor The current iterator position.
-     * @return The key, value index, next cursor and success flag.
+     * @return The key, the value index, the next cursor (skipping nested containers) and
+     *         a success flag.
      */
     fn obj_iter_step(doc: JsonHandle, cursor: uint) -> (string?, uint, uint, bool)
 
@@ -162,7 +175,8 @@ extern stdjson from "stdjson" = {
      *
      * @param doc The parsed document handle.
      * @param cursor The current iterator position.
-     * @return The value index, next cursor and success flag.
+     * @return The value index, the next cursor (skipping nested containers) and a success
+     *         flag. Needed for arrays that are not flat.
      */
     fn arr_iter_step(doc: JsonHandle, cursor: uint) -> (uint, uint, bool)
 

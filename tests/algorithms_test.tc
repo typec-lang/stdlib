@@ -9,13 +9,12 @@
 from std.testing.test import TestUnit, UnitSet
 from std.cmp import natural, reversed, byKey, thenBy, minOf, maxOf
 from std.sort import sort, sorted, sortBy, binarySearch, lowerBound, isSorted
-from std.iter import map, filter, reduce, forEach, any, all, find, count, flatten, flatMap, zip, take, drop, reverse, mapResult, mapOption, iterMap, iterFilter, collect, FilterIterator
-from std.common import Option, Result, isNone, isErr, unwrapOpt, unwrap
+from std.iter import map, filter, reduce, forEach, any, all, find, count, flatten, flatMap, zip, take, drop, reverse, iterMap, iterFilter, collect, FilterIterator
+from std.common import isNone, unwrapOpt
 from std.collections.list.arraylist import ArrayList
 
 fn twice(*x: int) -> int = x * 2
 fn even(x: int) -> bool = x % 2 == 0
-fn label(*x: int) -> string = "#" + x
 
 fn ordering(mut t: TestUnit) {
     let a = [3, 1, 2, 1]
@@ -77,14 +76,6 @@ fn transforms(mut t: TestUnit) {
     t.assertEq(drop(a, 4u).length, 0u)
     t.assertEq(reverse(a)[0u], 3)
     t.assertEq(a[0u], 1)
-    let some: Option<int> = Option.Some(1)
-    let none: Option<int> = Option.None()
-    let ok: Result<int, int> = Result.Ok(2)
-    let err: Result<int, int> = Result.Err(7)
-    t.assertEq(unwrapOpt(mapOption(some, label)), "#1")
-    t.assertTrue(isNone(mapOption(none, label)))
-    t.assertEq(unwrap(mapResult(ok, label)), "#2")
-    t.assertTrue(isErr(mapResult(err, label)))
 }
 
 fn lazyValues(mut t: TestUnit) {
@@ -106,7 +97,7 @@ fn lazyValues(mut t: TestUnit) {
 
 fn main() -> uint {
     let unit0 = new TestUnit("ordering", "Ordering and insertion boundaries", ordering)
-    let unit1 = new TestUnit("transforms", "Eager and optional values", transforms)
+    let unit1 = new TestUnit("transforms", "Eager array transforms", transforms)
     let unit2 = new TestUnit("lazyValues", "Lookahead and iterator composition", lazyValues)
     let suite = new UnitSet("std.algorithms", "", [unit0, unit1, unit2])
     return suite.run()

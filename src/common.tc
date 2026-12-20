@@ -21,6 +21,7 @@
  *
  * @tparam T The value type on success.
  * @tparam E The error type on failure.
+ * @see result.map
  * @see unwrapOr
  * @see okOr
  */
@@ -44,6 +45,7 @@ type Result<T, E> = variant {
  * For example, an empty string is still a value.
  *
  * @tparam T The type of the contained value.
+ * @see option.map
  * @see fromNullable
  * @see toNullable
  */
@@ -131,7 +133,7 @@ fn unwrap<T, E>(*r: Result<T, E>) -> T {
  * @tparam T The type of the contained value.
  * @tparam E The error type.
  * @param r The result to inspect.
- * @param fallback The default value to use on failure.
+ * @param fallback Evaluated even on success. Use @ref result.unwrapOrElse for a lazy default.
  * @return The value carried by `Ok`, or @p fallback on error.
  *
  * @code
@@ -216,7 +218,7 @@ fn unwrapOpt<T>(*o: Option<T>) -> T {
  *
  * @tparam T The type of the contained value.
  * @param o The option to inspect.
- * @param fallback The default value to use when empty.
+ * @param fallback Evaluated even for `Some`. Use @ref option.unwrapOrElse for a lazy default.
  * @return The value carried by `Some`, or @p fallback for `None`.
  *
  * @see unwrapOpt
@@ -250,6 +252,8 @@ fn fromNullable<T>(*x: T?) -> Option<T> {
  * @tparam T The type of the contained value.
  * @param o The option to inspect.
  * @return The contained value or `null` for `None`.
+ * @note With a nullable payload, both `Some(null)` and `None` become `null`.
+ * Use @ref option.map to transform a present null before converting.
  *
  * @see fromNullable
  */
@@ -315,7 +319,7 @@ fn statusError<E>(*s: Status<E>) -> Option<E> {
 }
 
 /**
- * @brief Recover from errors or chain operations that return @ref Result.
+ * @brief Transform values and errors or chain operations that return @ref Result.
  */
 namespace result {
     /**
@@ -372,6 +376,26 @@ namespace result {
     }
 
     /**
+     * @brief Transform a successful value while preserving the original error.
+     *
+     * @tparam T The original success type.
+     * @tparam U The transformed success type.
+     * @tparam E The error type.
+     * @param r The result to transform.
+     * @param transform Called once for `Ok` and skipped for `Err`.
+     * @return The transformed value in `Ok` or the original `Err`.
+     *
+     * @see result.mapErr
+     * @see result.andThen
+     */
+    fn map<T, U, E>(*r: Result<T, E>, transform: fn(*value: T) -> U) -> Result<U, E> {
+        return match r {
+            Result.Err(_) => r,
+            Result.Ok(value) => Result.Ok(transform(value))
+        }
+    }
+
+    /**
      * @brief Convert an error to another type while preserving success.
      *
      * @tparam T The success value type.
@@ -407,7 +431,7 @@ namespace result {
 }
 
 /**
- * @brief Combine optional lookups or supply a value or error on absence.
+ * @brief Transform present values, chain lookups or supply a fallback on absence.
  */
 namespace option {
     /**
@@ -474,6 +498,24 @@ namespace option {
         return match o {
             Option.Some(value) => value,
             Option.None() => fallback()
+        }
+    }
+
+    /**
+     * @brief Transform a present value while preserving absence.
+     *
+     * @tparam T The original value type.
+     * @tparam U The transformed value type.
+     * @param o The option to transform.
+     * @param transform Called once for `Some`, even for `Some(null)`, and skipped for `None`.
+     * @return The transformed value in `Some` or the original `None`.
+     *
+     * @see option.andThen
+     */
+    fn map<T, U>(*o: Option<T>, transform: fn(*value: T) -> U) -> Option<U> {
+        return match o {
+            Option.None() => o,
+            Option.Some(value) => Option.Some(transform(value))
         }
     }
 

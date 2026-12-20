@@ -7,7 +7,7 @@
  * @brief Array transformations, reductions and lazy iterators.
  */
 
-from std.common import Result, Option
+from std.common import Option
 from std.core import Iterator
 
 /**
@@ -277,43 +277,6 @@ fn reverse<T>(*arr: T[]) -> new T[] {
         out.push(arr[len - 1u - i])
     }
     return out
-}
-
-/**
- * @brief Transform a successful result.
- *
- * @tparam T The success value type.
- * @tparam U The transformed element type.
- * @tparam E The error type.
- * @param r The result to transform.
- * @param f The operation to apply.
- * @return The mapped value in `Ok` or the original error.
- *
- * @see mapOption
- */
-fn mapResult<T, U, E>(*r: Result<T, E>, f: fn(*v: T) -> U) -> Result<U, E> {
-    return match r {
-        Result.Err(_) => r,
-        Result.Ok(value) => Result.Ok(f(value))
-    }
-}
-
-/**
- * @brief Transform a present value.
- *
- * @tparam T The contained value type.
- * @tparam U The transformed element type.
- * @param o The option to transform.
- * @param f The operation to apply.
- * @return The mapped value in `Some` or `None()`.
- *
- * @see mapResult
- */
-fn mapOption<T, U>(*o: Option<T>, f: fn(*v: T) -> U) -> Option<U> {
-    return match o {
-        Option.None() => o,
-        Option.Some(value) => Option.Some(f(value))
-    }
 }
 
 /**

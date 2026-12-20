@@ -97,6 +97,58 @@ fn checkCommon(mut t: TestUnit) {
     t.assertTrue(bMessage == "missing port")
 }
 
+fn mapping(mut t: TestUnit) {
+    let format = fn(*value: int) -> string = "#" + value
+    let skipped = fn(*value: int) -> string { throw "unexpected value transform" }
+    let some: Option<int> = Option.Some(1)
+    let none: Option<int> = Option.None()
+    let ok: Result<int, int[]> = Result.Ok(2)
+    let detail = [7]
+    let err: Result<int, int[]> = Result.Err(detail)
+
+    t.assertEq(unwrapOpt(option.map(some, format)), "#1")
+    t.assertTrue(isNone(option.map(none, skipped)))
+    t.assertEq(unwrap(result.map(ok, format)), "#2")
+    match result.map(err, skipped) {
+        Result.Ok(_) { t.fail("map lost an error") }
+        Result.Err(original) { t.assertTrue(original == detail) }
+    }
+
+    let present: Option<int?> = Option.Some(null)
+    let missing: Option<int?> = Option.None()
+    let absent = fn(*value: int?) -> bool = value == null
+    t.assertTrue(unwrapOpt(option.map(present, absent)))
+    t.assertTrue(isNone(option.map(missing, absent)))
+}
+
+fn requireValue(which: uint) {
+    if which == 0u {
+        let err: Result<int, int> = Result.Err(7)
+        unwrap(result.map(err, describe))
+    } else if which == 1u {
+        let none: Option<int> = Option.None()
+        unwrapOpt(option.map(none, describe))
+    } else {
+        let failed: Status<int> = Status.Failed(7)
+        expectDone(failed)
+    }
+}
+
+fn failures(mut t: TestUnit) {
+    let messages = [
+        "called unwrap on a Result.Err value",
+        "called unwrapOpt on an Option.None value",
+        "called expectDone on a Status.Failed value"
+    ]
+    foreach i, expected in messages {
+        let task = spawn requireValue(i)
+        let (_, _) = task.await()
+        let (code, message) = task.getError()
+        t.assertNeq(code, 0u)
+        t.assertTrue(message == expected)
+    }
+}
+
 fn conversions(mut t: TestUnit) {
     let ok: Result<int, int> = Result.Ok(7)
     let err: Result<int, int> = Result.Err(2)
@@ -123,6 +175,8 @@ fn conversions(mut t: TestUnit) {
 fn main() -> uint {
     let unit = new TestUnit("namespaces", "Result and Option helpers", checkCommon)
     let basics = new TestUnit("conversions", "Status and nullable values", conversions)
-    let suite = new UnitSet("std.common", "", [unit, basics])
+    let maps = new TestUnit("mapping", "Result and Option value transforms", mapping)
+    let errors = new TestUnit("failures", "Missing values and failed status", failures)
+    let suite = new UnitSet("std.common", "", [unit, maps, basics, errors])
     return suite.run()
 }

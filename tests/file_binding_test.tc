@@ -1,0 +1,101 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file file_binding_test.tc
+ * @brief Every native file slot: offsets, clamping, EOF, empty writes and error codes.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std._ffi.stdfile import file
+from std.sys import sys
+from std.fs.fs import fs
+from std.common import isFailed
+
+let const WRONLY = 0x01
+let const RDWR = 0x02
+let const CREATE = 0x10
+let const TRUNCATE = 0x20
+let const APPEND = 0x40
+let const EXCL = 0x80
+
+fn scratch(tag: string) -> string = sys.tempDir() + "/typec-file-binding-" + sys.pid() + "-" + tag
+
+fn transfers(mut t: TestUnit) {
+    let p = scratch("t")
+    let fd = file.file_open(p, RDWR | CREATE | TRUNCATE, 420)
+    t.assertTrue(fd >= 0)
+    let data = "hello".bytes()
+    t.assertEq(file.file_write(fd, data, 5u, 0u), 5)
+    t.assertEq(file.file_write(fd, data, 99u, 10u), 5)
+    t.assertEq(file.file_write(fd, data, 0u, 3u), 0)
+    let (size, e) = file.file_stat(fd)
+    t.assertTrue(size == 15u && e == 0)
+    t.assertEq(file.file_fsync(fd), 0)
+    let whole: byte[] = []
+    whole.resize(15u, 7 as byte)
+    t.assertEq(file.file_read(fd, whole, 15u, 0u), 15)
+    t.assertEq(whole[0u], 0x68 as byte)
+    t.assertEq(whole[5u], 0 as byte)
+    t.assertEq(whole[9u], 0 as byte)
+    t.assertEq(whole[14u], 0x6F as byte)
+    let small: byte[] = []
+    small.resize(4u, 0 as byte)
+    t.assertEq(file.file_read(fd, small, 100u, 11u), 4)
+    t.assertEq(small[0u], 0x65 as byte)
+    t.assertEq(file.file_read(fd, small, 4u, 13u), 2)
+    t.assertEq(file.file_read(fd, small, 4u, 15u), 0)
+    t.assertEq(file.file_read(fd, small, 4u, 1000u), 0)
+    t.assertEq(file.file_read(fd, small, 0u, 0u), 0)
+    t.assertEq(file.file_close(fd), 0)
+    t.assertEq(file.file_close(fd), -9)
+    if isFailed(fs.remove(p)) { t.fail("cannot remove " + p) }
+}
+
+fn errors(mut t: TestUnit) {
+    let p = scratch("e")
+    t.assertEq(file.file_open(p, 0x00, 0), -2)
+    let fd = file.file_open(p, WRONLY | CREATE | EXCL, 420)
+    t.assertTrue(fd >= 0)
+    t.assertEq(file.file_open(p, WRONLY | CREATE | EXCL, 420), -17)
+    t.assertEq(file.file_close(fd), 0)
+    let ro = file.file_open(p, 0x00, 0)
+    t.assertTrue(ro >= 0)
+    t.assertEq(file.file_write(ro, "x".bytes(), 1u, 0u), -9)
+    t.assertEq(file.file_close(ro), 0)
+    let buf: byte[] = []
+    buf.resize(2u, 0 as byte)
+    t.assertEq(file.file_read(ro, buf, 2u, 0u), -9)
+    t.assertEq(file.file_write(ro, buf, 2u, 0u), -9)
+    t.assertEq(file.file_fsync(ro), -9)
+    let (size, e) = file.file_stat(ro)
+    t.assertTrue(size == 0u && e == -9)
+    if isFailed(fs.remove(p)) { t.fail("cannot remove " + p) }
+}
+
+fn appending(mut t: TestUnit) {
+    let p = scratch("a")
+    let fd = file.file_open(p, WRONLY | CREATE | TRUNCATE, 420)
+    t.assertEq(file.file_write(fd, "abc".bytes(), 3u, 0u), 3)
+    t.assertEq(file.file_close(fd), 0)
+    let ap = file.file_open(p, WRONLY | APPEND, 0)
+    let (before, _) = file.file_stat(ap)
+    t.assertEq(file.file_write(ap, "de".bytes(), 2u, before), 2)
+    let (after, _) = file.file_stat(ap)
+    t.assertEq(after, 5u)
+    t.assertEq(file.file_write(ap, "Z".bytes(), 1u, 0u), 1)
+    let (last, _) = file.file_stat(ap)
+    let platform = sys.platform()
+    if platform == "darwin" { t.assertEq(last, 5u) }
+    if platform == "linux" { t.assertEq(last, 6u) }
+    t.assertEq(file.file_close(ap), 0)
+    if isFailed(fs.remove(p)) { t.fail("cannot remove " + p) }
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("transfers", "Offsets, gaps, clamping, short buffers, EOF and empty transfers", transfers)
+    let unit1 = new TestUnit("errors", "Missing files, exclusive create and closed or read-only descriptors", errors)
+    let unit2 = new TestUnit("appending", "Appending at the stat size, and the platform rule for APPEND offsets", appending)
+    let suite = new UnitSet("std._ffi.stdfile", "", [unit0, unit1, unit2])
+    return suite.run()
+}

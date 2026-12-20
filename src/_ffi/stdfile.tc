@@ -20,8 +20,14 @@
  *
  * Return conventions:
  *   - File descriptors: >= 0 on success, negative errno on error
- *   - Byte counts: > 0 on success, 0 = EOF, negative errno on error
+ *   - Byte counts: >= 0 on success (0 = EOF for a read, or an empty write), negative
+ *     errno on error
  *   - Status codes: 0 on success, negative errno on error
+ *
+ * Each read or write is one native request: it may move fewer bytes than asked, so a
+ * caller that needs the whole range calls again from offset + count. A closed or wrong
+ * descriptor gives -EBADF (-9), an existing file with EXCL gives -EEXIST (-17) and a
+ * missing one gives -ENOENT (-2). Descriptors are not inherited by child processes.
  */
 extern file from "stdfile" = {
 
@@ -29,7 +35,8 @@ extern file from "stdfile" = {
      * @brief Open a file.
      *
      * @param path File path.
-     * @param flags Portable open flags (TV_FILE_* constants, combine with |).
+     * @param flags Portable open flags (TV_FILE_* constants, combine with |). EXCL with
+     *        CREATE fails when the file exists.
      * @param mode Unix permission bits (e.g. 0o644), ignored on Windows.
      * @return The file descriptor, or negative errno on error.
      */
@@ -42,29 +49,34 @@ extern file from "stdfile" = {
      *
      * @param fd File descriptor.
      * @param buf Buffer to read into.
-     * @param len Maximum bytes to read (clamped to buf.length).
+     * @param len Maximum bytes to read, clamped to buf.length and to 4294967295.
      * @param offset Byte offset in the file to read from.
-     * @return Bytes read, 0 on EOF, or negative errno on error.
+     * @return Bytes read into the start of @p buf (possibly fewer than @p len), 0 at or past
+     *         the end of the file, or negative errno on error.
      */
     fn file_read(fd: int, mut buf: byte[], len: uint, offset: uint) -> int
 
     /**
      * @brief Write to a file at a specific offset (pwrite).
      *
-     * @details Does not advance any internal cursor — the offset is explicit.
+     * @details Does not advance any internal cursor — the offset is explicit. Writing past
+     * the end fills the gap with zero bytes. On a descriptor opened with APPEND the offset
+     * is platform-dependent: macOS writes at the offset, Linux appends regardless. Pass the
+     * current size from file_stat to append on every platform.
      *
      * @param fd File descriptor.
      * @param buf Buffer to write from.
-     * @param len Bytes to write (clamped to buf.length).
+     * @param len Bytes to write from the start of @p buf, clamped to buf.length and to
+     *        4294967295; 0 writes nothing and returns 0.
      * @param offset Byte offset in the file to write at.
-     * @return Bytes written, or negative errno on error.
+     * @return Bytes written (possibly fewer than @p len), or negative errno on error.
      */
     fn file_write(fd: int, buf: byte[], len: uint, offset: uint) -> int
 
     /**
      * @brief Close a file descriptor.
      *
-     * @param fd File descriptor.
+     * @param fd File descriptor. Closing it twice gives -EBADF the second time.
      * @return 0 on success, negative errno on error.
      */
     fn file_close(fd: int) -> int

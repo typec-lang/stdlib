@@ -181,6 +181,94 @@ fn zeroCodeCrash(mut t: TestUnit) {
     t.assertEq(countOf(normal), 1u)
 }
 
+fn failAtGate(gate: channel<int>) -> void {
+    let (_, st) = gate.recv()
+    if st == ChannelStatus.Ok { throw "gated failure" }
+}
+
+type RestartEvent = struct { name: string, running: string }
+
+fn restartOrder(mut t: TestUnit, strategy: RestartStrategy, *failures: uint[],
+                expected: string, survivors: string, temporaryB: bool = false, budget: uint = 8u) {
+    let names = ["A", "B", "C", "D"]
+    let gates: channel<int>[] = []
+    let old: process<void>[] = []
+    foreach _ in names {
+        let gate = channel<int>(1u)
+        gates.push(gate)
+        old.push(spawn failAtGate(gate))
+    }
+    let starts = channel<RestartEvent>(16u)
+    let stopped = channel<uint>(16u)
+    let ctrl = channel<uint>(1u)
+    let hold = channel<int>()
+    let specs: ChildSpec[] = []
+    foreach slot, name in names {
+        let first = channel<int>(1u)
+        let policy = if temporaryB && slot == 1u => RestartPolicy.Temporary else RestartPolicy.Permanent
+        let child: ChildSpec = {name: name, policy: policy, start: fn() -> process<void> {
+            if first.trySend(1) == ChannelStatus.Ok {
+                // A, B and C are registered. Queue the exits before D returns.
+                if slot == 3u {
+                    foreach i in failures {
+                        gates[i].send(1)
+                        if !ends(old[i]) { throw "child did not exit" }
+                    }
+                }
+                return old[slot]
+            }
+            let running = ""
+            foreach i, p in old {
+                let (_, st) = p.tryAwait()
+                if st == ProcessStatus.Running { running = running + names[i] }
+            }
+            starts.send({name: name, running: running})
+            // Shutdown is handled after all replacements have started.
+            let _ = ctrl.trySend(1u)
+            let replacement = spawn parked(hold)
+            let _ = replacement.notify(stopped)
+            return replacement
+        }}
+        specs.push(child)
+    }
+    let loop = spawn superviseLoop(specs, strategy, budget, 60u, ctrl)
+    if !ends(loop) {
+        loop.kill(0u)
+        t.fail("supervisor did not shut down")
+    }
+    let (_, st) = loop.tryAwait()
+    t.assertTrue(st == ProcessStatus.Ok)
+    let sequence = ""
+    while true {
+        let (event, status) = starts.tryRecv()
+        if status != ChannelStatus.Ok { break }
+        sequence = sequence + event.name
+        t.assertEq(event.running, survivors)
+    }
+    t.assertEq(sequence, expected)
+    let count = sequence.length()
+    let ended = timeout(fromSecs(5u), fn() -> int {
+        let (_, _) = process.awaitAll(old)
+        foreach _ in 0u, count { let (_, _) = stopped.recv() }
+        return 1
+    })
+    t.assertFalse(isNone(ended))
+    hold.close()
+    foreach gate in gates { gate.close() }
+}
+
+fn overlappingExits(mut t: TestUnit) {
+    restartOrder(t, RestartStrategy.RestForOne, [2u], "CD", "AB")
+    restartOrder(t, RestartStrategy.RestForOne, [2u, 0u], "ABCD", "")
+    restartOrder(t, RestartStrategy.RestForOne, [0u, 2u], "ABCD", "")
+    restartOrder(t, RestartStrategy.RestForOne, [2u, 1u, 0u], "ABCD", "")
+    restartOrder(t, RestartStrategy.RestForOne, [2u, 0u], "ACD", "", true)
+    restartOrder(t, RestartStrategy.RestForOne, [2u, 1u], "CD", "A", true)
+    restartOrder(t, RestartStrategy.RestForOne, [2u, 0u], "", "", false, 1u)
+    restartOrder(t, RestartStrategy.OneForOne, [2u], "C", "ABD")
+    restartOrder(t, RestartStrategy.OneForAll, [2u], "ABCD", "")
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("shutdown", "Shutdown requests are idempotent", shutdown)
     let unit1 = new TestUnit("budget", "Stop after exhausting the restart budget", budget)
@@ -190,5 +278,6 @@ fn main() -> uint {
     let unit5 = new TestUnit("concurrentExits", "Two children failing together under OneForAll", concurrentExits)
     let unit6 = new TestUnit("zeroCodeCrash", "Transient restarts a zero-code crash, not a normal return; repeated start and shutdown", zeroCodeCrash)
     let suite = new UnitSet("std.supervisor", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6])
+    suite.addUnit(new TestUnit("overlappingExits", "Restart order and live siblings during overlapping exits", overlappingExits))
     return suite.run()
 }

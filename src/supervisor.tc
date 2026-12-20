@@ -28,7 +28,7 @@ type RestartStrategy = enum {
     OneForAll,
 
     /**
-     * @brief Restart the crashed child and those started after it.
+     * @brief Restart the failed child and those declared after it, in declaration order.
      */
     RestForOne
 }
@@ -167,47 +167,59 @@ local fn stopAll(mut state: ChildState, exitChan: channel<uint>) -> void {
     foreach i in 0u, state.alive.length { state.alive[i] = false }
 }
 
+local fn childEnded(mut state: ChildState, slot: uint) -> void {
+    // Exit notifications can arrive before the corresponding handles are complete.
+    let (_, _) = state.handles[slot].await()
+    state.alive[slot] = false
+}
+
+local fn stopRange(state: ChildState, first: uint, limit: uint) -> uint {
+    let pending = 0u
+    foreach slot in first, limit {
+        if state.alive[slot] {
+            state.handles[slot].kill(1u)
+            pending += 1u
+        }
+    }
+    return pending
+}
+
+local fn nextRestartExit(exitChan: channel<uint>, pending: uint) -> (uint, ChannelStatus) {
+    if pending == 0u { return exitChan.tryRecv() }
+    return exitChan.recv()
+}
+
 local fn restartSet(
     mut state: ChildState,
-    mut targets: uint[],
+    strategy: RestartStrategy,
+    failed: uint,
     maxRestarts: uint,
     withinSecs: uint,
     exitChan: channel<uint>
 ) -> bool {
-    let pending: uint[] = []
-    foreach _, slot in targets {
-        if state.alive[slot] {
-            state.handles[slot].kill(1u)
-            pending.push(state.pids[slot])
-        }
-    }
-    while pending.length > 0u {
-        let (v, st) = exitChan.recv()
+    let first = if strategy == RestartStrategy.OneForAll => 0u else failed
+    let limit = if strategy == RestartStrategy.OneForOne => failed + 1u else state.specs.length
+    let pending = stopRange(state, first, limit)
+    // An earlier exit can widen a RestForOne restart even if no sibling was running.
+    while pending > 0u || (strategy == RestartStrategy.RestForOne && first > 0u) {
+        let (v, st) = nextRestartExit(exitChan, pending)
         if st != ChannelStatus.Ok { break }
-        let e: Exit = exitOf(v)
-        match indexIn(pending, e.pid) {
-            Option.Some(at) {
-                let _ = pending.remove(at)
-                match indexIn(state.pids, e.pid) {
-                    Option.Some(slot) { state.alive[slot] = false }
-                    Option.None() { }
+        let e = exitOf(v)
+        match slotForPid(state, e.pid) {
+            Option.Some(slot) {
+                childEnded(state, slot)
+                if slot >= first {
+                    pending -= 1u
+                } else if shouldRestart(state.specs[slot].policy, e.crashed) {
+                    if !withinRestartBudget(state, maxRestarts, withinSecs) { return false }
+                    pending += stopRange(state, slot, first)
+                    first = slot
                 }
             }
-            Option.None() {
-                match slotForPid(state, e.pid) {
-                    Option.Some(slot) {
-                        state.alive[slot] = false
-                        if shouldRestart(state.specs[slot].policy, e.crashed) {
-                            if !withinRestartBudget(state, maxRestarts, withinSecs) { return false }
-                            if indexIn(targets, slot) is Option.None { targets.push(slot) }
-                        }
-                    }
-                    Option.None() { }
-                }
-            }
+            Option.None() { }
         }
     }
-    foreach _, slot in targets {
+    foreach slot in first, limit {
         if state.specs[slot].policy != RestartPolicy.Temporary {
             respawnSlot(state, slot, exitChan)
         }
@@ -215,26 +227,16 @@ local fn restartSet(
     return true
 }
 
-local fn strategyTargets(state: ChildState, strategy: RestartStrategy, crashed: uint) -> uint[] {
-    let n: uint = state.specs.length
-    let targets: uint[] = []
-    match strategy {
-        RestartStrategy.OneForOne { targets.push(crashed) }
-        RestartStrategy.OneForAll { foreach i in 0u, n { targets.push(i) } }
-        RestartStrategy.RestForOne { foreach i in crashed, n { targets.push(i) } }
-    }
-    return targets
-}
-
 /**
  * @brief Monitor exits and apply the restart strategy until shutdown.
  *
- * @details Starts every child in order. When a child exits and its policy asks for a restart,
- * the restart counts against the budget; the strategy then stops the other affected children
- * that are still running and starts the affected ones again, except Temporary children,
- * which are stopped but never restarted. An exit that arrives during a restart is handled by
- * its own policy. When the budget is spent, or on shutdown, every running child is stopped
- * in reverse start order and the loop waits for each to end before returning.
+ * @details Starts each child in declaration order. An exit that calls for a restart
+ * counts against the budget. With RestForOne, if an earlier child also needs a restart
+ * while siblings are stopping, the restart includes that child and all children after it.
+ * The loop waits for every affected child to stop, then starts each replacement once
+ * in declaration order. Temporary children stop without restarting. On shutdown or
+ * budget exhaustion, the loop stops all running children in reverse order and waits
+ * for them to end.
  *
  * @param specs The child process specifications.
  * @param strategy The restart strategy.
@@ -265,10 +267,10 @@ fn superviseLoop(
                 let e: Exit = exitOf(v)
                 match slotForPid(state, e.pid) {
                     Option.Some(i) {
-                        state.alive[i] = false
+                        childEnded(state, i)
                         if shouldRestart(state.specs[i].policy, e.crashed) {
                             let ok = withinRestartBudget(state, maxRestarts, withinSecs) &&
-                                     restartSet(state, strategyTargets(state, strategy, i), maxRestarts, withinSecs, exitChan)
+                                     restartSet(state, strategy, i, maxRestarts, withinSecs, exitChan)
                             if !ok {
                                 stopAll(state, exitChan)
                                 running = false

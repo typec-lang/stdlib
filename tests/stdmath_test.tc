@@ -1,0 +1,141 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file stdmath_test.tc
+ * @brief Every native math slot in both precisions, with exceptional values.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std._ffi.stdmath import MathAPI
+
+fn neg0d(x: f64) -> bool = x == 0.0 && MathAPI.copysignd(1.0, x) < 0.0
+fn neg0f(x: f32) -> bool = x == 0.0f && MathAPI.copysignf(1.0f, x) < 0.0f
+
+fn doubles(mut t: TestUnit) {
+    let eps = 1.0e-12
+    t.assertF64EqPre(MathAPI.absd(-2.5), 2.5, eps)
+    t.assertFalse(neg0d(MathAPI.absd(-0.0)))
+    t.assertF64EqPre(MathAPI.powd(2.0, 10.0), 1024.0, eps)
+    t.assertF64EqPre(MathAPI.sqrtd(2.0), 1.4142135623730951, eps)
+    t.assertTrue(MathAPI.isnand(MathAPI.sqrtd(-1.0)))
+    t.assertF64EqPre(MathAPI.expd(1.0), 2.718281828459045, eps)
+    t.assertF64EqPre(MathAPI.logd(2.718281828459045), 1.0, eps)
+    t.assertTrue(MathAPI.isinfd(MathAPI.logd(0.0)))
+    t.assertF64EqPre(MathAPI.log10d(1000.0), 3.0, eps)
+    t.assertF64EqPre(MathAPI.log2d(8.0), 3.0, eps)
+    t.assertF64EqPre(MathAPI.ceild(-1.5), -1.0, eps)
+    t.assertF64EqPre(MathAPI.floord(-1.5), -2.0, eps)
+    t.assertF64EqPre(MathAPI.roundd(2.5), 3.0, eps)
+    t.assertF64EqPre(MathAPI.roundd(-2.5), -3.0, eps)
+    t.assertF64EqPre(MathAPI.sind(1.5707963267948966), 1.0, eps)
+    t.assertF64EqPre(MathAPI.cosd(0.0), 1.0, eps)
+    t.assertF64EqPre(MathAPI.tand(0.7853981633974483), 1.0, eps)
+    t.assertF64EqPre(MathAPI.asind(1.0), 1.5707963267948966, eps)
+    t.assertTrue(MathAPI.isnand(MathAPI.asind(2.0)))
+    t.assertF64EqPre(MathAPI.acosd(1.0), 0.0, eps)
+    t.assertTrue(MathAPI.isnand(MathAPI.acosd(-2.0)))
+    t.assertF64EqPre(MathAPI.atand(1.0), 0.7853981633974483, eps)
+    t.assertF64EqPre(MathAPI.sinhd(0.0), 0.0, eps)
+    t.assertF64EqPre(MathAPI.coshd(0.0), 1.0, eps)
+    t.assertF64EqPre(MathAPI.tanhd(100.0), 1.0, eps)
+    t.assertF64EqPre(MathAPI.asinhd(MathAPI.sinhd(1.25)), 1.25, eps)
+    t.assertF64EqPre(MathAPI.acoshd(MathAPI.coshd(1.25)), 1.25, eps)
+    t.assertTrue(MathAPI.isnand(MathAPI.acoshd(0.5)))
+    t.assertF64EqPre(MathAPI.atanhd(MathAPI.tanhd(0.5)), 0.5, eps)
+    t.assertTrue(MathAPI.isinfd(MathAPI.atanhd(1.0)))
+    t.assertF64EqPre(MathAPI.hypotd(3.0, 4.0), 5.0, eps)
+    t.assertF64EqPre(MathAPI.hypotd(3.0e200, 4.0e200), 5.0e200, 1.0e188)
+    t.assertTrue(neg0d(MathAPI.copysignd(0.0, -1.0)))
+    t.assertF64EqPre(MathAPI.copysignd(3.0, -0.0), -3.0, eps)
+    t.assertTrue(MathAPI.isfinited(1.0))
+    t.assertFalse(MathAPI.isfinited(MathAPI.infd()))
+    t.assertFalse(MathAPI.isfinited(MathAPI.nand()))
+    t.assertF64EqPre(MathAPI.atan2d(1.0, 0.0), 1.5707963267948966, eps)
+    t.assertF64EqPre(MathAPI.atan2d(0.0, -1.0), 3.141592653589793, eps)
+    t.assertF64EqPre(MathAPI.fmodd(7.5, 2.0), 1.5, eps)
+    t.assertF64EqPre(MathAPI.fmodd(-7.5, 2.0), -1.5, eps)
+    t.assertF64EqPre(MathAPI.fmodd(7.5, -2.0), 1.5, eps)
+    t.assertTrue(MathAPI.isnand(MathAPI.fmodd(1.0, 0.0)))
+    let nan = MathAPI.nand()
+    t.assertEq(MathAPI.mind(nan, 2.0), 2.0)
+    t.assertEq(MathAPI.mind(2.0, nan), 2.0)
+    t.assertEq(MathAPI.maxd(nan, 2.0), 2.0)
+    t.assertEq(MathAPI.maxd(2.0, nan), 2.0)
+    t.assertTrue(MathAPI.isnand(MathAPI.mind(nan, nan)))
+    t.assertTrue(MathAPI.isnand(MathAPI.maxd(nan, nan)))
+    t.assertEq(MathAPI.mind(-1.0, 1.0), -1.0)
+    t.assertEq(MathAPI.maxd(-1.0, 1.0), 1.0)
+    t.assertTrue(MathAPI.isinfd(MathAPI.infd()))
+    t.assertTrue(MathAPI.infd() > 0.0)
+    t.assertFalse(MathAPI.isinfd(nan))
+}
+
+fn singles(mut t: TestUnit) {
+    let eps = 1.0e-5f
+    t.assertF32EqPre(MathAPI.absf(-2.5f), 2.5f, eps)
+    t.assertFalse(neg0f(MathAPI.absf(-0.0f)))
+    t.assertF32EqPre(MathAPI.powf(2.0f, 10.0f), 1024.0f, eps)
+    t.assertF32EqPre(MathAPI.sqrtf(2.0f), 1.4142135f, eps)
+    t.assertTrue(MathAPI.isnanf(MathAPI.sqrtf(-1.0f)))
+    t.assertF32EqPre(MathAPI.expf(1.0f), 2.7182817f, eps)
+    t.assertF32EqPre(MathAPI.logf(2.7182817f), 1.0f, eps)
+    t.assertF32EqPre(MathAPI.log10f(1000.0f), 3.0f, eps)
+    t.assertF32EqPre(MathAPI.log2f(8.0f), 3.0f, eps)
+    t.assertF32EqPre(MathAPI.ceilf(-1.5f), -1.0f, eps)
+    t.assertF32EqPre(MathAPI.floorf(-1.5f), -2.0f, eps)
+    t.assertF32EqPre(MathAPI.roundf(0.5f), 1.0f, eps)
+    t.assertF32EqPre(MathAPI.roundf(-0.5f), -1.0f, eps)
+    t.assertF32EqPre(MathAPI.sinf(1.5707964f), 1.0f, eps)
+    t.assertF32EqPre(MathAPI.cosf(0.0f), 1.0f, eps)
+    t.assertF32EqPre(MathAPI.tanf(0.7853982f), 1.0f, eps)
+    t.assertF32EqPre(MathAPI.asinf(1.0f), 1.5707964f, eps)
+    t.assertF32EqPre(MathAPI.acosf(1.0f), 0.0f, eps)
+    t.assertTrue(MathAPI.isnanf(MathAPI.acosf(2.0f)))
+    t.assertF32EqPre(MathAPI.atanf(1.0f), 0.7853982f, eps)
+    t.assertF32EqPre(MathAPI.sinhf(0.0f), 0.0f, eps)
+    t.assertF32EqPre(MathAPI.coshf(0.0f), 1.0f, eps)
+    t.assertF32EqPre(MathAPI.tanhf(20.0f), 1.0f, eps)
+    t.assertF32EqPre(MathAPI.asinhf(MathAPI.sinhf(1.25f)), 1.25f, eps)
+    t.assertF32EqPre(MathAPI.acoshf(MathAPI.coshf(1.25f)), 1.25f, 1.0e-4f)
+    t.assertF32EqPre(MathAPI.atanhf(MathAPI.tanhf(0.5f)), 0.5f, eps)
+    t.assertF32EqPre(MathAPI.hypotf(3.0f, 4.0f), 5.0f, eps)
+    t.assertTrue(neg0f(MathAPI.copysignf(0.0f, -1.0f)))
+    t.assertTrue(MathAPI.isinff(MathAPI.inff()))
+    t.assertTrue(MathAPI.isnanf(MathAPI.nanf()))
+    t.assertFalse(MathAPI.isfinitef(MathAPI.inff()))
+    t.assertTrue(MathAPI.isfinitef(1.0f))
+    t.assertF32EqPre(MathAPI.atan2f(1.0f, 0.0f), 1.5707964f, eps)
+    t.assertF32EqPre(MathAPI.fmodf(-7.5f, 2.0f), -1.5f, eps)
+    t.assertEq(MathAPI.minf(MathAPI.nanf(), 2.0f), 2.0f)
+    t.assertEq(MathAPI.maxf(2.0f, MathAPI.nanf()), 2.0f)
+    t.assertEq(MathAPI.minf(-1.0f, 1.0f), -1.0f)
+    t.assertEq(MathAPI.maxf(-1.0f, 1.0f), 1.0f)
+}
+
+fn integers(mut t: TestUnit) {
+    t.assertEq(MathAPI.absi32(-2147483647), 2147483647)
+    t.assertEq(MathAPI.absi32(5), 5)
+    t.assertEq(MathAPI.absi64(-5000000000), 5000000000)
+    t.assertEq(MathAPI.absi64(9223372036854775807), 9223372036854775807)
+    t.assertEq(failure(spawn abs32(-5000000000)), "6 absi32: argument outside the 32-bit magnitude range")
+    t.assertEq(failure(spawn abs32(-2147483647 - 1)), "6 absi32: argument outside the 32-bit magnitude range")
+    t.assertEq(failure(spawn abs64(-9223372036854775807 - 1)), "6 absi64: the minimum int has no positive magnitude")
+}
+
+fn abs32(x: int) -> int = MathAPI.absi32(x)
+fn abs64(x: int) -> int = MathAPI.absi64(x)
+
+fn failure(task: process<int>) -> string {
+    let (_, _) = task.await()
+    let (code, message) = task.getError()
+    return "" + code + " " + (message ?? "")
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("doubles", "Every f64 slot with domain errors and NaN orders", doubles)
+    let unit1 = new TestUnit("singles", "Every f32 slot with tolerances", singles)
+    let unit2 = new TestUnit("integers", "Integer magnitudes and their failures", integers)
+    let suite = new UnitSet("std.stdmath", "", [unit0, unit1, unit2])
+    return suite.run()
+}

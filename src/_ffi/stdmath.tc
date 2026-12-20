@@ -10,11 +10,11 @@
 /**
  * @brief Math API — standard mathematical functions.
  *
- * @details All functions come in f32 and f64 variants (suffixed 'f' and 'd').
- * Integer absolute value: absi32, absi64.
- *
- * Special value checks (isnan, isinf, isfinite) return bool.
- * All other functions return the same float type as their input.
+ * @details Floating-point functions come in f32 and f64 variants (suffixed `f` and `d`)
+ * and follow the C library: a domain error such as `sqrt(-1)` or `acosh(0.5)` gives
+ * NaN, and an overflow gives an infinity. The special value checks return bool; every
+ * other function returns the same float type as its input. `absi32` and `absi64` take a
+ * 64-bit `int` and fail the call when the magnitude cannot be represented.
  */
 extern MathAPI from "stdmath" = {
 
@@ -35,18 +35,20 @@ extern MathAPI from "stdmath" = {
     fn absd(f: f64) -> f64
 
     /**
-     * @brief Absolute value (int).
+     * @brief Absolute value of an integer that fits in 32 bits.
      *
-     * @param i The integer input.
+     * @param i The integer input, from `-2147483647` to `2147483647`.
      * @return The magnitude of the input.
+     * @throws Fails the call (code 6) for an input outside that range.
      */
     fn absi32(i: int) -> int
 
     /**
-     * @brief Absolute value (int).
+     * @brief Absolute value of a 64-bit integer.
      *
      * @param i The integer input.
      * @return The magnitude of the input.
+     * @throws Fails the call (code 6) for the minimum `int`, whose magnitude does not fit.
      */
     fn absi64(i: int) -> int
 
@@ -184,7 +186,7 @@ extern MathAPI from "stdmath" = {
      * @brief Round to the nearest integer in single precision.
      *
      * @param f The floating-point input.
-     * @return The rounded value.
+     * @return The rounded value; halfway cases round away from zero.
      */
     fn roundf(f: f32) -> f32
 
@@ -192,7 +194,7 @@ extern MathAPI from "stdmath" = {
      * @brief Round to the nearest integer in double precision.
      *
      * @param f The floating-point input.
-     * @return The rounded value.
+     * @return The rounded value; halfway cases round away from zero.
      */
     fn roundd(f: f64) -> f64
 
@@ -475,6 +477,8 @@ extern MathAPI from "stdmath" = {
     /**
      * @brief Arc tangent of y/x, using signs to determine quadrant (f32, radians).
      *
+     * @details Takes y first: `atan2(1, 0)` is pi/2.
+     *
      * @param y The vertical coordinate.
      * @param x The horizontal coordinate.
      * @return The signed angle in radians from the positive x-axis.
@@ -483,6 +487,8 @@ extern MathAPI from "stdmath" = {
 
     /**
      * @brief Arc tangent of y/x, using signs to determine quadrant (f64, radians).
+     *
+     * @details Takes y first: `atan2(1, 0)` is pi/2.
      *
      * @param y The vertical coordinate.
      * @param x The horizontal coordinate.
@@ -495,7 +501,8 @@ extern MathAPI from "stdmath" = {
      *
      * @param a The first operand.
      * @param b The second operand.
-     * @return The remainder after division toward zero.
+     * @return The remainder after division toward zero, with the sign of @p a; NaN when
+     *         @p b is zero.
      */
     fn fmodf(a: f32, b: f32) -> f32
 
@@ -504,12 +511,17 @@ extern MathAPI from "stdmath" = {
      *
      * @param a The first operand.
      * @param b The second operand.
-     * @return The remainder after division toward zero.
+     * @return The remainder after division toward zero, with the sign of @p a; NaN when
+     *         @p b is zero.
      */
     fn fmodd(a: f64, b: f64) -> f64
 
     /**
-     * @brief Minimum of two values (f32). Returns NaN if either is NaN.
+     * @brief Minimum of two values (f32).
+     *
+     * @details When exactly one operand is NaN, returns the other; NaN only when both
+     * are. Which zero `-0.0` and `0.0` give is platform-defined; std.math's `minF`
+     * fixes it.
      *
      * @param a The first operand.
      * @param b The second operand.
@@ -518,7 +530,11 @@ extern MathAPI from "stdmath" = {
     fn minf(a: f32, b: f32) -> f32
 
     /**
-     * @brief Minimum of two values (f64). Returns NaN if either is NaN.
+     * @brief Minimum of two values (f64).
+     *
+     * @details When exactly one operand is NaN, returns the other; NaN only when both
+     * are. Which zero `-0.0` and `0.0` give is platform-defined; std.math's `minF`
+     * fixes it.
      *
      * @param a The first operand.
      * @param b The second operand.
@@ -527,7 +543,11 @@ extern MathAPI from "stdmath" = {
     fn mind(a: f64, b: f64) -> f64
 
     /**
-     * @brief Maximum of two values (f32). Returns NaN if either is NaN.
+     * @brief Maximum of two values (f32).
+     *
+     * @details When exactly one operand is NaN, returns the other; NaN only when both
+     * are. Which zero `-0.0` and `0.0` give is platform-defined; std.math's `maxF`
+     * fixes it.
      *
      * @param a The first operand.
      * @param b The second operand.
@@ -536,7 +556,11 @@ extern MathAPI from "stdmath" = {
     fn maxf(a: f32, b: f32) -> f32
 
     /**
-     * @brief Maximum of two values (f64). Returns NaN if either is NaN.
+     * @brief Maximum of two values (f64).
+     *
+     * @details When exactly one operand is NaN, returns the other; NaN only when both
+     * are. Which zero `-0.0` and `0.0` give is platform-defined; std.math's `maxF`
+     * fixes it.
      *
      * @param a The first operand.
      * @param b The second operand.

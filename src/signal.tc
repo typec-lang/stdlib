@@ -11,6 +11,7 @@
  * process. Programs with several listeners receive in one place and pass signals on.
  * Windows delivers Interrupt (Ctrl-C, console close) and Terminate (Ctrl-Break) from
  * outside. The other signals come only from inside the process (std._ffi.stdsignal).
+ * A Windows console event can be lost when another thread is updating the queue.
  */
 
 from std.common import Status, Result

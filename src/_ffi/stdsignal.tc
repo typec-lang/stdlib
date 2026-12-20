@@ -12,7 +12,9 @@
  *
  * Raw pollers share a process-wide queue. The active std.signal subscription has its own
  * queue for the IDs it has claimed. Each queue can lose events when full. POSIX uses
- * a nonblocking pipe and Windows uses a ring of 64. Dispositions are independent per signal.
+ * a nonblocking pipe. Windows keeps the newest 64 queued entries. A Windows console
+ * callback drops its event if the queue lock is busy. Local raises and wakes wait for
+ * the lock. Dispositions are independent per signal.
  *
  * On Windows only interrupt (Ctrl-C and console close) and termination (Ctrl-Break) come from
  * outside; hangup and the user signals exist only inside the process, through signal_raise,

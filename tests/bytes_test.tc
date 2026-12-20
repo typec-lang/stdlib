@@ -10,6 +10,7 @@ from std.testing.test import TestUnit, UnitSet
 from std.bytes import ByteBuffer, Endian
 from std.encoding import base64, hex, url, B64_STD, B64_URL, HEX_DIGITS
 from std.common import unwrap, isErr
+from std.fs.fs import Reader, Writer
 
 fn buffer(mut t: TestUnit) {
     let b = new ByteBuffer(0u)
@@ -55,6 +56,47 @@ fn orders(mut t: TestUnit) {
     }
 }
 
+fn transfers(mut t: TestUnit) {
+    let b = new ByteBuffer(1u)
+    let none: byte[] = []
+    b.writeBytes(none)
+    t.assertEq(b.length(), 0u)
+    t.assertEq(unwrap(b.readBytes(0u)).length, 0u)
+    foreach i in 0u, 15u { b.writeByte(i as byte) }
+    b.writeU64(0x0102030405060708u, Endian.Big)
+    t.assertEq(b.length(), 23u)
+    b.writeU16(0x12345u, Endian.Little)
+    b.writeU32(0x1AABBCCDDu, Endian.Big)
+    let tail = b.toBytes().slice(23u, 29u)
+    t.assertEq(hex.encode(tail), "4523aabbccdd")
+    let snapshot = b.toBytes()
+    snapshot[0u] = 99
+    t.assertEq(unwrap(b.readByte()) as uint, 0u)
+    t.assertTrue(isErr(b.readBytes(100u)))
+    t.assertEq(b.remaining(), 28u)
+    b.writeString("!")
+    b.rewind()
+    t.assertEq(b.remaining(), 30u)
+    t.assertEq(unwrap(b.readBytes(15u))[14u] as uint, 14u)
+    t.assertEq(unwrap(b.readU64(Endian.Big)), 0x0102030405060708u)
+
+    let w: Writer = new ByteBuffer()
+    let data = "hello".bytes()
+    t.assertEq(unwrap(w.write(data, 3u)), 3u)
+    t.assertEq(unwrap(w.write(data, 99u)), 5u)
+    w.flush()
+    let src = new ByteBuffer("abcdef".bytes())
+    let r: Reader = src
+    let into = new byte[](4u, 0)
+    t.assertEq(unwrap(r.read(into, 4u)), 4u)
+    t.assertEq(string(into), "abcd")
+    t.assertEq(unwrap(r.read(into, 10u)), 2u)
+    t.assertEq(into[0u] as uint, 101u)
+    t.assertEq(unwrap(r.read(into, 4u)), 0u)
+    r.close()
+    t.assertEq(src.remaining(), 0u)
+}
+
 fn codecs(mut t: TestUnit) {
     let raw: byte[] = [251, 255]
     t.assertEq(HEX_DIGITS.length(), 16u)
@@ -90,6 +132,7 @@ fn main() -> uint {
     let unit0 = new TestUnit("buffer", "Read and write cursors", buffer)
     let unit1 = new TestUnit("orders", "Both byte orders", orders)
     let unit2 = new TestUnit("codecs", "Valid and malformed inputs", codecs)
-    let suite = new UnitSet("std.bytes", "", [unit0, unit1, unit2])
+    let unit3 = new TestUnit("transfers", "Blocks, growth, truncation and both file interfaces", transfers)
+    let suite = new UnitSet("std.bytes", "", [unit0, unit1, unit2, unit3])
     return suite.run()
 }

@@ -52,7 +52,8 @@ fn eprintln(s: string) -> void {
  *
  * @details Removes LF or CRLF and preserves a lone CR. A blank line is `""`.
  * Lines longer than 64 MiB can arrive in pieces. The next call continues the
- * same line. A terminator at the boundary does not create an extra empty piece.
+ * same line. A UTF-8 character stays in one piece, even at the boundary.
+ * A terminator at that boundary does not create an extra empty piece.
  * A final unterminated line is returned before `null`. Only the caller waits.
  * Use `readLine() ?? ""` where end of input should read as an empty line.
  *

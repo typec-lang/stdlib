@@ -11,6 +11,10 @@
  * @brief Base interface for all collections.
  *
  * @details `size` and `isEmpty` read the collection. Only `clear` changes it.
+ *
+ * Methods that return an array (`toArray`, `keys`, `values`) return a new array: changing
+ * the array leaves the collection unchanged. The elements are shared, not cloned, so a
+ * change to a referenced object is visible through both.
  */
 type Collection = interface {
     /**
@@ -37,6 +41,8 @@ type Collection = interface {
  * @brief Ordered, indexed collection.
  *
  * @details Supports positional access, insertion and removal. Inherits the `Collection` contract.
+ * Indices run from 0 to `size() - 1`. Elements keep the order in which they were added or
+ * inserted, and traversal and `toArray` follow that order.
  *
  * @tparam T The element type.
  */
@@ -51,32 +57,36 @@ type List<T> = interface Collection {
     /**
      * @brief Insert an element at the given index, shifting subsequent elements right.
      *
-     * @param index The zero-based position.
+     * @param index The zero-based position; `size()` appends.
      * @param element The element to use.
+     * @throws If @p index is greater than `size()`.
      */
     mut fn insertAt(index: uint, *element: T) -> void
 
     /**
-     * @brief Get the element at the given index. Throws if out of bounds.
+     * @brief Get the element at the given index.
      *
      * @param index The zero-based position.
      * @return The element at the given position.
+     * @throws If @p index is not less than `size()`.
      */
     fn *get(index: uint) -> T
 
     /**
-     * @brief Set the element at the given index.
+     * @brief Replace the element at the given index.
      *
      * @param index The zero-based position.
      * @param element The element to use.
+     * @throws If @p index is not less than `size()`.
      */
     mut fn set(index: uint, *element: T) -> void
 
     /**
-     * @brief Remove and return the element at the given index.
+     * @brief Remove and return the element at the given index, shifting later elements left.
      *
      * @param index The zero-based position.
      * @return The removed element.
+     * @throws If @p index is not less than `size()`.
      */
     mut fn *removeAt(index: uint) -> T
 
@@ -106,15 +116,18 @@ type List<T> = interface Collection {
     mut fn swap(i: uint, j: uint) -> void
 
     /**
-     * @brief Copy elements to a new array.
+     * @brief Copy elements to a new array, in list order.
      *
-     * @return A new array containing the elements.
+     * @return A new array containing the elements, which stay shared.
      */
     fn *toArray() -> new T[]
 }
 
 /**
  * @brief Unordered collection of unique elements. Inherits `Collection`.
+ *
+ * @details The order of traversal and of `toArray` is unspecified and can change when
+ * elements are added or removed.
  *
  * @tparam T The element type.
  */
@@ -144,9 +157,9 @@ type Set<T> = interface Collection {
     fn contains(element: T) -> bool
 
     /**
-     * @brief Copy all elements to a new array.
+     * @brief Copy all elements to a new array, in unspecified order.
      *
-     * @return A new array containing the elements.
+     * @return A new array containing the elements, which stay shared.
      */
     fn *toArray() -> new T[]
 }
@@ -155,7 +168,12 @@ type Set<T> = interface Collection {
  * @brief A collection of key-value pairs with one value per key.
  *
  * @details `size()` counts distinct keys. Replacing the value for an existing
- * key leaves the size unchanged.
+ * key leaves the size unchanged. The order of keys is unspecified. `keys()` and
+ * `values()` list entries in the same order while the map is unchanged, so `keys()[i]`
+ * maps to `values()[i]`.
+ *
+ * `get` throws on a missing key. Implementations can add a lookup that does not throw,
+ * such as `HashMap.getOr(key, fallback)`.
  *
  * @tparam K The key type.
  * @tparam V The value type.
@@ -200,14 +218,14 @@ type Map<K, V> = interface Collection {
     /**
      * @brief Returns all keys as a new array.
      *
-     * @return A new array of keys.
+     * @return A new array of keys, which stay shared, in the map's current order.
      */
     fn *keys() -> new K[]
 
     /**
      * @brief Returns all values as a new array.
      *
-     * @return A new array of values.
+     * @return A new array of values, which stay shared, in the same order as `keys()`.
      */
     fn *values() -> new V[]
 }

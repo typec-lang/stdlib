@@ -123,6 +123,34 @@ fn checkTraversal(mut t: TestUnit) {
     t.assertEq(copy.get(0u).value, 7)
 }
 
+fn sample() -> List<int> {
+    let list: List<int> = new ArrayList<int>()
+    list.add(10)
+    list.add(20)
+    return list
+}
+
+fn checkListBounds(mut t: TestUnit) {
+    let list = sample()
+    list.insertAt(list.size(), 30)
+    t.assertEq(list.get(2u), 30)
+    list.insertAt(0u, 5)
+    t.assertEq(list.toArray().length, 4u)
+    t.assertEq(list.get(0u), 5)
+    let message = "ArrayList: index out of bounds"
+    t.assertThrows(fn () { sample().insertAt(3u, 0) }, message)
+    t.assertThrows(fn () { if sample().get(2u) > 0 { } }, message)
+    t.assertThrows(fn () { sample().set(2u, 0) }, message)
+    t.assertThrows(fn () { sample().swap(0u, 2u) }, message)
+    t.assertThrows(fn () { sample().swap(2u, 0u) }, message)
+    t.assertThrows(fn () { if sample().removeAt(2u) > 0 { } }, message)
+    let edge = sample()
+    edge.set(1u, 21)
+    edge.swap(0u, 1u)
+    t.assertEq(edge.removeAt(1u), 10)
+    t.assertEq(edge.get(0u), 21)
+}
+
 fn checkDeque(mut t: TestUnit) {
     let a = new ArrayDeque<int>(2u)
     let q: Deque<int> = a
@@ -267,6 +295,7 @@ fn main() -> uint {
     let unit4 = new TestUnit("checkDequeReuse", "Clear a wrapped buffer and reuse both ends", checkDequeReuse)
     let unit5 = new TestUnit("checkNullableDeque", "Stored nulls survive growth and iteration", checkNullableDeque)
     let unit6 = new TestUnit("checkTraversal", "Independent cursors, lookahead and shallow clones", checkTraversal)
-    let suite = new UnitSet("std.collections", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6])
+    let unit7 = new TestUnit("checkListBounds", "Interface calls at and past the list bounds", checkListBounds)
+    let suite = new UnitSet("std.collections", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6, unit7])
     return suite.run()
 }

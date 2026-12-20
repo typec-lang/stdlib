@@ -124,6 +124,35 @@ fn checkContracts(mut t: TestUnit) {
     t.assertEq(k0.n + k1.n, 6u)
 }
 
+fn checkReturnedArrays(mut t: TestUnit) {
+    let map: Map<Key, uint> = new HashMap<Key, uint>()
+    foreach i in 0u, 12u { map.set(new Key(i), i * 10u) }
+    let keys = map.keys()
+    let values = map.values()
+    t.assertEq(keys.length, 12u)
+    foreach i, key in keys {
+        t.assertEq(values[i], key.n * 10u)
+        t.assertEq(map.get(key), values[i])
+    }
+    keys[0u] = new Key(99u)
+    values[0u] = 7u
+    keys.push(new Key(100u))
+    t.assertEq(map.size(), 12u)
+    t.assertFalse(map.has(new Key(99u)))
+    t.assertEq(map.get(new Key(0u)), 0u)
+    t.assertTrue(map.keys()[1u] == keys[1u])
+
+    let set: Set<Key> = new HashSet<Key>()
+    set.add(new Key(1u))
+    set.add(new Key(2u))
+    let items = set.toArray()
+    items[0u] = new Key(50u)
+    items.push(new Key(51u))
+    t.assertEq(set.size(), 2u)
+    t.assertFalse(set.contains(new Key(50u)))
+    t.assertTrue(set.contains(new Key(1u)) && set.contains(new Key(2u)))
+}
+
 fn readMissingKey(useBrackets: bool) -> int {
     let key = new Key(1u)
     if useBrackets {
@@ -218,6 +247,7 @@ fn main() -> uint {
     let unit2 = new TestUnit("checkNullableLookup", "Stored nulls and zero values", checkNullableLookup)
     let unit3 = new TestUnit("checkMissingKey", "Missing keys throw on get and bracket reads", checkMissingKey)
     let unit4 = new TestUnit("checkContracts", "Equal pairs, collisions and ties through interfaces", checkContracts)
-    let suite = new UnitSet("std.hash", "", [unit0, unit1, unit2, unit3, unit4])
+    let unit5 = new TestUnit("checkReturnedArrays", "Returned key, value and element arrays are copies", checkReturnedArrays)
+    let suite = new UnitSet("std.hash", "", [unit0, unit1, unit2, unit3, unit4, unit5])
     return suite.run()
 }

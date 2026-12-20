@@ -55,7 +55,8 @@ fn console(mut t: TestUnit) {
     flush()
     flushErr()
     // The package runner supplies EOF on stdin.
-    t.assertEq(readLine(), "")
+    t.assertNull(readLine())
+    t.assertNull(readLine())
     let sink = new ConsoleSink()
     sink.write(LogLevel.Info, "console test")
     sink.flush()

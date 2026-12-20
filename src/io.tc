@@ -48,12 +48,26 @@ fn eprintln(s: string) -> void {
 }
 
 /**
- * @brief Read a line from stdin (trailing newline stripped). Returns "" on EOF.
+ * @brief Read one line from stdin, without its line ending.
  *
- * @return The line without its newline or an empty string at end of input.
+ * @details Strips `\n` and a `\r` just before it, so Windows line endings read the
+ * same. A blank line is `""`. A final line without a newline is returned whole. Only
+ * input that ends before any byte gives `null`, and every later call gives `null`
+ * again. The calling process parks while it waits; other processes keep running.
+ * Use `readLine() ?? ""` where end of input should read as an empty line.
+ *
+ * @return The line, or `null` at end of input.
+ *
+ * @code
+ * let line = readLine()
+ * while line != null {
+ *     println(line)
+ *     line = readLine()
+ * }
+ * @endcode
  */
-fn readLine() -> string {
-    return io.read_line() ?? ""
+fn readLine() -> string? {
+    return io.read_line()
 }
 
 /**

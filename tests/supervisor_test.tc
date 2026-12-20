@@ -9,7 +9,11 @@
 from std.testing.test import TestUnit, UnitSet
 from std.supervisor import Supervisor, ChildSpec, RestartStrategy, RestartPolicy, superviseLoop, superviseAll
 from std.common import unwrapOpt
-from std.concurrent.primitives import ProcessStatus
+from std.concurrent.primitives import ProcessStatus, ChannelStatus, exitOf
+from std.timer import timeout
+from std.time import time, fromMillis, fromSecs
+from std.common import isNone
+from std.os import os
 
 fn finish() -> void {}
 fn startChild() -> process<void> {
@@ -43,9 +47,148 @@ fn budget(mut t: TestUnit) {
     t.assertTrue(status == ProcessStatus.Ok)
 }
 
+fn crashAlways() -> void { throw "boom" }
+fn parked(gate: channel<int>) -> void { let (_, _) = gate.recv() }
+fn crashFirst(k: uint, gate: channel<int>) -> void {
+    if k == 0u { throw "first run fails" }
+    let (_, _) = gate.recv()
+}
+fn exitZeroFirst(k: uint, gate: channel<int>) -> void {
+    if k == 0u { os.exit(0u) }
+    let (_, _) = gate.recv()
+}
+
+fn countOf(ch: channel<uint>) -> uint {
+    let n = 0u
+    while true {
+        let (_, st) = ch.tryRecv()
+        if st != ChannelStatus.Ok { return n }
+        n = n + 1u
+    }
+}
+
+fn ends(*p: process<void>) -> bool {
+    let r = timeout(fromSecs(5u), fn() -> int {
+        let (_, _) = p.await()
+        return 1
+    })
+    return !isNone(r)
+}
+
+fn attempt(starts: channel<uint>) -> uint {
+    let (prev, st) = starts.tryRecv()
+    let k = if st == ChannelStatus.Ok => prev else 0u
+    starts.send(k + 1u)
+    return k
+}
+
+fn budgets(mut t: TestUnit) {
+    foreach _, limit in [0u, 1u, 2u] {
+        let starts = channel<uint>(64u)
+        let spec: ChildSpec = {name: "crash", start: fn() -> process<void> {
+            starts.send(1u)
+            return spawn crashAlways()
+        }, policy: RestartPolicy.Permanent}
+        let ctrl = channel<uint>(1u)
+        let loop = spawn superviseLoop([spec], RestartStrategy.OneForOne, limit, 60u, ctrl)
+        t.assertTrue(ends(loop))
+        t.assertEq(countOf(starts), limit + 1u)
+    }
+}
+
+fn exhaustion(mut t: TestUnit) {
+    let gate = channel<int>(1u)
+    let watch = channel<uint>(1u)
+    let crasher: ChildSpec = {name: "crash", start: fn() -> process<void> = spawn crashAlways(), policy: RestartPolicy.Permanent}
+    let survivor: ChildSpec = {name: "survivor", start: fn() -> process<void> {
+        let p = spawn parked(gate)
+        let _ = p.notify(watch)
+        return p
+    }, policy: RestartPolicy.Permanent}
+    let ctrl = channel<uint>(1u)
+    let loop = spawn superviseLoop([survivor, crasher], RestartStrategy.OneForOne, 0u, 60u, ctrl)
+    t.assertTrue(ends(loop))
+    let (v, st) = watch.tryRecv()
+    if st == ChannelStatus.Ok { t.assertTrue(exitOf(v).crashed) } else { t.fail("the surviving sibling was left running") }
+}
+
+fn temporarySibling(mut t: TestUnit) {
+    foreach _, strategy in [RestartStrategy.OneForOne, RestartStrategy.OneForAll, RestartStrategy.RestForOne] {
+        let gate = channel<int>(1u)
+        let flakyStarts = channel<uint>(1u)
+        let tempStarts = channel<uint>(64u)
+        let flaky: ChildSpec = {name: "flaky", start: fn() -> process<void> = spawn crashFirst(attempt(flakyStarts), gate), policy: RestartPolicy.Permanent}
+        let temp: ChildSpec = {name: "temp", start: fn() -> process<void> {
+            tempStarts.send(1u)
+            return spawn finish()
+        }, policy: RestartPolicy.Temporary}
+        let sup = new Supervisor(strategy, 3u, 60u)
+        sup.addChild(temp)
+        sup.addChild(flaky)
+        let loop = sup.start()
+        time.sleep(fromMillis(50u))
+        sup.shutdown()
+        t.assertTrue(ends(loop))
+        let (runs, rs) = flakyStarts.tryRecv()
+        if rs == ChannelStatus.Ok { t.assertEq(runs, 2u) } else { t.fail("no flaky start recorded") }
+        t.assertEq(countOf(tempStarts), 1u)
+    }
+}
+
+fn concurrentExits(mut t: TestUnit) {
+    let gate = channel<int>(1u)
+    let a = channel<uint>(1u)
+    let b = channel<uint>(1u)
+    let first: ChildSpec = {name: "a", start: fn() -> process<void> = spawn crashFirst(attempt(a), gate), policy: RestartPolicy.Permanent}
+    let second: ChildSpec = {name: "b", start: fn() -> process<void> = spawn crashFirst(attempt(b), gate), policy: RestartPolicy.Permanent}
+    let sup = new Supervisor(RestartStrategy.OneForAll, 5u, 60u)
+    sup.addChild(first)
+    sup.addChild(second)
+    let loop = sup.start()
+    time.sleep(fromMillis(50u))
+    let (ta, sa) = a.tryRecv()
+    let (tb, sb) = b.tryRecv()
+    sup.shutdown()
+    t.assertTrue(ends(loop))
+    if sa == ChannelStatus.Ok && sb == ChannelStatus.Ok {
+        t.assertTrue(ta >= 2u && tb >= 2u)
+    } else {
+        t.fail("missing start records")
+    }
+}
+
+fn zeroCodeCrash(mut t: TestUnit) {
+    let gate = channel<int>(1u)
+    let tries = channel<uint>(1u)
+    let transient: ChildSpec = {name: "exit0", start: fn() -> process<void> = spawn exitZeroFirst(attempt(tries), gate), policy: RestartPolicy.Transient}
+    let normal = channel<uint>(64u)
+    let quiet: ChildSpec = {name: "normal", start: fn() -> process<void> {
+        normal.send(1u)
+        return spawn finish()
+    }, policy: RestartPolicy.Transient}
+    let sup = new Supervisor(RestartStrategy.OneForOne, 3u, 60u)
+    sup.addChild(transient)
+    sup.addChild(quiet)
+    let loop = sup.start()
+    t.assertEq(sup.start().pid(), loop.pid())
+    time.sleep(fromMillis(50u))
+    sup.shutdown()
+    sup.shutdown()
+    t.assertTrue(ends(loop))
+    t.assertEq(sup.start().pid(), loop.pid())
+    let (k, ks) = tries.tryRecv()
+    if ks == ChannelStatus.Ok { t.assertEq(k, 2u) } else { t.fail("no transient start recorded") }
+    t.assertEq(countOf(normal), 1u)
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("shutdown", "Shutdown requests are idempotent", shutdown)
     let unit1 = new TestUnit("budget", "Stop after exhausting the restart budget", budget)
-    let suite = new UnitSet("std.supervisor", "", [unit0, unit1])
+    let unit2 = new TestUnit("budgets", "Budgets 0, 1 and 2 allow exactly that many restarts", budgets)
+    let unit3 = new TestUnit("exhaustion", "A spent budget stops the surviving sibling", exhaustion)
+    let unit4 = new TestUnit("temporarySibling", "Every strategy with a finished temporary sibling", temporarySibling)
+    let unit5 = new TestUnit("concurrentExits", "Two children failing together under OneForAll", concurrentExits)
+    let unit6 = new TestUnit("zeroCodeCrash", "Transient restarts a zero-code crash, not a normal return; repeated start and shutdown", zeroCodeCrash)
+    let suite = new UnitSet("std.supervisor", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6])
     return suite.run()
 }

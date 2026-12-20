@@ -22,7 +22,7 @@
  * Return conventions:
  *   - File descriptors: >= 0 on success, < 0 on error
  *   - Status codes: 0 on success, negative errno on error
- *   - Byte counts: > 0 on success, 0 = connection closed, < 0 on error
+ *   - Byte counts: < 0 on error. A zero count can indicate an empty UDP datagram.
  *   - Writes can be short: the count says how much the kernel took; send the rest again.
  */
 extern socket from "stdsocket" = {
@@ -168,7 +168,7 @@ extern socket from "stdsocket" = {
      *
      * @param fd UDP socket file descriptor.
      * @param buf Data to send.
-     * @param len Bytes to send (clamped to buf.length).
+     * @param len Bytes to send (clamped to buf.length and to 2^31 - 1). Zero sends an empty datagram.
      * @param ip Destination IPv4 address in host byte order.
      * @param port Destination port number.
      * @return Bytes sent, or < 0 on error.
@@ -188,7 +188,7 @@ extern socket from "stdsocket" = {
      *
      * @param fd UDP socket file descriptor (must be bound).
      * @param buf Buffer to receive into.
-     * @param len Maximum bytes to receive (clamped to buf.length).
+     * @param len Maximum bytes to receive (clamped to buf.length and to 2^31 - 1).
      * @return (bytes_received, sender_ip, sender_port).
      */
     fn socket_recvfrom(fd: int, mut buf: byte[], len: uint) -> (int, uint, uint)

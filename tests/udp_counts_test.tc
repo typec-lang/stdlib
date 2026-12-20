@@ -1,0 +1,65 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+from std.common import Option, unwrap, unwrapOpt
+from std.net.net import Endpoint, UdpSocket, bindUdp
+from std.testing.test import TestUnit, UnitSet
+from std.time import fromSecs
+from std.timer import timeout
+
+local type Packet = struct { len: uint, ip: uint, port: uint, data: string }
+
+local fn checkPacket(mut t: TestUnit, *dest: UdpSocket, srcAddr: Endpoint,
+                     limit: uint, count: uint, expected: string) {
+    let result = timeout(fromSecs(5u), fn() -> Packet {
+        let buf = "---".bytes()
+        let packet = unwrap(dest.recvFrom(buf, limit))
+        return {len: packet.len, ip: packet.source.ip, port: packet.source.port, data: string(buf)}
+    })
+    match result {
+        Option.None() { t.fail("UDP receive timed out with limit " + limit) }
+        Option.Some(got) {
+            t.assertEq(got.len, count)
+            t.assertEq(got.data, expected)
+            t.assertEq(got.ip, srcAddr.ip)
+            t.assertEq(got.port, srcAddr.port)
+        }
+    }
+}
+
+local fn exchange(mut t: TestUnit, sendLen: uint, recvLen: uint, count: uint, expected: string) {
+    let loopback: Endpoint = {ip: 0x7f000001u, port: 0u}
+    let src = unwrap(bindUdp(loopback))
+    let dest = unwrap(bindUdp(loopback))
+    let srcAddr = unwrapOpt(src.localAddr())
+    let to = unwrapOpt(dest.localAddr())
+    t.assertEq(unwrap(src.sendTo("abc".bytes(), sendLen, to)), count)
+    t.assertEq(unwrap(src.sendTo("xyz".bytes(), 3u, to)), 3u)
+    checkPacket(t, dest, srcAddr, recvLen, count, expected)
+    checkPacket(t, dest, srcAddr, 3u, 3u, "xyz")
+    src.close()
+    dest.close()
+}
+
+fn ordinary(mut t: TestUnit) {
+    exchange(t, 3u, 3u, 3u, "abc")
+    exchange(t, 2u, 3u, 2u, "ab-")
+    exchange(t, 0u, 3u, 0u, "---")
+    exchange(t, 0u, 0u, 0u, "---")
+}
+
+fn oversized(mut t: TestUnit) {
+    exchange(t, 99u, 99u, 3u, "abc")
+    exchange(t, 4294967296u, 4294967297u, 3u, "abc")
+    exchange(t, 4294967297u, 4294967296u, 3u, "abc")
+    exchange(t, 3u, 4294967297u, 3u, "abc")
+    exchange(t, 18446744073709551615u, 18446744073709551615u, 3u, "abc")
+}
+
+fn main() -> uint {
+    let normal = new TestUnit("ordinary", "Full, partial and empty datagrams keep their sender", ordinary)
+    let wide = new TestUnit("oversized", "Both byte counts clamp before narrowing", oversized)
+    let suite = new UnitSet("std.net.udpCounts", "", [normal, wide])
+    return suite.run()
+}

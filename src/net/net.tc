@@ -433,7 +433,7 @@ type UdpSocket = class {
      * @details A @p len of zero sends an empty datagram.
      *
      * @param buf The byte buffer.
-     * @param len The number of bytes to send (clamped to buf.length).
+     * @param len The number of bytes to send (clamped to buf.length and to 2^31 - 1).
      * @param dest The destination.
      * @return The number of bytes sent or an error code.
      */
@@ -447,11 +447,11 @@ type UdpSocket = class {
     /**
      * @brief Receive a UDP datagram into the supplied buffer.
      *
-     * @details Suspends until a datagram arrives. A length of 0 is an empty datagram. A
-     * datagram longer than @p len (clamped to buf.length) is cut and the rest is lost.
+     * @details Suspends until a datagram arrives. Empty datagrams retain the sender's
+     * address. Any bytes beyond the receive limit are discarded.
      *
      * @param buf The byte buffer.
-     * @param len The most bytes to receive.
+     * @param len The most bytes to receive (clamped to buf.length and to 2^31 - 1).
      * @return The sender and byte count or an error code.
      */
     fn recvFrom(mut buf: byte[], len: uint) -> Result<Datagram, int> {

@@ -15,6 +15,11 @@ from std.common import Result
 
 /**
  * @brief A clock reading stored in `nanos` relative to its clock's origin.
+ *
+ * @details From time.now() the origin is the Unix epoch, so an instant covers
+ * 1970-01-01T00:00:00Z to 2554-07-21T23:34:33Z; conversions from calendar fields or text
+ * outside that range fail instead of wrapping. From time.monotonic() the origin is
+ * arbitrary: compare such a reading only with other monotonic readings.
  */
 type Instant = struct { nanos: uint }
 /**
@@ -96,7 +101,8 @@ local fn instantToUnixSecs(t: Instant) -> int {
     return (t.nanos / NANOS_PER_SEC) as int
 }
 
-local fn unixSecsToInstant(ts: int) -> Instant {
+local fn unixSecsToInstant(ts: int) -> Instant? {
+    if ts < 0 || ts > 18446744073 { return null }
     return {nanos: ts as uint * NANOS_PER_SEC}
 }
 
@@ -118,49 +124,67 @@ namespace time {
     /**
      * @brief Read the wall clock.
      *
+     * @details The system clock can be set backwards or forwards, so two readings may not
+     * measure the time between them: use time.monotonic() and elapsedMonotonic() for that.
+     *
      * @return An instant relative to the Unix epoch.
      *
      * @see monotonic
+     * @see elapsed
      */
     fn now() -> Instant = {nanos: sys.sys_wallclock_nanos()}
 
     /**
      * @brief Read the monotonic clock for measuring elapsed time.
      *
+     * @details Never goes backwards. The origin is unspecified, so the reading is not a
+     * date: do not pass it to toDateTimeUTC or formatISO8601.
+     *
      * @return A clock reading with an unspecified origin.
      *
-     * @see elapsed
+     * @see elapsedMonotonic
      */
     fn monotonic() -> Instant = {nanos: sys.sys_monotonic_nanos()}
 
     /**
      * @brief Suspend the current process for the given duration.
      *
+     * @details The timer works in milliseconds, so a positive duration is rounded up to the
+     * next whole millisecond: sleeping 1 microsecond waits at least 1 millisecond. A zero
+     * duration returns at once. Other processes keep running meanwhile.
+     *
      * @param d The duration.
      */
     fn sleep(d: Duration) -> void {
-        let ms = d.nanos / NANOS_PER_MILLI
-        if ms > 0u {
-            sys.sys_sleep_ms(ms)
-        }
+        if d.nanos == 0u { return }
+        let ms = d.nanos / NANOS_PER_MILLI + (if d.nanos % NANOS_PER_MILLI != 0u => 1u else 0u)
+        sys.sys_sleep_ms(ms)
     }
 }
 
 /**
  * @brief Convert milliseconds to a duration.
  *
- * @param ms The duration in milliseconds.
+ * @param ms The duration in milliseconds, at most 18446744073709.
  * @return The equivalent duration in nanoseconds.
+ * @throws "fromMillis: the duration does not fit in 64-bit nanoseconds" above that limit.
  */
-fn fromMillis(ms: uint) -> Duration = {nanos: ms * NANOS_PER_MILLI}
+fn fromMillis(ms: uint) -> Duration {
+    if ms > 18446744073709u { throw "fromMillis: the duration does not fit in 64-bit nanoseconds" }
+    return {nanos: ms * NANOS_PER_MILLI}
+}
 
 /**
  * @brief Convert seconds to a duration.
  *
- * @param s The duration in seconds.
+ * @param s The duration in seconds, at most 18446744073.
  * @return The equivalent duration in nanoseconds.
+ * @throws "fromSecs: the duration does not fit in 64-bit nanoseconds" above that limit.
  */
-fn fromSecs(s: uint) -> Duration = {nanos: s * NANOS_PER_SEC}
+fn fromSecs(s: uint) -> Duration {
+    if s > 18446744073u { throw "fromSecs: the duration does not fit in 64-bit nanoseconds" }
+    return {nanos: s * NANOS_PER_SEC}
+}
 
 /**
  * @brief Convert a duration to whole milliseconds.
@@ -179,10 +203,14 @@ fn millis(d: Duration) -> uint = d.nanos / NANOS_PER_MILLI
 fn secs(d: Duration) -> f64 = (d.nanos as f64) / (NANOS_PER_SEC as f64)
 
 /**
- * @brief Measure time since a monotonic reading.
+ * @brief Measure wall-clock time since a time.now() reading.
  *
- * @param since The starting clock reading.
- * @return The elapsed duration.
+ * @details Uses the wall clock, so a clock change shows in the result. To measure how long
+ * something took, use time.monotonic() with elapsedMonotonic().
+ *
+ * @param since A reading from time.now().
+ * @return Time since the reading, clamped to zero for a reading in the future.
+ * @see elapsedMonotonic
  */
 fn elapsed(since: Instant) -> Duration {
     let nowNanos = sys.sys_wallclock_nanos()
@@ -237,9 +265,14 @@ fn toDateTimeLocal(t: Instant, tz: Timezone) -> (DateTime, int) {
 /**
  * @brief Interpret local calendar fields in a time zone.
  *
+ * @details No field is normalized: February 30 or 25:00 is an error, not a later date.
+ *
  * @param dt The local calendar fields.
  * @param tz The time zone to use.
- * @return The corresponding instant or an error code.
+ * @return The corresponding instant, or `Err` with a code: -2 the local time occurs twice
+ *         (clocks set back; give the offset explicitly with parseISO8601), -3 the local
+ *         time does not occur (clocks set forward), -4 an invalid field, -5 a time
+ *         outside 1970-01-01T00:00:00Z to 2554-07-21T23:34:33Z.
  */
 fn fromDateTimeLocal(dt: DateTime, tz: Timezone) -> Result<Instant, int> {
     let (ts, errno) = timeFFI.time_local_to_unix(
@@ -248,18 +281,30 @@ fn fromDateTimeLocal(dt: DateTime, tz: Timezone) -> Result<Instant, int> {
     if errno != 0 {
         return Result.Err(errno)
     }
-    return Result.Ok(unixSecsToInstant(ts))
+    let t = unixSecsToInstant(ts)
+    if t == null {
+        return Result.Err(-5)
+    }
+    return Result.Ok(t)
 }
 
 /**
  * @brief Compute the difference in whole days.
  *
+ * @details Counts whole 24-hour days in `b - a`, truncated toward zero from the full
+ * nanosecond difference: one day minus a nanosecond is 0, and the same interval reversed is
+ * 0 too, not -1.
+ *
  * @param a The first operand.
  * @param b The second operand.
- * @return The signed day count between the two instants.
+ * @return The signed day count, positive when @p b is later.
  */
 fn diffDays(a: Instant, b: Instant) -> int {
-    return timeFFI.time_diff_days(instantToUnixSecs(a), instantToUnixSecs(b))
+    let perDay = SECS_PER_DAY * NANOS_PER_SEC
+    if b.nanos >= a.nanos {
+        return ((b.nanos - a.nanos) / perDay) as int
+    }
+    return 0 - ((a.nanos - b.nanos) / perDay) as int
 }
 
 local fn padUint(value: uint, width: uint) -> string {
@@ -276,7 +321,10 @@ local fn padUint(value: uint, width: uint) -> string {
 /**
  * @brief Format a UTC timestamp.
  *
- * @param t The instant to convert.
+ * @details Always `YYYY-MM-DDTHH:MM:SSZ` in UTC with whole seconds: any fraction of a
+ * second is dropped, not rounded, so the result parses back with parseISO8601.
+ *
+ * @param t A wall-clock instant.
  * @return The ISO 8601 text.
  *
  * @see parseISO8601
@@ -292,6 +340,11 @@ fn formatISO8601(t: Instant) -> string {
 /**
  * @brief Read an ISO 8601 timestamp.
  *
+ * @details Accepts RFC 3339 with whole seconds: `YYYY-MM-DDTHH:MM:SS` followed by `Z` or
+ * `+HH:MM`/`-HH:MM`. Fractional seconds, basic offsets such as `+0530` and impossible dates
+ * are refused. The offset is applied before the range check, so
+ * `1970-01-01T01:00:00+01:00` is the epoch.
+ *
  * @param s The input string.
  * @return The parsed instant or a description of the failure.
  *
@@ -302,7 +355,11 @@ fn parseISO8601(s: string) -> Result<Instant, string> {
     if ok != 1 {
         return Result.Err("invalid ISO 8601 datetime: " + s)
     }
-    return Result.Ok(unixSecsToInstant(ts))
+    let t = unixSecsToInstant(ts)
+    if t == null {
+        return Result.Err("ISO 8601 datetime outside 1970-01-01T00:00:00Z to 2554-07-21T23:34:33Z: " + s)
+    }
+    return Result.Ok(t)
 }
 
 /**

@@ -7,9 +7,9 @@
  * @brief Calendar conversion, duration units and timer delivery.
  */
 from std.testing.test import TestUnit, UnitSet
-from std.time import time, Instant, NANOS_PER_MILLI, NANOS_PER_SEC, MILLIS_PER_SEC, SECS_PER_MIN, SECS_PER_HOUR, SECS_PER_DAY, fromMillis, fromSecs, millis, secs, elapsed, elapsedMonotonic, isValidTimezone, loadTimezone, toDateTimeUTC, toDateTimeLocal, fromDateTimeLocal, diffDays, formatISO8601, parseISO8601
+from std.time import time, Instant, Duration, DateTime, Timezone, NANOS_PER_MILLI, NANOS_PER_SEC, MILLIS_PER_SEC, SECS_PER_MIN, SECS_PER_HOUR, SECS_PER_DAY, fromMillis, fromSecs, millis, secs, elapsed, elapsedMonotonic, isValidTimezone, loadTimezone, toDateTimeUTC, toDateTimeLocal, fromDateTimeLocal, diffDays, formatISO8601, parseISO8601
 from std.timer import after, every, afterChan, tickChan, timeout, TICK
-from std.common import unwrap, isErr, unwrapOpt, isNone
+from std.common import unwrap, isErr, unwrapOpt, isNone, Result, Option
 from std.concurrent.primitives import ChannelStatus
 
 fn clocks(mut t: TestUnit) {
@@ -83,10 +83,99 @@ fn timers(mut t: TestUnit) {
     })))
 }
 
+fn errCode(r: Result<Instant, int>) -> int = match r {
+    Result.Err(e) => e,
+    Result.Ok(_) => 0
+}
+
+fn civilAt(y: int, mo: uint, d: uint, h: uint, mi: uint, s: uint) -> DateTime =
+    {year: y, month: mo, day: d, hour: h, minute: mi, second: s}
+
+fn ranges(mut t: TestUnit) {
+    t.assertEq(unwrap(parseISO8601("1970-01-01T00:00:00Z")).nanos, 0u)
+    t.assertEq(unwrap(parseISO8601("1970-01-01T01:00:00+01:00")).nanos, 0u)
+    t.assertTrue(isErr(parseISO8601("1969-12-31T23:59:59Z")))
+    t.assertTrue(isErr(parseISO8601("1970-01-01T00:59:59+01:00")))
+    t.assertEq(unwrap(parseISO8601("2554-07-21T23:34:33Z")).nanos, 18446744073000000000u)
+    t.assertEq(unwrap(parseISO8601("2554-07-22T00:34:33+01:00")).nanos, 18446744073000000000u)
+    t.assertTrue(isErr(parseISO8601("2554-07-21T23:34:34Z")))
+    t.assertTrue(isErr(parseISO8601("2600-01-01T00:00:00Z")))
+    t.assertTrue(isErr(parseISO8601("2024-02-30T00:00:00Z")))
+    t.assertTrue(isErr(parseISO8601("2024-01-01T00:00:00.5Z")))
+    let utc = unwrapOpt(fromNullableZone("UTC"))
+    t.assertEq(errCode(fromDateTimeLocal(civilAt(1969, 12u, 31u, 23u, 59u, 59u), utc)), -5)
+    t.assertEq(errCode(fromDateTimeLocal(civilAt(2600, 1u, 1u, 0u, 0u, 0u), utc)), -5)
+    t.assertEq(errCode(fromDateTimeLocal(civilAt(2024, 2u, 30u, 0u, 0u, 0u), utc)), -4)
+    t.assertEq(errCode(fromDateTimeLocal(civilAt(2024, 1u, 1u, 25u, 0u, 0u), utc)), -4)
+    let berlin = unwrapOpt(fromNullableZone("Europe/Berlin"))
+    t.assertEq(errCode(fromDateTimeLocal(civilAt(2024, 3u, 31u, 2u, 30u, 0u), berlin)), -3)
+    t.assertEq(errCode(fromDateTimeLocal(civilAt(2024, 10u, 27u, 2u, 30u, 0u), berlin)), -2)
+    t.assertEq(unwrap(fromDateTimeLocal(civilAt(1970, 1u, 1u, 1u, 0u, 0u), berlin)).nanos, 0u)
+    t.assertEq(fromSecs(18446744073u).nanos, 18446744073000000000u)
+    t.assertEq(fromMillis(18446744073709u).nanos, 18446744073709000000u)
+    t.assertThrows(fn () { if fromSecs(18446744074u).nanos > 0u { } }, "fromSecs: the duration does not fit in 64-bit nanoseconds")
+    t.assertThrows(fn () { if fromMillis(18446744073710u).nanos > 0u { } }, "fromMillis: the duration does not fit in 64-bit nanoseconds")
+}
+
+fn fromNullableZone(name: string) -> Option<Timezone> {
+    let z = loadTimezone(name)
+    if z == null { return Option.None() }
+    return Option.Some(z)
+}
+
+fn days(mut t: TestUnit) {
+    let day = SECS_PER_DAY * NANOS_PER_SEC
+    let a: Instant = {nanos: 100000000u}
+    let almost: Instant = {nanos: a.nanos + day - 1u}
+    let full: Instant = {nanos: a.nanos + day}
+    t.assertEq(diffDays(a, almost), 0)
+    t.assertEq(diffDays(a, full), 1)
+    t.assertEq(diffDays(almost, a), 0)
+    t.assertEq(diffDays(full, a), -1)
+    t.assertEq(diffDays(a, a), 0)
+    let zero: Instant = {nanos: 0u}
+    let last: Instant = {nanos: 18446744073709551615u}
+    t.assertEq(diffDays(zero, last), 213503)
+    t.assertEq(diffDays(last, zero), -213503)
+}
+
+fn domains(mut t: TestUnit) {
+    let hour = SECS_PER_HOUR * NANOS_PER_SEC
+    let futureWall: Instant = {nanos: time.now().nanos + hour}
+    t.assertEq(elapsed(futureWall).nanos, 0u)
+    let futureMono: Instant = {nanos: time.monotonic().nanos + hour}
+    t.assertEq(elapsedMonotonic(futureMono).nanos, 0u)
+    let wall = time.now()
+    let mono = time.monotonic()
+    time.sleep(fromMillis(2u))
+    t.assertTrue(elapsedMonotonic(mono).nanos >= 2000000u)
+    t.assertTrue(elapsed(wall).nanos < hour)
+    let none: Duration = {nanos: 0u}
+    time.sleep(none)
+    let tiny: Duration = {nanos: 1000u}
+    let before = time.monotonic()
+    time.sleep(tiny)
+    t.assertTrue(elapsedMonotonic(before).nanos >= NANOS_PER_MILLI)
+    let fraction: Instant = {nanos: 1999999999u}
+    t.assertEq(formatISO8601(fraction), "1970-01-01T00:00:01Z")
+    t.assertEq(formatISO8601({nanos: 0u}), "1970-01-01T00:00:00Z")
+    t.assertEq(formatISO8601({nanos: 18446744073709551615u}), "2554-07-21T23:34:33Z")
+    let kolkata = unwrapOpt(fromNullableZone("Asia/Kolkata"))
+    let (civilTime, offset) = toDateTimeLocal({nanos: 0u}, kolkata)
+    t.assertEq(offset, 19800)
+    t.assertEq(civilTime.hour, 5u)
+    t.assertEq(civilTime.minute, 30u)
+    let (_, utcOffset) = toDateTimeLocal({nanos: 0u}, unwrapOpt(fromNullableZone("UTC")))
+    t.assertEq(utcOffset, 0)
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("clocks", "Time sources", clocks)
     let unit1 = new TestUnit("calendar", "Leap day and timezone conversion", calendar)
     let unit2 = new TestUnit("timers", "Delivery and cancellation", timers)
-    let suite = new UnitSet("std.time", "", [unit0, unit1, unit2])
+    let unit3 = new TestUnit("ranges", "Epoch, pre-epoch and too-late inputs, offsets, invalid fields, overflow", ranges)
+    let unit4 = new TestUnit("days", "Signed whole days around the 24-hour boundary", days)
+    let unit5 = new TestUnit("domains", "Wall and monotonic readings, sleeps, formatting and offsets", domains)
+    let suite = new UnitSet("std.time", "", [unit0, unit1, unit2, unit3, unit4, unit5])
     return suite.run()
 }

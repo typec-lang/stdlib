@@ -10,12 +10,33 @@
 from std._ffi.stdsys import sys as sysFFI
 from std._ffi.stdenv import env as envFFI
 
+local fn windowsSeparator(b: uint) -> bool = b == 0x5Cu || b == 0x2Fu
+
+local fn uncPartEnd(p: string, start: uint) -> uint {
+    let end = start
+    while end < p.bytesLength() && !windowsSeparator(p.byteAt(end)) { end = end + 1u }
+    if end == start { return start }
+    // A server or share cannot be ".", ".." or the device prefix "?".
+    let first = p.byteAt(start)
+    if end == start + 1u && (first == 0x2Eu || first == 0x3Fu) { return start }
+    if end == start + 2u && first == 0x2Eu && p.byteAt(start + 1u) == 0x2Eu { return start }
+    return end
+}
+
 local fn isRooted(p: string, windows: bool) -> bool {
     if !windows { return p.startsWith("/") }
-    if p.startsWith("\\\\") { return true }
-    if p.bytesLength() < 3u || p.byteAt(1u) != 0x3Au { return false }
-    let sep = p.byteAt(2u)
-    return sep == 0x5Cu || sep == 0x2Fu
+    let n = p.bytesLength()
+    if n < 3u { return false }
+    let first = p.byteAt(0u)
+    if p.byteAt(1u) == 0x3Au {
+        let letter = (first >= 65u && first <= 90u) || (first >= 97u && first <= 122u)
+        return letter && windowsSeparator(p.byteAt(2u))
+    }
+    if !windowsSeparator(first) || !windowsSeparator(p.byteAt(1u)) { return false }
+    let serverEnd = uncPartEnd(p, 2u)
+    if serverEnd == 2u || serverEnd == n { return false }
+    let share = serverEnd + 1u
+    return uncPartEnd(p, share) > share
 }
 
 local fn underHome(tail: string) -> string? {
@@ -145,13 +166,12 @@ namespace sys {
      * @brief Locate the directory for the user's configuration files.
      *
      * @details Linux and other Unix systems use `XDG_CONFIG_HOME` when it is an absolute
-     * path and `$HOME/.config` otherwise; a relative value is ignored, as the XDG
-     * specification says. macOS uses `$HOME/Library/Application Support` and Windows
-     * `%APPDATA%`. Each call reads the environment again. Nothing is created or checked
-     * on disk: create an application folder under the result before writing.
+     * path and `$HOME/.config` otherwise. macOS uses `$HOME/Library/Application Support`.
+     * Windows uses `%APPDATA%`. It requires a drive letter, colon and separator,
+     * or a UNC path with both a server and a share. Device paths are excluded. Each call reads
+     * the environment again without accessing the directory.
      *
-     * @return The absolute directory path, or `null` when the home directory (or on
-     *         Windows `%APPDATA%`) is unset, empty or relative.
+     * @return The absolute directory path, or `null` if no supported root is available.
      */
     fn configDir() -> string? = userRoot("XDG_CONFIG_HOME", "/.config", "/Library/Application Support", "APPDATA")
 
@@ -159,12 +179,12 @@ namespace sys {
      * @brief Locate the directory for the user's cached, re-creatable data.
      *
      * @details Linux and other Unix systems use `XDG_CACHE_HOME` when it is an absolute
-     * path and `$HOME/.cache` otherwise; a relative value is ignored. macOS uses
-     * `$HOME/Library/Caches` and Windows `%LOCALAPPDATA%`. Each call reads the environment
-     * again, and nothing is created or checked on disk.
+     * path and `$HOME/.cache` otherwise. macOS uses
+     * `$HOME/Library/Caches` and Windows `%LOCALAPPDATA%`. Windows accepts the same
+     * drive and UNC roots as configDir and excludes device paths. Each call reads
+     * the environment again without accessing the directory.
      *
-     * @return The absolute directory path, or `null` when the home directory (or on
-     *         Windows `%LOCALAPPDATA%`) is unset, empty or relative.
+     * @return The absolute directory path, or `null` if no supported root is available.
      */
     fn cacheDir() -> string? = userRoot("XDG_CACHE_HOME", "/.cache", "/Library/Caches", "LOCALAPPDATA")
 }

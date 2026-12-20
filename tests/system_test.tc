@@ -101,8 +101,13 @@ fn concurrentEnvironment(mut t: TestUnit) {
     t.assertTrue(isNone(env.get(name)))
 }
 
+fn setRoot(name: string, value: string?) -> Status<int> {
+    if value == null { return env.unset(name) }
+    return env.set(name, value)
+}
+
 fn put(name: string, value: string?) {
-    if value == null { expectDone(env.unset(name)) } else { expectDone(env.set(name, value)) }
+    expectDone(setRoot(name, value))
 }
 
 fn saved(name: string) -> string? = if isNone(env.get(name)) => null else unwrapOpt(env.get(name))
@@ -110,18 +115,27 @@ fn saved(name: string) -> string? = if isNone(env.get(name)) => null else unwrap
 fn userRoots(mut t: TestUnit) {
     let platform = sys.platform()
     t.assertFalse(sys.arch().isEmpty())
-    let keys = ["HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "APPDATA", "LOCALAPPDATA"]
+    let keys = if platform == "windows" => ["APPDATA", "LOCALAPPDATA"] else ["HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]
     let before: string?[] = []
     foreach _, k in keys { before.push(saved(k)) }
     if platform == "windows" {
-        put("APPDATA", "C:\\Users\\u\\AppData\\Roaming")
-        put("LOCALAPPDATA", "D:/cache")
+        t.assertTrue(isDone(env.set("APPDATA", "C:\\Users\\u\\AppData\\Roaming")))
+        t.assertTrue(isDone(env.set("LOCALAPPDATA", "D:/cache")))
         t.assertEq(sys.configDir() ?? "", "C:\\Users\\u\\AppData\\Roaming")
         t.assertEq(sys.cacheDir() ?? "", "D:/cache")
-        put("APPDATA", "relative\\dir")
-        t.assertNull(sys.configDir())
-        put("LOCALAPPDATA", null)
-        t.assertNull(sys.cacheDir())
+        foreach p in ["C:/x", "z:\\", "\\\\server\\share", "\\\\server\\C$\\folder", "//host/share"] {
+            foreach k in keys { t.assertTrue(isDone(env.set(k, p))) }
+            t.assertEq(sys.configDir() ?? "", p)
+            t.assertEq(sys.cacheDir() ?? "", p)
+        }
+        let invalid: string?[] = [null, "", "1:/x", "?:/x", "D:tmp", "relative\\dir", "\\dir",
+            "\\\\", "\\\\server", "\\\\server\\", "\\\\server\\\\share", "\\\\host\\..",
+            "\\\\?\\C:\\x", "\\\\.\\pipe\\p"]
+        foreach p in invalid {
+            foreach k in keys { t.assertTrue(isDone(setRoot(k, p))) }
+            t.assertNull(sys.configDir())
+            t.assertNull(sys.cacheDir())
+        }
     } else {
         let missing = "/var/typec-missing-" + sys.pid()
         put("HOME", missing + "/")
@@ -150,7 +164,15 @@ fn userRoots(mut t: TestUnit) {
         put("HOME", "relative/home")
         t.assertNull(sys.configDir())
     }
-    foreach i, k in keys { put(k, before[i]) }
+    foreach i, k in keys {
+        t.assertTrue(isDone(setRoot(k, before[i])))
+        if before[i] == null {
+            t.assertFalse(env.has(k))
+        } else {
+            t.assertTrue(env.has(k))
+            t.assertEq(env.getOr(k, ""), before[i] ?? "")
+        }
+    }
     let config = sys.configDir()
     t.assertTrue(config == null || config.length() > 1u)
 }

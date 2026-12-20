@@ -9,6 +9,7 @@
 from std.testing.test import TestUnit, UnitSet
 from std.encoding import hex
 from std._ffi.string import __str
+from std.text import lines
 
 fn valid(s: string) -> bool = string.validate(s.bytes()) != null
 
@@ -126,10 +127,29 @@ fn byteHelpers(mut t: TestUnit) {
     t.assertEq(partial, "h\u{FFFD}")
 }
 
+fn lineCase(mut t: TestUnit, input: string, expected: string[]) {
+    foreach parts in [lines(input), input.splitByLines(), __str.split_by_lines(input)] {
+        t.assertEq(parts.length, expected.length)
+        t.assertEq("|".join(parts), "|".join(expected))
+    }
+}
+
+fn lineEndings(mut t: TestUnit) {
+    lineCase(t, "", [""])
+    lineCase(t, "a\nb", ["a", "b"])
+    lineCase(t, "a\r\nb", ["a", "b"])
+    lineCase(t, "\r\n\n", ["", "", ""])
+    lineCase(t, "a\rb", ["a\rb"])
+    lineCase(t, "a\r", ["a\r"])
+    lineCase(t, "a\r\r\nb", ["a\r", "b"])
+    lineCase(t, "é\r🌙\n\r", ["é\r🌙", "\r"])
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("utf8Boundaries", "Trim, filter and truncate keep whole characters", utf8Boundaries)
     let unit1 = new TestUnit("builtins", "Every string slot through its built-in method", builtins)
     let unit2 = new TestUnit("byteHelpers", "Byte copies, searches, moves and number scans", byteHelpers)
     let suite = new UnitSet("std.strings", "", [unit0, unit1, unit2])
+    suite.addUnit(new TestUnit("lineEndings", "Split at LF and CRLF while preserving lone CR", lineEndings))
     return suite.run()
 }

@@ -364,7 +364,7 @@ fn padEnd(s: string, width: uint, fill: string) -> string {
 }
 
 /**
- * @brief Split text into lines.
+ * @brief Split at LF or CRLF and preserve lone carriage returns.
  *
  * @details Breaks at `\n` and `\r\n`, which are removed. Every break ends a line, so
  * text ending in a newline yields a final empty string, and empty text is one empty line.

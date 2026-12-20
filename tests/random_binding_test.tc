@@ -1,0 +1,80 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file random_binding_test.tc
+ * @brief The three native NanoID generators and their public wrappers.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std._ffi.stdrandom import rng
+from std._ffi.string import __str
+from std.random import nanoid, nanoidSize, nanoidCustom
+
+let const DEFAULT = "-_0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+fn within(id: string, alphabet: string) -> bool {
+    let allowed = alphabet.bytes()
+    foreach _, b in id.bytes() { if !allowed.contains(b) { return false } }
+    return true
+}
+
+fn generators(mut t: TestUnit) {
+    let simple = rng.nanoid_simple() ?? ""
+    t.assertEq(simple.length(), 21u)
+    t.assertTrue(within(simple, DEFAULT))
+    foreach _, n in [1u, 2u, 64u, 1000u] {
+        let id = rng.nanoid_generate(n) ?? ""
+        t.assertEq(id.length(), n)
+        t.assertTrue(within(id, DEFAULT))
+    }
+    let custom = rng.nanoid_custom("01", 200u) ?? ""
+    t.assertEq(custom.length(), 200u)
+    t.assertTrue(within(custom, "01"))
+    t.assertEq(rng.nanoid_custom("x", 6u) ?? "", "xxxxxx")
+    let ascii = rng.nanoid_custom("!~ ", 50u) ?? ""
+    t.assertEq(ascii.length(), 50u)
+    t.assertTrue(within(ascii, "!~ "))
+    let all: byte[] = []
+    foreach b in 1u, 128u { all.push(b as byte) }
+    let widest = __str.from_bytes(all, 127u)
+    let big = rng.nanoid_custom(widest, 300u) ?? ""
+    t.assertEq(big.length(), 300u)
+    t.assertTrue(within(big, widest))
+}
+
+fn rejected(mut t: TestUnit) {
+    t.assertNull(rng.nanoid_generate(0u))
+    t.assertNull(rng.nanoid_generate(4294967297u))
+    t.assertNull(rng.nanoid_generate(2147483648u))
+    t.assertNull(rng.nanoid_custom("ab", 0u))
+    t.assertNull(rng.nanoid_custom("ab", 4294967297u))
+    t.assertNull(rng.nanoid_custom("", 4u))
+    t.assertNull(rng.nanoid_custom("aba", 4u))
+    t.assertNull(rng.nanoid_custom("aé", 4u))
+    t.assertNull(rng.nanoid_custom("a\u{0}b", 4u))
+    t.assertEq(nanoidSize(0u), "")
+    t.assertEq(nanoidSize(4294967297u), "")
+    t.assertEq(nanoidCustom("aa", 5u), "")
+    t.assertEq(nanoidCustom("é", 5u), "")
+    t.assertEq(nanoidCustom("", 5u), "")
+}
+
+fn publicCalls(mut t: TestUnit) {
+    let id = nanoid()
+    t.assertEq(id.length(), 21u)
+    t.assertTrue(within(id, DEFAULT))
+    t.assertEq(nanoidSize(9u).length(), 9u)
+    t.assertEq(nanoidCustom("z", 3u), "zzz")
+    let hexId = nanoidCustom("0123456789abcdef", 32u)
+    t.assertEq(hexId.length(), 32u)
+    t.assertTrue(within(hexId, "0123456789abcdef"))
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("generators", "Lengths and membership for all three generators", generators)
+    let unit1 = new TestUnit("rejected", "Rejected sizes and alphabets give null and empty strings", rejected)
+    let unit2 = new TestUnit("publicCalls", "std.random NanoID wrappers", publicCalls)
+    let suite = new UnitSet("std._ffi.stdrandom", "", [unit0, unit1, unit2])
+    return suite.run()
+}

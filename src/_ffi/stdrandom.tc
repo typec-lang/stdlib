@@ -23,6 +23,10 @@
  *
  * Default alphabet (64 symbols, URL-safe):
  *   - _ 0-9 a-z A-Z
+ *
+ * Each symbol comes from one random byte, with bytes beyond the largest multiple of the
+ * alphabet size discarded, so every symbol is equally likely. A rejected size or alphabet
+ * returns `null`; the std.random wrappers turn `null` into an empty string.
  */
 extern rng from "stdrandom" = {
 
@@ -40,17 +44,21 @@ extern rng from "stdrandom" = {
      *
      * @details Uses the default alphabet.
      *
-     * @param size Number of characters (must be > 0).
-     * @return Null on platform RNG failure or invalid size.
+     * @param size Number of characters, from 1 to 2147483647.
+     * @return The identifier, or `null` for a size outside that range, a failed
+     *         allocation or a platform RNG failure.
      */
     fn nanoid_generate(size: uint) -> string?
 
     /**
      * @brief Generate a cryptographically secure ID from a custom alphabet.
      *
-     * @param alphabet NUL-terminated string of symbols (<= 256 unique chars).
-     * @param size Number of characters to generate (must be > 0).
-     * @return Null on platform RNG failure, invalid size, or empty alphabet.
+     * @param alphabet The symbols: 1 to 127 distinct ASCII characters, none of them U+0000.
+     *        A repeated, non-ASCII or NUL symbol rejects the alphabet, because sampling is
+     *        per byte and a repeat would be drawn more often.
+     * @param size Number of characters to generate, from 1 to 2147483647.
+     * @return The identifier, or `null` for a rejected alphabet or size, a failed
+     *         allocation or a platform RNG failure.
      */
     fn nanoid_custom(alphabet: string, size: uint) -> string?
 }

@@ -7,6 +7,7 @@
  * @brief Typed navigation, persistent edits and streaming JSON output.
  */
 from std.testing.test import TestUnit, UnitSet
+from std.core import Iterable, Iterator
 from std.json import parse, ParseResult, Json, JsonEntry, JsonValue, JsonWriter, Kind, stringify, writeTo, PathSegment, getPath, setPath, setMany, merge, push, removeKey, removeAt
 
 fn document(s: string) -> Json {
@@ -177,6 +178,68 @@ fn exhaustion(mut t: TestUnit) {
     t.assertEq(keys, "a:Array;b:Object;d:Number;")
 }
 
+fn expectNext<K>(mut t: TestUnit, mut *it: Iterator<K, Json>, key: K, value: string) {
+    if !it.hasNext() {
+        t.fail("iterator ended early")
+        return
+    }
+    let (k, v) = it.next()
+    t.assertTrue(k == key)
+    t.assertEq(v.toString()!, value)
+}
+
+fn interleave<K>(mut t: TestUnit, mut *view: Iterable<K, Json>, keys: K[], values: string[]) {
+    let a = view.getIterator()
+    let b = view.getIterator()
+    expectNext<K>(t, a, keys[0u], values[0u])
+    expectNext<K>(t, b, keys[0u], values[0u])
+    foreach i in 1u, keys.length { expectNext<K>(t, a, keys[i], values[i]) }
+    t.assertFalse(a.hasNext())
+    t.assertTrue(b.hasNext())
+    let fresh = view.getIterator()
+    expectNext<K>(t, fresh, keys[0u], values[0u])
+    foreach i in 1u, keys.length { expectNext<K>(t, b, keys[i], values[i]) }
+    t.assertFalse(b.hasNext())
+    t.assertFalse(a.hasNext())
+
+    let n = 0u
+    foreach k, v in view {
+        t.assertTrue(k == keys[n])
+        t.assertEq(v.toString()!, values[n])
+        n += 1u
+    }
+    t.assertEq(n, keys.length)
+    expectNext<K>(t, fresh, keys[1u], values[1u])
+}
+
+fn independentIterators(mut t: TestUnit) {
+    let array = document("[7,9]").values()!
+    interleave<uint>(t, array, [0u, 1u], ["7", "9"])
+    expectNext<uint>(t, array, 0u, "7")
+    let sum = 0u
+    foreach i, v in array { sum += i + v.asUint()! }
+    t.assertEq(sum, 17u)
+    expectNext<uint>(t, array, 1u, "9")
+    t.assertFalse(array.hasNext())
+    expectNext<uint>(t, array.getIterator(), 0u, "7")
+
+    let object = document("{\"a\":7,\"b\":9}").entries()!
+    interleave<string>(t, object, ["a", "b"], ["7", "9"])
+    expectNext<string>(t, object, "a", "7")
+    let order = ""
+    foreach k, _ in object { order = order + k }
+    t.assertEq(order, "ab")
+    expectNext<string>(t, object, "b", "9")
+    t.assertFalse(object.hasNext())
+    expectNext<string>(t, object.getIterator(), "a", "7")
+
+    let nested = document("{\"array\":[[7],{\"b\":9},[]],\"object\":{\"a\":7,\"b\":[9],\"a\":{\"k\":11}}}")
+    interleave<uint>(t, nested["array"]!.values()!, [0u, 1u, 2u], ["[7]", "{\"b\":9}", "[]"])
+    interleave<string>(t, nested["object"]!.entries()!, ["a", "b", "a"], ["7", "[9]", "{\"k\":11}"])
+    t.assertFalse(document("{}").entries()!.getIterator().hasNext())
+    t.assertFalse(document("[]").values()!.getIterator().hasNext())
+}
+
 fn nullAndDuplicates(mut t: TestUnit) {
     let j = document("{\"z\":null,\"a\":1,\"a\":2}")
     t.assertTrue(j.get("z") != null)
@@ -303,5 +366,6 @@ fn main() -> uint {
     let unit7 = new TestUnit("writerReuse", "Prefix offsets, growth, reset and tree-equivalent output", writerReuse)
     let unit8 = new TestUnit("nestedPaths", "Misses keep the root and edits share siblings", nestedPaths)
     let suite = new UnitSet("std.json", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6, unit7, unit8])
+    suite.addUnit(new TestUnit("independentIterators", "Manual and generic JSON traversal", independentIterators))
     return suite.run()
 }

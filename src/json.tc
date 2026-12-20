@@ -9,7 +9,7 @@
  * @details Use Json for typed reads. Call toValue() to materialize a tree for editing.
  */
 
-from std.core import Iterator
+from std.core import Iterator, Iterable
 from std._ffi.json import stdjson, JsonHandle
 from std._ffi.stdmath import MathAPI
 from std._ffi.string import __str
@@ -185,11 +185,14 @@ type JsonValue = variant {
 /**
  * @brief Iterator over a JSON object's entries.
  *
- * @details Yields (key, value) pairs in document order, duplicate keys included. Single
- * use: the cursor does not rewind, and `getIterator()` returns the same iterator.
+ * @details Yields (key, value) pairs in document order, duplicate keys included.
+ * Each `foreach` or `getIterator()` starts at the first key. To continue a partial
+ * traversal, call `hasNext()` and `next()` on the same cursor.
  */
-type JsonObjectIterator = class Iterator<string, Json> {
+type JsonObjectIterator = class Iterator<string, Json>, Iterable<string, Json> {
     let local docHandle: JsonHandle
+    let local const first: uint
+    let local const count: uint
     let local cursor: uint
     let local remaining: uint
     let local prefKey: string
@@ -205,12 +208,13 @@ type JsonObjectIterator = class Iterator<string, Json> {
      */
     mut fn init(*docHandle: JsonHandle, first: uint, count: uint) {
         this.docHandle = docHandle
+        this.first = first
+        this.count = count
         this.cursor = first
         this.remaining = count
         this.prefKey = ""
         this.prefVal = _JSON_NO_NODE
         this.hasPref = false
-        this.advance()
     }
 
     local mut fn advance() {
@@ -236,18 +240,23 @@ type JsonObjectIterator = class Iterator<string, Json> {
     }
 
     /**
-     * @brief Continue iteration from the current cursor.
+     * @brief Start a separate traversal of the same object.
      *
-     * @return This iterator without rewinding.
+     * @return A fresh cursor sharing the parsed document.
      */
-    fn *getIterator() -> JsonObjectIterator { return this }
+    fn *getIterator() -> new JsonObjectIterator {
+        return new JsonObjectIterator(this.docHandle, this.first, this.count)
+    }
 
     /**
      * @brief Check whether another entry is available.
      *
      * @return True when another call to `next` can yield an entry.
      */
-    mut fn *hasNext() -> bool { return this.hasPref }
+    mut fn *hasNext() -> bool {
+        if !this.hasPref && this.remaining > 0u { this.advance() }
+        return this.hasPref
+    }
 
     /**
      * @brief Advance the iterator.
@@ -256,7 +265,7 @@ type JsonObjectIterator = class Iterator<string, Json> {
      * @throws "JsonObjectIterator: no more entries" once the entries are exhausted.
      */
     mut fn *next() -> (string, Json) {
-        if !this.hasPref { throw "JsonObjectIterator: no more entries" }
+        if !this.hasNext() { throw "JsonObjectIterator: no more entries" }
         let k = this.prefKey
         let vi = this.prefVal
         this.advance()
@@ -267,14 +276,16 @@ type JsonObjectIterator = class Iterator<string, Json> {
 /**
  * @brief Iterator over a JSON array's values. Yields (index, value) pairs in order.
  *
- * @details Single use: the cursor does not rewind, and `getIterator()` returns the same
- * iterator.
+ * @details Each `foreach` or `getIterator()` starts at index zero. To continue a
+ * partial traversal, call `hasNext()` and `next()` on the same cursor.
  */
-type JsonArrayIterator = class Iterator<uint, Json> {
+type JsonArrayIterator = class Iterator<uint, Json>, Iterable<uint, Json> {
     let local docHandle: JsonHandle
+    let local const first: uint
+    let local const count: uint
     let local cursor: uint
     let local remaining: uint
-    let local flat: bool
+    let local const flat: bool
     let local nextIdx: uint
     let local prefVal: uint
     let local hasPref: bool
@@ -289,13 +300,14 @@ type JsonArrayIterator = class Iterator<uint, Json> {
      */
     mut fn init(*docHandle: JsonHandle, first: uint, count: uint, flat: bool) {
         this.docHandle = docHandle
+        this.first = first
+        this.count = count
         this.cursor = first
         this.remaining = count
         this.flat = flat
         this.nextIdx = 0u
         this.prefVal = _JSON_NO_NODE
         this.hasPref = false
-        this.advance()
     }
 
     local mut fn advance() {
@@ -323,18 +335,23 @@ type JsonArrayIterator = class Iterator<uint, Json> {
     }
 
     /**
-     * @brief Continue iteration from the current cursor.
+     * @brief Start a separate traversal of the same array.
      *
-     * @return This iterator without rewinding.
+     * @return A fresh cursor sharing the parsed document.
      */
-    fn *getIterator() -> JsonArrayIterator { return this }
+    fn *getIterator() -> new JsonArrayIterator {
+        return new JsonArrayIterator(this.docHandle, this.first, this.count, this.flat)
+    }
 
     /**
      * @brief Check whether another entry is available.
      *
      * @return True when another call to `next` can yield an entry.
      */
-    mut fn *hasNext() -> bool { return this.hasPref }
+    mut fn *hasNext() -> bool {
+        if !this.hasPref && this.remaining > 0u { this.advance() }
+        return this.hasPref
+    }
 
     /**
      * @brief Advance the iterator.
@@ -343,7 +360,7 @@ type JsonArrayIterator = class Iterator<uint, Json> {
      * @throws "JsonArrayIterator: no more values" once the values are exhausted.
      */
     mut fn *next() -> (uint, Json) {
-        if !this.hasPref { throw "JsonArrayIterator: no more values" }
+        if !this.hasNext() { throw "JsonArrayIterator: no more values" }
         let i = this.nextIdx
         let vi = this.prefVal
         this.nextIdx = this.nextIdx + 1u
@@ -622,7 +639,8 @@ type Json = class {
             let out: JsonValue[] = []
             let it = this.values()
             if it != null {
-                foreach _i, child in it {
+                while it.hasNext() {
+                    let (_, child) = it.next()
                     out.push(child.toValue())
                 }
             }
@@ -632,7 +650,8 @@ type Json = class {
             let entries: JsonEntry[] = []
             let it = this.entries()
             if it != null {
-                foreach key, child in it {
+                while it.hasNext() {
+                    let (key, child) = it.next()
                     let e: JsonEntry = { key: key, value: child.toValue() }
                     entries.push(e)
                 }

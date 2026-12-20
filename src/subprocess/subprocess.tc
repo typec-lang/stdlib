@@ -255,9 +255,11 @@ type Command = class {
     let argv: string[]      // argv[0] is the program name
 
     /**
-     * @brief The environment passed to the child.
+     * @brief The child's explicit `KEY=VALUE` entries. An empty list inherits the parent environment.
+     *
+     * @details Use @ref envVar for name validation and replacement using the platform's case rules.
      */
-    let envp: string[]      // "KEY=VALUE" strings; empty = inherit parent env
+    let envp: string[]
 
     /**
      * @brief The child's working directory.
@@ -268,6 +270,7 @@ type Command = class {
      * @brief The standard streams to connect to pipes.
      */
     let pipeFlags: int      // stdio PIPE_* bitmask
+    let local envError: int
 
     /**
      * @brief Prepare a command for the given executable.
@@ -279,6 +282,7 @@ type Command = class {
         this.envp = []
         this.workdir = ""
         this.pipeFlags = 0
+        this.envError = 0
     }
 
     /**
@@ -306,25 +310,38 @@ type Command = class {
     }
 
     /**
-     * @brief Set an environment variable (overrides inheriting the parent env).
+     * @brief Set or replace one variable in the child's environment.
      *
-     * @details Setting any variable gives the child exactly the variables set here, not the
-     * parent's: copy what it needs, such as PATH or HOME, from std.os.env. The program
-     * itself is still looked up on the parent's PATH. Setting a key again replaces its value.
+     * @details The first setting replaces the inherited environment. Copy any variables
+     * the child needs from std.os.env. The program is still found on the parent's PATH.
+     * Names are case-sensitive on POSIX and case-insensitive on Windows. The last
+     * setting supplies both the spelling and the value.
+     *
+     * An empty name, an `=` in the name or a NUL in either argument leaves the entries
+     * unchanged. Further calls to envVar are ignored. Each call to start, run or output
+     * returns Err(-22) before launching a child. Build a new Command to retry.
      *
      * @param key The variable name.
-     * @param value The supplied value.
+     * @param value The value, which may be empty or contain `=`.
      * @return This instance for chaining.
      */
     mut fn *envVar(key: string, value: string) -> Self {
-        let prefix = key + "="
-        foreach i in 0u, this.envp.length {
-            if this.envp[i].startsWith(prefix) {
-                this.envp[i] = prefix + value
-                return this
-            }
+        if this.envError != 0 { return this }
+        if value.contains("\u{0000}") {
+            this.envError = -22
+            return this
         }
-        this.envp.push(prefix + value)
+        let index = proc.proc_env_index(this.envp, key)
+        if index < -1 {
+            this.envError = index
+            return this
+        }
+        let entry = key + "=" + value
+        if index == -1 {
+            this.envp.push(entry)
+        } else {
+            this.envp[index as uint] = entry
+        }
         return this
     }
 
@@ -342,17 +359,16 @@ type Command = class {
     /**
      * @brief Launch the child.
      *
-     * @details Connects the streams named by `pipeFlags`. Ok(Child) on success, or Err with a
-     * spawn code (-5 for a missing executable, -6 for permission denied; see std._ffi.stdproc).
-     *
-     * NOTE: named `start` because `spawn` is a reserved keyword in Type-C and
-     * cannot be a method name. `run()`/`output()` are the common entry points.
+     * @details Connects the streams named by `pipeFlags`. An invalid envVar setting
+     * returns Err(-22) before launch. Spawn errors include -5 for a missing executable
+     * and -6 for permission denied (see std._ffi.stdproc).
      *
      * @return A handle to the child or an error code.
      */
     fn *start() -> Result<Child, int> = this.startWith(this.pipeFlags)
 
     local fn *startWith(flags: int) -> Result<Child, int> {
+        if this.envError != 0 { return Result.Err(this.envError) }
         let program = this.argv[0u]
         let (handle, code) = proc.proc_spawn(program, this.argv, this.envp, this.workdir, flags)
         if code != 0 {
@@ -369,7 +385,7 @@ type Command = class {
      *
      * @details Ignores `pipeFlags` and leaves it unchanged, so the command can be reused.
      *
-     * @return The exit status or a spawn or wait error code.
+     * @return The exit status or an error code, including -22 for an invalid envVar setting.
      */
     mut fn run() -> Result<ExitStatus, int> {
         return match this.startWith(0) {
@@ -386,7 +402,8 @@ type Command = class {
      * killed and reaped on a read error. Standard input is inherited and `pipeFlags`
      * is left unchanged.
      *
-     * @return The exit status with the stdout and stderr bytes, or an error code.
+     * @return The exit status with stdout and stderr bytes, or an error code including
+     * -22 for an invalid envVar setting.
      */
     mut fn output() -> Result<ProcOutput, int> {
         match this.startWith(PIPE_STDOUT | PIPE_STDERR) {

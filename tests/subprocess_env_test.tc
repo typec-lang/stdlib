@@ -1,0 +1,132 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file subprocess_env_test.tc
+ * @brief Command environment replacement, name matching and launch errors.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std.subprocess.subprocess import Command
+from std._ffi.stdproc import proc
+from std.common import Result, unwrap, expectDone, isNone, unwrapOpt
+from std.sys import sys
+from std.os import env
+from std.fs.fs import fs
+
+fn printEnv() -> Command {
+    if sys.platform() == "windows" {
+        return new Command("cmd.exe").args(["/d", "/c", "set"])
+    }
+    return new Command("/usr/bin/env")
+}
+
+fn replacement(mut t: TestUnit) {
+    let key = "TYPEC_EXPLICIT_" + sys.pid()
+    let parent = key + "_PARENT"
+    let saved = env.get(parent)
+    expectDone(env.set(parent, "inherited"))
+    let cmd = printEnv().envVar(key + "_LONG", "prefix").envVar(key, "old").envVar(key, "new=a=b")
+    let windows = sys.platform() == "windows"
+    if windows { cmd.envVar("SystemRoot", env.getOr("SystemRoot", "C:\\Windows")) }
+    let result = cmd.output()
+    if isNone(saved) { expectDone(env.unset(parent)) }
+    else { expectDone(env.set(parent, unwrapOpt(saved))) }
+    let out = unwrap(result)
+    t.assertEq(out.status.code, 0)
+    let matches = 0u
+    let longer = 0u
+    foreach line in string(out.stdout).split("\n") {
+        t.assertFalse(line.startsWith(parent + "="))
+        if line.startsWith(key + "=") {
+            matches = matches + 1u
+            t.assertEq(line.trim(), key + "=new=a=b")
+        }
+        if line.trim() == key + "_LONG=prefix" { longer = longer + 1u }
+    }
+    t.assertEq(matches, 1u)
+    t.assertEq(longer, 1u)
+    t.assertEq(cmd.envp.length, if windows => 3u else 2u)
+    cmd.envVar(key, "")
+    t.assertEq(cmd.envp[1u], key + "=")
+}
+
+fn caseRules(mut t: TestUnit) {
+    let windows = sys.platform() == "windows"
+    let cmd = printEnv().envVar("TYPEC_CASE", "first").envVar("typec_case", "last")
+    t.assertEq(cmd.envp.length, if windows => 1u else 2u)
+    if windows { cmd.envVar("SystemRoot", env.getOr("SystemRoot", "C:\\Windows")) }
+    let out = unwrap(cmd.output())
+    t.assertEq(out.status.code, 0)
+    let upper = 0u
+    let lower = 0u
+    foreach line in string(out.stdout).split("\n") {
+        if line.trim() == "TYPEC_CASE=first" { upper = upper + 1u }
+        if line.trim() == "typec_case=last" { lower = lower + 1u }
+    }
+    t.assertEq(upper, if windows => 0u else 1u)
+    t.assertEq(lower, 1u)
+
+    let names = ["OTHER=Å=old", "Å=first", "Ä".repeat(150u) + "=second"]
+    t.assertEq(proc.proc_env_index(names, "Å"), 1)
+    t.assertEq(proc.proc_env_index(names, "å"), if windows => 1 else -1)
+    t.assertEq(proc.proc_env_index(names, "ä".repeat(150u)), if windows => 2 else -1)
+    t.assertEq(proc.proc_env_index(names, "Ä".repeat(149u)), -1)
+    t.assertEq(proc.proc_env_index(names, "OTHER=Å"), -22)
+    t.assertEq(proc.proc_env_index([], ""), -22)
+    t.assertEq(proc.proc_env_index([], "BAD\u{0}NAME"), -22)
+}
+
+fn writeMarker(dir: string) -> Command {
+    if sys.platform() == "windows" {
+        return new Command("cmd.exe").args(["/d", "/c", "echo started>marker"]).cwd(dir)
+    }
+    return new Command("/bin/sh").args(["-c", "printf started > marker"]).cwd(dir)
+}
+
+fn errorCode<T>(r: Result<T, int>) -> int = match r {
+    Result.Err(code) => code,
+    Result.Ok(_) => 0
+}
+
+fn rejected(mut t: TestUnit, dir: string, key: string, value: string) {
+    let cmd = writeMarker(dir).envVar("FAKE", "NAME=old").envVar(key, value)
+    t.assertEq(cmd.envp.length, 1u)
+    t.assertEq(cmd.envp[0u], "FAKE=NAME=old")
+    cmd.envVar("FAKE", "last")
+    t.assertEq(cmd.envp[0u], "FAKE=NAME=old")
+    match cmd.start() {
+        Result.Err(code) { t.assertEq(code, -22) }
+        Result.Ok(child) {
+            child.wait()
+            t.fail("start launched a child with an invalid environment")
+        }
+    }
+    t.assertEq(errorCode(cmd.run()), -22)
+    t.assertEq(errorCode(cmd.output()), -22)
+    t.assertFalse(fs.exists(dir + "/marker"))
+    if fs.exists(dir + "/marker") { expectDone(fs.remove(dir + "/marker")) }
+}
+
+fn invalid(mut t: TestUnit) {
+    let dir = sys.tempDir() + "/typec-env-" + sys.pid()
+    expectDone(fs.mkdir(dir))
+    let control = writeMarker(dir).envVar("FAKE", "NAME=old")
+    if sys.platform() == "windows" { control.envVar("SystemRoot", env.getOr("SystemRoot", "C:\\Windows")) }
+    t.assertEq(unwrap(control.run()).code, 0)
+    t.assertTrue(fs.exists(dir + "/marker"))
+    expectDone(fs.remove(dir + "/marker"))
+    rejected(t, dir, "", "checked")
+    rejected(t, dir, "FAKE=NAME", "checked")
+    rejected(t, dir, "FAKE\u{0}NAME", "checked")
+    rejected(t, dir, "FAKE", "bad\u{0}value")
+    expectDone(fs.remove(dir))
+    t.assertEq(errorCode(new Command("missing\u{0}program").envVar("", "v").run()), -22)
+}
+
+fn main() -> uint {
+    let a = new TestUnit("replacement", "Replace the parent environment and retain equals in values", replacement)
+    let b = new TestUnit("caseRules", "Compare names using the platform case rules", caseRules)
+    let c = new TestUnit("invalid", "Reject bad settings without starting a child", invalid)
+    return new UnitSet("std.subprocess.environment", "", [a, b, c]).run()
+}

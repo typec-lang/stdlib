@@ -221,6 +221,45 @@ fn checkChurn(mut t: TestUnit) {
     t.assertEq(nulls.getOr(new Key(4u), null) ?? -1, 4)
 }
 
+fn checkSetChurn(mut t: TestUnit) {
+    let s = new HashSet<Key>(4u)
+    t.assertTrue(s.add(new Key(3u)))
+    t.assertTrue(s.add(new Key(7u)))
+    t.assertTrue(s.remove(new Key(3u)))
+    t.assertFalse(s.add(new Key(7u)))
+    t.assertEq(s.size(), 1u)
+    t.assertTrue(s.add(new Key(3u)))
+    t.assertEq(s.size(), 2u)
+
+    let big = new HashSet<Key>(2u)
+    foreach round in 0u, 5u {
+        foreach i in 0u, 40u { big.add(new Key(i * 5u + round)) }
+        foreach i in 0u, 40u {
+            if i % 2u == 0u { t.assertTrue(big.remove(new Key(i * 5u + round))) }
+        }
+        foreach i in 0u, 40u {
+            t.assertEq(big.add(new Key(i * 5u + round)), i % 2u == 0u)
+        }
+    }
+    t.assertEq(big.size(), 200u)
+    let seen = new HashSet<Key>()
+    let expected = 0u
+    foreach ordinal, element in big {
+        t.assertEq(ordinal, expected)
+        expected = expected + 1u
+        t.assertTrue(seen.add(element))
+        t.assertTrue(big.contains(element))
+    }
+    t.assertEq(expected, 200u)
+    t.assertEq(big.toArray().length, 200u)
+    foreach i in 0u, 200u { t.assertTrue(big.remove(new Key(i))) }
+    t.assertTrue(big.isEmpty())
+    let empty = big.getIterator()
+    t.assertFalse(empty.hasNext())
+    big.add(new Key(1u))
+    t.assertTrue(big.contains(new Key(1u)))
+}
+
 fn readMissingKey(useBrackets: bool) -> int {
     let key = new Key(1u)
     if useBrackets {
@@ -317,6 +356,7 @@ fn main() -> uint {
     let unit4 = new TestUnit("checkContracts", "Equal pairs, collisions and ties through interfaces", checkContracts)
     let unit5 = new TestUnit("checkReturnedArrays", "Returned key, value and element arrays are copies", checkReturnedArrays)
     let unit6 = new TestUnit("checkChurn", "Wrapped chains, repeated deletion, growth and nullable iteration", checkChurn)
-    let suite = new UnitSet("std.hash", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6])
+    let unit7 = new TestUnit("checkSetChurn", "Set tombstones, duplicates, growth and ordinals", checkSetChurn)
+    let suite = new UnitSet("std.hash", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6, unit7])
     return suite.run()
 }

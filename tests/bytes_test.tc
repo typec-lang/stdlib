@@ -38,6 +38,53 @@ fn buffer(mut t: TestUnit) {
     t.assertEq(string(b.toBytes()), "go")
 }
 
+fn checkAppend(mut t: TestUnit, b: ByteBuffer, expected: string, pos: uint) {
+    t.assertEq(hex.encode(b.toBytes()), expected)
+    t.assertEq(b.length(), expected.bytesLength() / 2u)
+    t.assertEq(b.readPos, pos)
+}
+
+fn appends(mut t: TestUnit) {
+    let data: byte[] = [1, 2, 3]
+    let separate = new ByteBuffer(2u)
+    separate.writeBytes(data)
+    t.assertEq(unwrap(separate.readByte()) as uint, 1u)
+    t.assertEq(unwrap(separate.write(data, 2u)), 2u)
+    checkAppend(t, separate, "0102030102", 1u)
+    t.assertEq(hex.encode(data), "010203")
+
+    foreach count in [4u, 99u] {
+        let partial = new ByteBuffer(4u)
+        partial.writeByte(1)
+        partial.writeByte(2)
+        t.assertEq(unwrap(partial.readByte()) as uint, 1u)
+        let sources = [partial.store]
+        t.assertEq(unwrap(partial.write(sources[0u], 0u)), 0u)
+        checkAppend(t, partial, "0102", 1u)
+        t.assertEq(unwrap(partial.write(sources[0u], count)), 4u)
+        checkAppend(t, partial, "010201020000", 1u)
+    }
+
+    let roomy = new ByteBuffer(8u)
+    roomy.writeByte(1)
+    roomy.writeByte(2)
+    let prefixes = [roomy.store]
+    t.assertEq(unwrap(roomy.write(prefixes[0u], 3u)), 3u)
+    checkAppend(t, roomy, "0102010200", 0u)
+
+    let full = new ByteBuffer(data)
+    t.assertEq(unwrap(full.readByte()) as uint, 1u)
+    let blocks = [full.store]
+    full.writeBytes(blocks[0u])
+    checkAppend(t, full, "010203010203", 1u)
+
+    let spare = new ByteBuffer(4u)
+    spare.writeByte(7)
+    let storage = [spare.store]
+    spare.write(storage[0u])
+    checkAppend(t, spare, "0707000000", 0u)
+}
+
 fn orders(mut t: TestUnit) {
     let b = new ByteBuffer()
     foreach e in [Endian.Big, Endian.Little] {
@@ -185,6 +232,7 @@ fn main() -> uint {
     let unit2 = new TestUnit("codecs", "Valid and malformed inputs", codecs)
     let unit3 = new TestUnit("transfers", "Blocks, growth, truncation and both file interfaces", transfers)
     let unit4 = new TestUnit("urls", "Path round trips, form plus, all bytes, tails and error positions", urls)
-    let suite = new UnitSet("std.bytes", "", [unit0, unit1, unit2, unit3, unit4])
+    let unit5 = new TestUnit("appends", "Independent and overlapping writes with and without growth", appends)
+    let suite = new UnitSet("std.bytes", "", [unit0, unit1, unit2, unit3, unit4, unit5])
     return suite.run()
 }

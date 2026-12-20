@@ -8,6 +8,7 @@
  */
 
 from std.common import Result
+from std._ffi.string import __str
 
 let local const MAX_UINT: uint = 18446744073709551615u
 let local const MAX_DOUBLING: uint = 9223372036854775807u
@@ -33,6 +34,9 @@ type Endian = enum {
 type ByteBuffer = class {
     /**
      * @brief The allocated byte storage.
+     *
+     * @note This array includes unused capacity. Use @ref toBytes for a copy
+     * of just the written bytes.
      */
     let store: byte[]
 
@@ -142,6 +146,21 @@ type ByteBuffer = class {
         this.ensureCapacity(this.len + extra)
     }
 
+    local mut fn append(buf: byte[], n: uint) -> void {
+        if n == 0u { return }
+        this.reserve(n)
+        if buf == this.store {
+            __str.copy_within(this.store, this.len, 0u, n)
+        } else if n == buf.length {
+            this.store.copyFrom(this.len, buf)
+        } else {
+            foreach i in 0u, n {
+                this.store[this.len + i] = buf[i]
+            }
+        }
+        this.len = this.len + n
+    }
+
     local mut fn putUint(v: uint, width: uint, e: Endian) -> void {
         this.reserve(width)
         let base = this.len
@@ -180,12 +199,13 @@ type ByteBuffer = class {
     /**
      * @brief Append all bytes in order.
      *
+     * @details If the input is @ref store, append its contents as they were
+     * before the write, including any unused capacity.
+     *
      * @param data The input data.
      */
     mut fn writeBytes(data: byte[]) -> void {
-        this.reserve(data.length)
-        this.store.copyFrom(this.len, data)
-        this.len = this.len + data.length
+        this.append(data, data.length)
     }
 
     /**
@@ -307,21 +327,15 @@ type ByteBuffer = class {
     /**
      * @brief Append the first @p len bytes of @p buf, as the file `Writer` interface does.
      *
+     * @details Overlapping writes use the original source bytes and length.
+     *
      * @param buf The source bytes.
      * @param len The number of bytes to append; capped at `buf.length`.
      * @return The number of bytes appended.
      */
     mut fn write(buf: byte[], len: uint) -> Result<uint, int> {
         let n = if len < buf.length => len else buf.length
-        this.reserve(n)
-        if n == buf.length {
-            this.store.copyFrom(this.len, buf)
-        } else {
-            foreach i in 0u, n {
-                this.store[this.len + i] = buf[i]
-            }
-        }
-        this.len = this.len + n
+        this.append(buf, n)
         return Result.Ok(n)
     }
 

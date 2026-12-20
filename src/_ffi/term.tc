@@ -72,7 +72,7 @@ extern __term from "term" = {
      *
      * @details In raw mode, returns immediately on keypress.
      * POSIX: read(STDIN_FILENO, &byte, 1).
-     * Windows: ReadConsoleInput for key event, return char value.
+     * Windows uses the same byte stream as read_bytes, including arrow keys.
      *
      * @return Byte value (0-255) on success, -1 on EOF/error.
      */
@@ -84,7 +84,11 @@ extern __term from "term" = {
      * @details After first byte, reads remaining available bytes without blocking.
      * Useful for reading multi-byte escape sequences (e.g., arrow keys).
      * POSIX: read(STDIN_FILENO, buf, max) with poll/select for availability.
-     * Windows: ReadConsoleInput, translate virtual key codes to ANSI sequences.
+     * Windows passes through nonzero console character bytes. A key-down record
+     * with no character translates Up, Down, Right or Left to ESC followed by
+     * [ and A, B, C or D respectively. Other characterless records are skipped.
+     * A short buffer leaves the remaining bytes for the next read on that console,
+     * including read_byte or read_byte_timeout.
      *
      * @param buf Destination byte array (must be pre-allocated).
      * @param max Maximum number of bytes to read, clamped to buf.length before anything is
@@ -99,7 +103,8 @@ extern __term from "term" = {
      *
      * @details If no input available within `timeout_ms` milliseconds, returns -2.
      * POSIX: poll/select on STDIN_FILENO with timeout, then read.
-     * Windows: WaitForSingleObject on stdin handle with timeout.
+     * Windows skips resize, key release and other non-character records against
+     * one deadline. A zero poll examines only the records already queued.
      *
      * @param timeout_ms Maximum milliseconds to wait, capped at 2147483647 on
      *        both platforms. Zero polls without waiting.

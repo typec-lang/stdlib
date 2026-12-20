@@ -96,6 +96,32 @@ fn budgets(mut t: TestUnit) {
     }
 }
 
+fn delayedFailure() -> void {
+    time.sleep(fromMillis(2u))
+    throw "restart"
+}
+
+fn restartWindows(mut t: TestUnit) {
+    foreach _, seconds in [0u, 60u, 18446744073u, 18446744074u, 36028797018963968u, 18446744073709551615u] {
+        let starts = channel<uint>(1u)
+        let ctrl = channel<uint>(1u)
+        let gate = channel<int>(1u)
+        let spec: ChildSpec = {name: "window", start: fn() -> process<void> {
+            if attempt(starts) == 2u {
+                // A zero window expires between failures. Bound the test even if a large window wraps.
+                ctrl.send(1u)
+                return spawn parked(gate)
+            }
+            return spawn delayedFailure()
+        }, policy: RestartPolicy.Permanent}
+        let loop = spawn superviseLoop([spec], RestartStrategy.OneForOne, 1u, seconds, ctrl)
+        t.assertTrue(ends(loop))
+        let (_, status) = loop.tryAwait()
+        t.assertTrue(status == ProcessStatus.Ok)
+        t.assertEq(attempt(starts), if seconds == 0u => 3u else 2u)
+    }
+}
+
 fn exhaustion(mut t: TestUnit) {
     let gate = channel<int>(1u)
     let watch = channel<uint>(1u)
@@ -279,5 +305,6 @@ fn main() -> uint {
     let unit6 = new TestUnit("zeroCodeCrash", "Transient restarts a zero-code crash, not a normal return; repeated start and shutdown", zeroCodeCrash)
     let suite = new UnitSet("std.supervisor", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6])
     suite.addUnit(new TestUnit("overlappingExits", "Restart order and live siblings during overlapping exits", overlappingExits))
+    suite.addUnit(new TestUnit("restartWindows", "Wide restart windows retain both failures", restartWindows))
     return suite.run()
 }

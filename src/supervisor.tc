@@ -9,7 +9,7 @@
  * @details Each child has its own restart policy. The strategy selects which other children restart with it.
  */
 
-from std.time import time
+from std.time import time, NANOS_PER_SEC
 from std.common import Option
 from std.concurrent.primitives import ChannelStatus, Exit, exitOf
 
@@ -123,10 +123,11 @@ local fn shouldRestart(policy: RestartPolicy, crashed: bool) -> bool {
 
 local fn withinRestartBudget(mut state: ChildState, maxRestarts: uint, withinSecs: uint) -> bool {
     let nowNanos: uint = time.monotonic().nanos
-    let windowNanos: uint = withinSecs * 1000000000u
+    // Clip the start of the window to the clock origin before converting to nanoseconds.
+    let earliest = if withinSecs > nowNanos / NANOS_PER_SEC => 0u else nowNanos - withinSecs * NANOS_PER_SEC
     let kept: uint[] = []
     foreach _, t in state.restartTimes {
-        if nowNanos >= t && nowNanos - t <= windowNanos {
+        if t >= earliest && t <= nowNanos {
             kept.push(t)
         }
     }
@@ -241,7 +242,8 @@ local fn restartSet(
  * @param specs The child process specifications.
  * @param strategy The restart strategy.
  * @param maxRestarts The maximum restarts allowed in one window; 0 allows none.
- * @param withinSecs The restart window in seconds.
+ * @param withinSecs Inclusive window in seconds. A window longer than the elapsed
+ *        time covers all previous restarts.
  * @param ctrlChan The supervisor control channel.
  */
 fn superviseLoop(
@@ -326,7 +328,7 @@ type Supervisor = class {
      *
      * @param strategy The restart strategy.
      * @param maxRestarts The maximum restarts allowed in one window.
-     * @param withinSecs The restart window in seconds.
+     * @param withinSecs Inclusive window in seconds. Large windows retain the full restart history.
      */
     mut fn init(strategy: RestartStrategy, maxRestarts: uint, withinSecs: uint) {
         this.children = []

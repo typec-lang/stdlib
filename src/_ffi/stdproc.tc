@@ -28,10 +28,11 @@ type ChildHandle = opaque<ptr>
 extern proc from "stdproc" = {
 
     /**
-     * @brief Spawn a child process. — forks, may block briefly on exec.
+     * @brief Spawn a child process. May block briefly during launch.
      *
-     * @param program Executable path (resolved via PATH if no slash).
-     * @param argv Argument vector including argv[0].
+     * @param program Executable path or bare name to find using the parent's search path.
+     * @param argv Child arguments including argv[0], which can differ from program.
+     *     An empty array supplies [program]. Windows rejects double quotes in argv[0].
      * @param envp "KEY=VALUE" strings; empty = inherit parent env.
      * @param cwd Working directory; empty = inherit parent cwd.
      * @param flags PIPE_* / COMBINE_STDERR bitmask.

@@ -4,11 +4,14 @@
 
 /**
  * @file proc_binding_test.tc
- * @brief Every native process slot on POSIX: exit, signals, polling, pipes and errors.
+ * @brief Program lookup and argv on all hosts, plus POSIX exit, signals, polling and pipes.
  */
 from std.testing.test import TestUnit, UnitSet
 from std._ffi.stdproc import proc, ChildHandle
 from std.sys import sys
+from std.os import env
+from std.fs.fs import fs
+from std.common import expectDone
 from std.time import time, fromMillis
 
 let const PIPE_IN = 0x01
@@ -41,6 +44,67 @@ fn pollUntilDone(mut child: ChildHandle) -> (int, int, int) {
         time.sleep(fromMillis(5u))
     }
     return (0, 0, 0)
+}
+
+fn capture(mut t: TestUnit, program: string, argv: string[], envp: string[], cwd: string) -> string {
+    let (child, err) = proc.proc_spawn(program, argv, envp, cwd, PIPE_OUT)
+    t.assertEq(err, 0)
+    t.assertTrue(child != null)
+    if child == null { return "" }
+    let out = readAll(child)
+    let (code, signaled, waitErr) = proc.proc_wait(child)
+    t.assertTrue(code == 0 && signaled == 0 && waitErr == 0)
+    return out
+}
+
+fn programAndArgs(mut t: TestUnit) {
+    let win = sys.platform() == "windows"
+    let root = env.getOr("SystemRoot", "C:\\Windows")
+    let program = if win => root + "\\System32\\cmd.exe" else "/bin/echo"
+    let argv = if win => ["typec-test-alias", "/d", "/c", "echo", "sample"] else ["typec-test-alias", "sample"]
+    t.assertEq(capture(t, program, argv, [], "").trim(), "sample")
+    t.assertEq(argv[0u], "typec-test-alias")
+    t.assertEq(argv[argv.length - 1u], "sample")
+
+    let none: string[] = []
+    if win {
+        let vars = ["PATH=C:\\typec-missing", "SystemRoot=" + root, "TYPEC_TEST=child"]
+        let args = ["typec-alias", "/d", "/e:on", "/c", "echo", "%TYPEC_TEST%:%CD%"]
+        t.assertEq(capture(t, "cmd", args, vars, root).trim(), "child:" + root)
+        t.assertEq(args[0u], "typec-alias")
+        t.assertFalse(capture(t, root + "\\System32\\hostname.exe", none, [], "").trim().isEmpty())
+        let (invalid, err) = proc.proc_spawn(program, ["bad\"alias", "/d", "/c", "exit"], [], "", 0)
+        if invalid != null { let (_, _, _) = proc.proc_wait(invalid) }
+        t.assertTrue(invalid == null && err == -1)
+    } else {
+        let vars = ["PATH=/typec-missing", "TYPEC_TEST=child"]
+        let args = ["alias/name", "-c", "printf '%s|%s|%s|' \"$0\" \"$TYPEC_TEST\" \"$PATH\"; pwd"]
+        t.assertEq(capture(t, "sh", args, vars, "/"), "alias/name|child|/typec-missing|/\n")
+        t.assertEq(args[0u], "alias/name")
+        t.assertEq(capture(t, "/bin/sh", ["two words", "-c", "printf '%s' \"$0\""], [], ""), "two words")
+        t.assertEq(capture(t, "sh", ["bare alias", "-c", "printf '%s' \"$0\""], [], ""), "bare alias")
+        t.assertEq(capture(t, "echo", none, [], ""), "\n")
+    }
+    t.assertEq(none.length, 0u)
+}
+
+fn missingProgram(mut t: TestUnit) {
+    let dir = sys.tempDir() + "/typec-spawn-" + sys.pid()
+    expectDone(fs.mkdir(dir))
+    let marker = dir + "/ran"
+    let win = sys.platform() == "windows"
+    let shell = if win => env.getOr("SystemRoot", "C:\\Windows") + "\\System32\\cmd.exe" else "/bin/sh"
+    let argv = if win => [shell, "/d", "/c", "echo", "unexpected", ">ran"] else [shell, "-c", "echo unexpected >ran"]
+    foreach program in [dir + "/missing.exe", "typec-no-such-program-" + sys.pid(), ""] {
+        let (child, err) = proc.proc_spawn(program, argv, [], dir, 0)
+        if child != null { let (_, _, _) = proc.proc_wait(child) }
+        t.assertTrue(child == null)
+        t.assertEq(err, -5)
+        t.assertEq(argv[0u], shell)
+        t.assertFalse(fs.exists(marker))
+        if fs.exists(marker) { expectDone(fs.remove(marker)) }
+    }
+    expectDone(fs.remove(dir))
 }
 
 fn exits(mut t: TestUnit) {
@@ -111,10 +175,13 @@ fn pipes(mut t: TestUnit) {
 }
 
 fn main() -> uint {
-    if sys.platform() == "windows" { return 0u }
-    let unit0 = new TestUnit("exits", "Ordinary exit, repeated wait and try_wait, reaped pid, missing executable", exits)
-    let unit1 = new TestUnit("signals", "terminate and kill, bounded try_wait polling against wait, repeated calls", signals)
-    let unit2 = new TestUnit("pipes", "Merged stderr, absent pipes, stdin round trip, env and cwd, separate stderr", pipes)
-    let suite = new UnitSet("std._ffi.stdproc", "", [unit0, unit1, unit2])
+    let programs = new TestUnit("program", "Executable path, argv, child environment and cwd", programAndArgs)
+    let missing = new TestUnit("missing", "A valid argv[0] cannot replace a missing program", missingProgram)
+    let suite = new UnitSet("std._ffi.stdproc", "", [programs, missing])
+    if sys.platform() != "windows" {
+        suite.addUnit(new TestUnit("exits", "Ordinary exit, repeated wait and try_wait, reaped pid, missing executable", exits))
+        suite.addUnit(new TestUnit("signals", "terminate and kill, bounded try_wait polling against wait, repeated calls", signals))
+        suite.addUnit(new TestUnit("pipes", "Merged stderr, absent pipes, stdin round trip, env and cwd, separate stderr", pipes))
+    }
     return suite.run()
 }

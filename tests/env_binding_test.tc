@@ -1,0 +1,88 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file env_binding_test.tc
+ * @brief Every native environment slot: presence, exact codes and copy lifetimes.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std._ffi.stdenv import env
+from std.sys import sys
+
+fn name(tail: string) -> string = "TYPEC_ENV_BINDING_" + sys.pid() + "_" + tail
+
+fn holds(entries: string[], wanted: string) -> bool {
+    foreach _, entry in entries { if entry == wanted { return true } }
+    return false
+}
+
+fn presence(mut t: TestUnit) {
+    let k = name("P")
+    t.assertEq(env.env_unset(k), 0)
+    t.assertEq(env.env_unset(k), 0)
+    t.assertEq(env.env_has(k), 0)
+    t.assertNull(env.env_get(k))
+    t.assertEq(env.env_set(k, "0"), 0)
+    t.assertEq(env.env_has(k), 1)
+    t.assertEq(env.env_get(k) ?? "absent", "0")
+    t.assertEq(env.env_set(k, "a=b=c"), 0)
+    t.assertEq(env.env_get(k) ?? "absent", "a=b=c")
+    t.assertEq(env.env_set(k, "é 日本"), 0)
+    t.assertEq(env.env_get(k) ?? "absent", "é 日本")
+    t.assertEq(env.env_set(k, ""), 0)
+    if sys.platform() == "windows" {
+        t.assertEq(env.env_has(k), 0)
+        t.assertNull(env.env_get(k))
+    } else {
+        t.assertEq(env.env_has(k), 1)
+        t.assertEq(env.env_get(k) ?? "absent", "")
+    }
+    t.assertEq(env.env_unset(k), 0)
+    t.assertEq(env.env_has(k), 0)
+}
+
+fn invalidNames(mut t: TestUnit) {
+    t.assertEq(env.env_set("", "v"), -22)
+    t.assertEq(env.env_set("A=B", "v"), -22)
+    t.assertEq(env.env_set("=A", "v"), -22)
+    t.assertEq(env.env_unset(""), -22)
+    t.assertEq(env.env_unset("A=B"), -22)
+    t.assertEq(env.env_has(""), 0)
+    t.assertNull(env.env_get(""))
+}
+
+fn lifetimes(mut t: TestUnit) {
+    let k = name("S")
+    t.assertEq(env.env_set(k, "before"), 0)
+    let snapshot = env.env_all()
+    let count = snapshot.length
+    t.assertTrue(holds(snapshot, k + "=before"))
+    t.assertEq(env.env_set(k, "after"), 0)
+    t.assertEq(env.env_set(k + "_NEW", "1"), 0)
+    t.assertEq(snapshot.length, count)
+    t.assertTrue(holds(snapshot, k + "=before"))
+    t.assertFalse(holds(snapshot, k + "_NEW=1"))
+    snapshot.push("TYPEC_ENV_BINDING_FAKE=1")
+    let next = env.env_all()
+    t.assertTrue(holds(next, k + "=after"))
+    t.assertTrue(holds(next, k + "_NEW=1"))
+    t.assertFalse(holds(next, "TYPEC_ENV_BINDING_FAKE=1"))
+    t.assertEq(env.env_has("TYPEC_ENV_BINDING_FAKE"), 0)
+    let value = env.env_get(k) ?? ""
+    t.assertEq(env.env_unset(k), 0)
+    t.assertEq(value, "after")
+    t.assertEq(env.env_unset(k + "_NEW"), 0)
+    let args = env.get_args()
+    let n = args.length
+    args.push("extra")
+    t.assertEq(env.get_args().length, n)
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("presence", "Absent, empty, zero and overwritten values", presence)
+    let unit1 = new TestUnit("invalidNames", "Empty names and names with = get -EINVAL", invalidNames)
+    let unit2 = new TestUnit("lifetimes", "Snapshots and arguments are copies", lifetimes)
+    let suite = new UnitSet("std._ffi.stdenv", "", [unit0, unit1, unit2])
+    return suite.run()
+}

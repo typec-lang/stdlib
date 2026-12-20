@@ -9,6 +9,14 @@
 
 /**
  * @brief Process environment and command-line arguments.
+ *
+ * @details Names and values are borrowed only for the call. A string holding U+0000
+ * fails the calling process with code 6 before the call. Every result is a new copy
+ * owned by the collector: later environment writes leave it unchanged, and changing it
+ * changes nothing in the process. Text that is not valid UTF-8 is repaired, one U+FFFD
+ * per bad sequence. One host lock orders all reads, writes and snapshots. An allocation
+ * failure while copying fails the calling process with code 6. std.os wraps this
+ * binding; other code should use std.os.
  */
 extern env from "stdenv" = {
 
@@ -16,24 +24,29 @@ extern env from "stdenv" = {
      * @brief Get an environment variable's value.
      *
      * @param name The name to look up.
-     * @return A copy of the value, including an empty string, or `null` if absent.
+     * @return A copy of the value, including an empty string, or `null` if absent or
+     *         @p name is empty.
      */
     fn env_get(name: string) -> string?
 
     /**
      * @brief Set an environment variable (overwrites if already set).
      *
-     * @param name The name to look up.
+     * @details On Windows an empty @p value removes the variable, as the C runtime does.
+     *
+     * @param name The variable name.
      * @param value The supplied value.
-     * @return 0 on success, negative errno on error.
+     * @return 0 on success, or a negative errno: `-EINVAL` (-22) when @p name is empty or
+     *         contains `=`, checked before the system call on every platform.
      */
     fn env_set(name: string, value: string) -> int
 
     /**
      * @brief Remove an environment variable.
      *
-     * @param name The name to look up.
-     * @return 0 on success, negative errno on error.
+     * @param name The variable name.
+     * @return 0 on success, including for an absent variable, or a negative errno:
+     *         `-EINVAL` (-22) when @p name is empty or contains `=`.
      */
     fn env_unset(name: string) -> int
 
@@ -41,21 +54,23 @@ extern env from "stdenv" = {
      * @brief Check if an environment variable exists.
      *
      * @param name The name to look up.
-     * @return 1 if set, 0 if not.
+     * @return 1 if set, even to an empty string or "0", and 0 if not or if @p name is
+     *         empty.
      */
     fn env_has(name: string) -> int
 
     /**
-     * @brief Returns args given to the process as an array of strings.
+     * @brief Copy the arguments given to the program.
      *
-     * @return The command-line arguments.
+     * @return The arguments after the program name, a new array on every call.
      */
     fn get_args() -> string[]
 
     /**
      * @brief Copy the process environment.
      *
-     * @return A snapshot of the native `NAME=value` strings.
+     * @return A snapshot of the native `NAME=value` strings in platform order, taken
+     *         under the host lock. On Windows it includes the hidden `=C:` style entries.
      */
     fn env_all() -> string[]
 }

@@ -43,16 +43,25 @@ fn nan() -> f64 = MathAPI.nand()
  *
  * @param x The input value.
  * @return The magnitude of the input.
+ * @throws "absI: the minimum int has no positive magnitude" for the minimum `int`.
  */
-fn absI(x: int) -> int = if x < 0 => -x else x
+fn absI(x: int) -> int {
+    if x >= 0 {
+        return x
+    }
+    if x == -9223372036854775807 - 1 {
+        throw "absI: the minimum int has no positive magnitude"
+    }
+    return -x
+}
 
 /**
  * @brief Compute the absolute value.
  *
  * @param x The input value.
- * @return The magnitude of the input.
+ * @return The magnitude of the input: `absF(-0.0)` is `0.0` and NaN stays NaN.
  */
-fn absF(x: f64) -> f64 = if x < 0.0 => -x else x
+fn absF(x: f64) -> f64 = MathAPI.absd(x)
 
 /**
  * @brief Select the smaller value.
@@ -72,26 +81,47 @@ fn minI(a: int, b: int) -> int = if a < b => a else b
  */
 fn maxI(a: int, b: int) -> int = if a > b => a else b
 
+local fn isNegZero(x: f64) -> bool = x == 0.0 && 1.0 / x < 0.0
+
 /**
  * @brief Select the smaller value.
+ *
+ * @details When exactly one operand is NaN, returns the other, in either position;
+ * NaN only when both are. Of `-0.0` and `0.0`, returns `-0.0`.
  *
  * @param a The first operand.
  * @param b The second operand.
  * @return The lesser of the two operands.
  */
-fn minF(a: f64, b: f64) -> f64 = if a < b => a else b
+fn minF(a: f64, b: f64) -> f64 {
+    if a != a { return b }
+    if b != b { return a }
+    if a == b { return if isNegZero(a) => a else b }
+    return if a < b => a else b
+}
 
 /**
  * @brief Select the larger value.
+ *
+ * @details When exactly one operand is NaN, returns the other, in either position;
+ * NaN only when both are. Of `-0.0` and `0.0`, returns `0.0`.
  *
  * @param a The first operand.
  * @param b The second operand.
  * @return The greater of the two operands.
  */
-fn maxF(a: f64, b: f64) -> f64 = if a > b => a else b
+fn maxF(a: f64, b: f64) -> f64 {
+    if a != a { return b }
+    if b != b { return a }
+    if a == b { return if isNegZero(a) => b else a }
+    return if a > b => a else b
+}
 
 /**
  * @brief Limit a value to an inclusive interval.
+ *
+ * @details Expects `lo <= hi`. With reversed bounds, returns @p lo when `x < lo` and
+ * @p hi otherwise.
  *
  * @param x The input value.
  * @param lo The lower bound.
@@ -102,6 +132,9 @@ fn clampI(x: int, lo: int, hi: int) -> int = if x < lo => lo else if x > hi => h
 
 /**
  * @brief Limit a value to an inclusive interval.
+ *
+ * @details Expects `lo <= hi`; with reversed bounds, returns @p lo when `x < lo` and
+ * @p hi otherwise. A NaN input is returned unchanged.
  *
  * @param x The input value.
  * @param lo The lower bound.
@@ -130,7 +163,7 @@ fn ceil(x: f64) -> f64 = MathAPI.ceild(x)
  * @brief Round to the nearest integer.
  *
  * @param x The input value.
- * @return The rounded value.
+ * @return The rounded value; halfway cases round away from zero (`round(-2.5)` is `-3.0`).
  */
 fn round(x: f64) -> f64 = MathAPI.roundd(x)
 /**
@@ -222,6 +255,18 @@ fn tan(x: f64) -> f64 = MathAPI.tand(x)
  * @return The signed angle in radians from the positive x-axis.
  */
 fn atan2(y: f64, x: f64) -> f64 = MathAPI.atan2d(y, x)
+
+/**
+ * @brief Compute the length of the vector (x, y).
+ *
+ * @details Equivalent to `sqrt(x * x + y * y)` without overflow or underflow in the
+ * squares, so `hypot(3e200, 4e200)` is `5e200`.
+ *
+ * @param x The first coordinate.
+ * @param y The second coordinate.
+ * @return The Euclidean length.
+ */
+fn hypot(x: f64, y: f64) -> f64 = MathAPI.hypotd(x, y)
 
 /**
  * @brief Test for a NaN value.

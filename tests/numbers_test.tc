@@ -7,7 +7,7 @@
  * @brief Math functions, pseudorandom sequences and identifier formats.
  */
 from std.testing.test import TestUnit, UnitSet
-from std.math import PI, E, TAU, inf, nan, isNaN, isInf, isFinite, absI, absF, minI, minF, maxI, maxF, clampI, clampF, floor, ceil, round, trunc, sqrt, pow, exp, log, log2, log10, sin, cos, tan, atan2
+from std.math import PI, E, TAU, inf, nan, isNaN, isInf, isFinite, absI, absF, minI, minF, maxI, maxF, clampI, clampF, floor, ceil, round, trunc, sqrt, pow, exp, log, log2, log10, sin, cos, tan, atan2, hypot
 from std.random import rngNew, rngNewSeeded, nextRange, nextFloat, nextBool, shuffle, choice, uuid4, uuid5, uuid7, nanoid, nanoidSize, nanoidCustom, UUID_NAMESPACE_DNS, UUID_NAMESPACE_OID, UUID_NAMESPACE_URL
 from std.common import unwrapOpt, isNone
 from std.sort import sort
@@ -84,10 +84,50 @@ fn ids(mut t: TestUnit) {
     t.assertEq(nanoidCustom("x", 4u), "xxxx")
 }
 
+fn negZero(x: f64) -> bool = x == 0.0 && 1.0 / x < 0.0
+
+fn extremes(mut t: TestUnit) {
+    t.assertFalse(negZero(absF(-0.0)))
+    t.assertTrue(isNaN(absF(nan())))
+    t.assertEq(absF(0.0 - inf()), inf())
+    t.assertEq(absI(-9223372036854775807), 9223372036854775807)
+    t.assertThrows(fn () { if absI(-9223372036854775807 - 1) > 0 { } },
+                   "absI: the minimum int has no positive magnitude")
+    t.assertEq(minF(nan(), 2.0), 2.0)
+    t.assertEq(minF(2.0, nan()), 2.0)
+    t.assertEq(maxF(nan(), 2.0), 2.0)
+    t.assertEq(maxF(2.0, nan()), 2.0)
+    t.assertTrue(isNaN(minF(nan(), nan())))
+    t.assertTrue(isNaN(maxF(nan(), nan())))
+    t.assertTrue(negZero(minF(0.0, -0.0)))
+    t.assertTrue(negZero(minF(-0.0, 0.0)))
+    t.assertFalse(negZero(maxF(-0.0, 0.0)))
+    t.assertFalse(negZero(maxF(0.0, -0.0)))
+    t.assertEq(minF(0.0 - inf(), 1.0), 0.0 - inf())
+    t.assertEq(maxF(inf(), 1.0), inf())
+    t.assertEq(round(0.5), 1.0)
+    t.assertEq(round(-0.5), -1.0)
+    t.assertEq(round(2.5), 3.0)
+    t.assertEq(round(-2.5), -3.0)
+    t.assertEq(clampI(0, 0, 3), 0)
+    t.assertEq(clampI(3, 0, 3), 3)
+    t.assertEq(clampI(4, 0, 3), 3)
+    t.assertEq(clampI(5, 10, 0), 10)
+    t.assertEq(clampI(20, 10, 0), 0)
+    t.assertEq(clampF(3.0, 0.0, 3.0), 3.0)
+    t.assertEq(clampF(-0.5, 10.0, 0.0), 10.0)
+    t.assertTrue(isNaN(clampF(nan(), 0.0, 1.0)))
+    t.assertEq(hypot(3.0, 4.0), 5.0)
+    t.assertF64EqPre(hypot(3.0e200, 4.0e200), 5.0e200, 1.0e188)
+    t.assertF64EqPre(hypot(3.0e-200, 4.0e-200), 5.0e-200, 1.0e-212)
+    t.assertEq(hypot(-3.0, 0.0), 3.0)
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("numbers", "Math and special values", numbers)
     let unit1 = new TestUnit("draws", "Deterministic draws and sampling", draws)
     let unit2 = new TestUnit("ids", "UUID and NanoID contracts", ids)
-    let suite = new UnitSet("std.numbers", "", [unit0, unit1, unit2])
+    let unit3 = new TestUnit("extremes", "NaN, signed zeros, minimum int, ties, clamp and hypot", extremes)
+    let suite = new UnitSet("std.numbers", "", [unit0, unit1, unit2, unit3])
     return suite.run()
 }

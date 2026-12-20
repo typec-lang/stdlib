@@ -10,9 +10,11 @@
 /**
  * @brief Low-level cryptography API.
  *
- * @details This is the FFI floor for `std.random`. User code never imports this —
- * it goes through the `std.crypto` wrappers which add hex/base64 helpers
- * and ergonomic types on top.
+ * @details std.random uses `crypto_random_bytes` for UUIDs and NanoIDs and `crypto_sha1`
+ * for name-based UUIDs. No other module wraps this binding, so code that needs a digest,
+ * an HMAC or random bytes imports it directly and converts results with std.encoding
+ * (`hex.encode`, `base64.encode`). Byte arrays are read for the call only; every result
+ * is a new collector-owned array.
  *
  * Vendors:
  *   SHA-256/HMAC-SHA-256  — Brad Conte (public domain)
@@ -27,7 +29,10 @@
  *   - All hash/HMAC functions return byte[] of fixed length.
  *   - XXH3 functions return uint (64-bit).
  *   - crypto_constant_eq returns bool.
- *   - crypto_random_bytes returns byte[]?, null only on platform RNG failure.
+ *   - crypto_random_bytes returns byte[]?: null when the array cannot be allocated
+ *     (an oversized request) or the platform generator fails.
+ *   - A digest or HMAC whose output cannot be allocated fails the calling process with
+ *     code 6.
  *
  * Output lengths:
  *   SHA-256 / HMAC-SHA-256  →  32 bytes
@@ -40,10 +45,12 @@ extern crypto from "stdcrypto" = {
     /**
      * @brief Fill a byte array of length `n` with cryptographically secure random bytes.
      *
-     * @details Uses arc4random_buf (macOS/BSD), getrandom (Linux), or BCryptGenRandom (Windows).
+     * @details Uses arc4random_buf (macOS/BSD), getrandom (Linux), or BCryptGenRandom
+     * (Windows), repeated until all `n` bytes are filled.
      *
-     * @param n The number of bytes.
-     * @return Null only on catastrophic platform RNG failure (treat as fatal).
+     * @param n The number of bytes; 0 gives an empty array.
+     * @return `n` random bytes, or `null` when the array cannot be allocated or the
+     *         platform generator fails.
      */
     fn crypto_random_bytes(n: uint) -> byte[]?
 
@@ -57,8 +64,6 @@ extern crypto from "stdcrypto" = {
 
     /**
      * @brief SHA-512 digest of `data`. Returns 64 bytes.
-     *
-     * @details Faster than SHA-256 on 64-bit hardware.
      *
      * @param data The input data.
      * @return The SHA512 digest.
@@ -117,8 +122,8 @@ extern crypto from "stdcrypto" = {
     /**
      * @brief XXH3 64-bit hash of a string.
      *
-     * @details Convenience wrapper — avoids a byte[] allocation for the common case of hashing
-     * string keys (e.g. HashMap<string, V>).
+     * @details Hashes the string's UTF-8 bytes, including any U+0000, so the result equals
+     * `crypto_xxh3(s.bytes())` without allocating the array. Not cryptographic.
      *
      * @param s The input string.
      * @return The XXH3 digest.
@@ -129,7 +134,8 @@ extern crypto from "stdcrypto" = {
      * @brief Constant-time equality check for two byte arrays.
      *
      * @details Timing is independent of the contents — safe for comparing MACs and digests.
-     * Returns false immediately if lengths differ (length itself is not secret).
+     * Returns false immediately if lengths differ (length itself is not secret). Two empty
+     * arrays are equal.
      *
      * @param a The first operand.
      * @param b The second operand.

@@ -1,0 +1,113 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file crypto_binding_test.tc
+ * @brief Every native crypto slot against published vectors, plus empty and failure cases.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std._ffi.stdcrypto import crypto
+from std.encoding import hex
+
+let const TWO_BLOCKS = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+
+fn repeated(b: uint, n: uint) -> byte[] {
+    let out: byte[] = []
+    out.resize(n, b as byte)
+    return out
+}
+
+fn digests(mut t: TestUnit) {
+    let empty: byte[] = []
+    t.assertEq(hex.encode(crypto.crypto_sha256(empty)), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+    t.assertEq(hex.encode(crypto.crypto_sha256("abc".bytes())), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    t.assertEq(hex.encode(crypto.crypto_sha256(TWO_BLOCKS.bytes())), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")
+    t.assertEq(hex.encode(crypto.crypto_sha512(empty)), "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e")
+    t.assertEq(hex.encode(crypto.crypto_sha512("abc".bytes())), "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f")
+    t.assertEq(hex.encode(crypto.crypto_sha512(TWO_BLOCKS.bytes())), "204a8fc6dda82f0a0ced7beb8e08a41657c16ef468b228a8279be331a703c33596fd15c13b1b07f9aa1d3bea57789ca031ad85c7a71dd70354ec631238ca3445")
+    t.assertEq(hex.encode(crypto.crypto_sha1(empty)), "da39a3ee5e6b4b0d3255bfef95601890afd80709")
+    t.assertEq(hex.encode(crypto.crypto_sha1("abc".bytes())), "a9993e364706816aba3e25717850c26c9cd0d89d")
+    t.assertEq(hex.encode(crypto.crypto_sha1(TWO_BLOCKS.bytes())), "84983e441c3bd26ebaae4aa1f95129e5e54670f1")
+    t.assertEq(hex.encode(crypto.crypto_md5(empty)), "d41d8cd98f00b204e9800998ecf8427e")
+    t.assertEq(hex.encode(crypto.crypto_md5("abc".bytes())), "900150983cd24fb0d6963f7d28e17f72")
+    t.assertEq(hex.encode(crypto.crypto_md5("The quick brown fox jumps over the lazy dog".bytes())), "9e107d9d372bb6826bd81d3542a419d6")
+    t.assertEq(crypto.crypto_sha256(empty).length, 32u)
+    t.assertEq(crypto.crypto_sha512(empty).length, 64u)
+    t.assertEq(crypto.crypto_sha1(empty).length, 20u)
+    t.assertEq(crypto.crypto_md5(empty).length, 16u)
+}
+
+fn hmacs(mut t: TestUnit) {
+    let k1 = repeated(0x0Bu, 20u)
+    let d1 = "Hi There".bytes()
+    t.assertEq(hex.encode(crypto.crypto_hmac_sha256(k1, d1)), "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
+    t.assertEq(hex.encode(crypto.crypto_hmac_sha512(k1, d1)), "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854")
+    let k2 = "Jefe".bytes()
+    let d2 = "what do ya want for nothing?".bytes()
+    t.assertEq(hex.encode(crypto.crypto_hmac_sha256(k2, d2)), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
+    t.assertEq(hex.encode(crypto.crypto_hmac_sha512(k2, d2)), "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737")
+    let k6 = repeated(0xAAu, 131u)
+    let d6 = "Test Using Larger Than Block-Size Key - Hash Key First".bytes()
+    t.assertEq(hex.encode(crypto.crypto_hmac_sha256(k6, d6)), "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54")
+    t.assertEq(hex.encode(crypto.crypto_hmac_sha512(k6, d6)), "80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f3526b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598")
+    let empty: byte[] = []
+    t.assertEq(hex.encode(crypto.crypto_hmac_sha256(empty, empty)), "b613679a0814d9ec772f95d778c35fc5ff1697c493715653c6c712144292c5ad")
+}
+
+fn xxh3(mut t: TestUnit) {
+    let empty: byte[] = []
+    t.assertEq(crypto.crypto_xxh3(empty), 3244421341483603138u)
+    t.assertEq(crypto.crypto_xxh3_str(""), 3244421341483603138u)
+    t.assertEq(crypto.crypto_xxh3("abc".bytes()), 8696274497037089104u)
+    t.assertEq(crypto.crypto_xxh3_str("abc"), 8696274497037089104u)
+    t.assertEq(crypto.crypto_xxh3("a\u{0}b".bytes()), 15393423168975819601u)
+    t.assertEq(crypto.crypto_xxh3_str("a\u{0}b"), 15393423168975819601u)
+    t.assertEq(crypto.crypto_xxh3_str("é"), 17839895020865391795u)
+    t.assertEq(crypto.crypto_xxh3("é".bytes()), 17839895020865391795u)
+    t.assertTrue(crypto.crypto_xxh3_str("a") != crypto.crypto_xxh3_str("a\u{0}"))
+}
+
+fn comparison(mut t: TestUnit) {
+    let empty: byte[] = []
+    let none: byte[] = []
+    t.assertTrue(crypto.crypto_constant_eq(empty, none))
+    t.assertFalse(crypto.crypto_constant_eq(empty, [0 as byte]))
+    foreach _, n in [1u, 7u, 16u, 32u, 64u, 65u] {
+        let a = repeated(0x5Au, n)
+        let b = repeated(0x5Au, n)
+        t.assertTrue(crypto.crypto_constant_eq(a, b))
+        b[n - 1u] = 0x5B as byte
+        t.assertFalse(crypto.crypto_constant_eq(a, b))
+        b[n - 1u] = 0x5A as byte
+        b[0u] = 0 as byte
+        t.assertFalse(crypto.crypto_constant_eq(a, b))
+        t.assertFalse(crypto.crypto_constant_eq(a, repeated(0x5Au, n + 1u)))
+    }
+}
+
+fn randomBytes(mut t: TestUnit) {
+    foreach _, n in [0u, 1u, 16u, 257u, 1048576u] {
+        let r = crypto.crypto_random_bytes(n)
+        t.assertNotNull(r)
+        t.assertEq(r!.length, n)
+    }
+    let a = crypto.crypto_random_bytes(32u)!
+    let b = crypto.crypto_random_bytes(32u)!
+    t.assertFalse(crypto.crypto_constant_eq(a, b))
+    let big = crypto.crypto_random_bytes(1048576u)!
+    let zeros = 0u
+    foreach _, v in big { if v == 0 as byte { zeros = zeros + 1u } }
+    t.assertTrue(zeros < 8192u)
+    t.assertNull(crypto.crypto_random_bytes(18446744073709551595u))
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("digests", "SHA-256, SHA-512, SHA-1 and MD5 published vectors and lengths", digests)
+    let unit1 = new TestUnit("hmacs", "RFC 4231 cases 1, 2 and 6 and an empty key", hmacs)
+    let unit2 = new TestUnit("xxh3", "Byte and UTF-8 text XXH3, including NUL", xxh3)
+    let unit3 = new TestUnit("comparison", "Equal, unequal, empty and different-length arrays", comparison)
+    let unit4 = new TestUnit("randomBytes", "Lengths from 0 to 1 MiB and the oversized failure", randomBytes)
+    let suite = new UnitSet("std._ffi.stdcrypto", "", [unit0, unit1, unit2, unit3, unit4])
+    return suite.run()
+}

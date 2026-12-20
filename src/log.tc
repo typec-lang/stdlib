@@ -109,7 +109,17 @@ type ConsoleSink = class LogSink {
  * @brief Leveled logger.
  *
  * @details Holds a `LogSink` (the interface — any implementation slots in) and a minimum level;
- * records below `minLevel` are dropped.
+ * records below `minLevel` are dropped before the sink sees them. Every helper goes through
+ * log(), and the level can change at any time with setLevel().
+ *
+ * Arguments are evaluated before the call, so a message built from expensive parts costs
+ * that work even when it is dropped. Check enabled() first:
+ *
+ * @code
+ * if logger.enabled(LogLevel.Debug) {
+ *     logger.debug("state: " + describe(state))
+ * }
+ * @endcode
  */
 type Logger = class {
     /**
@@ -148,7 +158,16 @@ type Logger = class {
         this.sink.flush()
     }
 
-    local mut fn log(level: LogLevel, message: string) -> void {
+    /**
+     * @brief Emit a message at a level chosen at run time, if enabled.
+     *
+     * @details The filtered entry point behind debug(), info(), warn() and error(): use it
+     * when the level is computed, instead of a match over the four helpers.
+     *
+     * @param level The message severity.
+     * @param message The text to emit.
+     */
+    mut fn log(level: LogLevel, message: string) -> void {
         if this.enabled(level) {
             this.sink.write(level, message)
         }

@@ -18,16 +18,55 @@ type Capture = class LogSink {
     let count: uint
     let last: string
     let flushed: bool
+    let levels: string
+    let flushes: uint
     mut fn init() {
         this.count = 0u
         this.last = ""
         this.flushed = false
+        this.levels = ""
+        this.flushes = 0u
     }
     mut fn write(level: LogLevel, message: string) {
         this.count = this.count + 1u
         this.last = message
+        this.levels = this.levels + ("" + (level as byte))
     }
-    mut fn flush() { this.flushed = true }
+    mut fn flush() {
+        this.flushed = true
+        this.flushes = this.flushes + 1u
+    }
+}
+
+fn thresholds(mut t: TestUnit) {
+    let levels = [LogLevel.Debug, LogLevel.Info, LogLevel.Warn, LogLevel.Error]
+    foreach ti, threshold in levels {
+        let sink = new Capture()
+        let log = new Logger(sink, threshold)
+        foreach li, level in levels {
+            t.assertEq(log.enabled(level), li >= ti)
+            log.log(level, "m" + li)
+        }
+        log.debug("d")
+        log.info("i")
+        log.warn("w")
+        log.error("e")
+        t.assertEq(sink.count, (4u - ti) * 2u)
+        t.assertEq(sink.last, "e")
+    }
+    let sink = new Capture()
+    let log = new Logger(sink, LogLevel.Error)
+    log.warn("dropped")
+    log.setLevel(LogLevel.Debug)
+    log.log(LogLevel.Debug, "now")
+    log.setLevel(LogLevel.Warn)
+    log.info("dropped")
+    log.log(LogLevel.Warn, "kept")
+    t.assertEq(sink.levels, "02")
+    t.assertEq(sink.last, "kept")
+    log.flush()
+    log.flush()
+    t.assertEq(sink.flushes, 2u)
 }
 
 fn logging(mut t: TestUnit) {
@@ -113,7 +152,8 @@ fn main() -> uint {
     let unit0 = new TestUnit("logging", "Log sink and threshold", logging)
     let unit1 = new TestUnit("console", "Console input and output", console)
     let unit2 = new TestUnit("diagnostics", "Debug failure messages", diagnostics)
+    let unit4 = new TestUnit("thresholds", "Every level against every threshold, log(), setLevel and flush", thresholds)
     let unit3 = new TestUnit("terminal", "Terminal calls that cannot change the terminal: empty reads, sizes, refused raw mode, cursor outside raw mode", terminal)
-    let suite = new UnitSet("std.diagnostics", "", [unit0, unit1, unit2, unit3])
+    let suite = new UnitSet("std.diagnostics", "", [unit0, unit1, unit2, unit3, unit4])
     return suite.run()
 }

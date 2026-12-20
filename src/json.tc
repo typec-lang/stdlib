@@ -9,6 +9,7 @@
  * @details Use Json for typed reads. Call toValue() to materialize a tree for editing.
  */
 
+from std.core import Iterator
 from std._ffi.json import stdjson, JsonHandle
 from std._ffi.stdmath import MathAPI
 from std._ffi.string import __str
@@ -184,9 +185,10 @@ type JsonValue = variant {
 /**
  * @brief Iterator over a JSON object's entries.
  *
- * @details Yields (key, value) pairs in insertion order. Single-use — the cursor does not rewind.
+ * @details Yields (key, value) pairs in document order, duplicate keys included. Single
+ * use: the cursor does not rewind, and `getIterator()` returns the same iterator.
  */
-type JsonObjectIterator = class {
+type JsonObjectIterator = class Iterator<string, Json> {
     let local docHandle: JsonHandle
     let local cursor: uint
     let local remaining: uint
@@ -245,14 +247,16 @@ type JsonObjectIterator = class {
      *
      * @return True when another call to `next` can yield an entry.
      */
-    mut fn hasNext() -> bool { return this.hasPref }
+    mut fn *hasNext() -> bool { return this.hasPref }
 
     /**
      * @brief Advance the iterator.
      *
      * @return The next key and value.
+     * @throws "JsonObjectIterator: no more entries" once the entries are exhausted.
      */
     mut fn *next() -> (string, Json) {
+        if !this.hasPref { throw "JsonObjectIterator: no more entries" }
         let k = this.prefKey
         let vi = this.prefVal
         this.advance()
@@ -262,8 +266,11 @@ type JsonObjectIterator = class {
 
 /**
  * @brief Iterator over a JSON array's values. Yields (index, value) pairs in order.
+ *
+ * @details Single use: the cursor does not rewind, and `getIterator()` returns the same
+ * iterator.
  */
-type JsonArrayIterator = class {
+type JsonArrayIterator = class Iterator<uint, Json> {
     let local docHandle: JsonHandle
     let local cursor: uint
     let local remaining: uint
@@ -327,14 +334,16 @@ type JsonArrayIterator = class {
      *
      * @return True when another call to `next` can yield an entry.
      */
-    mut fn hasNext() -> bool { return this.hasPref }
+    mut fn *hasNext() -> bool { return this.hasPref }
 
     /**
      * @brief Advance the iterator.
      *
-     * @return The next key and value.
+     * @return The next index and value.
+     * @throws "JsonArrayIterator: no more values" once the values are exhausted.
      */
     mut fn *next() -> (uint, Json) {
+        if !this.hasPref { throw "JsonArrayIterator: no more values" }
         let i = this.nextIdx
         let vi = this.prefVal
         this.nextIdx = this.nextIdx + 1u
@@ -716,6 +725,10 @@ local fn _wInt(mut buf: byte[], off: uint, i: int) -> uint {
     return __str.int_into(buf, off, i)
 }
 
+local fn _wOrder(state: uint) -> string =
+    if state == 2u => "JsonWriter: a value inside an object needs a key first"
+    else "JsonWriter: the top-level value is already complete"
+
 local fn _wFloat(mut buf: byte[], off: uint, f: f64) -> uint {
     if !MathAPI.isfinited(f) { return _wLit(buf, off, "null") }
     return _wLit(buf, off, "" + f)
@@ -811,7 +824,10 @@ fn writeTo(value: JsonValue, mut buf: byte[], off: uint, pretty: bool = false) -
  * @brief Append compact JSON directly to a reusable byte buffer.
  *
  * @details Emit keys and values in order. The writer inserts commas and grows
- * the buffer as needed. Call `reset` to reuse it for another document.
+ * the buffer as needed. It accepts one top-level value; inside an object each value
+ * needs a key first, and each end call must match the open container. A call out of
+ * order throws before writing anything. Call `reset` to write another document.
+ * Non-finite floats are written as `null`.
  *
  * @code
  * let w = new JsonWriter(buf, 0u)
@@ -830,13 +846,16 @@ type JsonWriter = class {
      */
     let off: uint
 
-    /**
-     * @brief Whether the next entry needs a leading comma.
-     */
-    let comma: bool
+    let local comma: bool
+    let local open: byte[]
+    let local depth: uint
+    let local state: uint
 
     /**
      * @brief Start writing into a buffer at the given offset.
+     *
+     * @details Bytes before @p off are left as they are, so a prefix such as a header can
+     * already be in place.
      *
      * @param buf The byte buffer.
      * @param off The starting byte offset.
@@ -845,17 +864,32 @@ type JsonWriter = class {
         this.buf = buf
         this.off = off
         this.comma = false
+        this.open = []
+        this.depth = 0u
+        this.state = 0u
     }
 
     /**
-     * @brief Start again at `off` in the same buffer.
+     * @brief Start a new document at `off` in the same buffer.
+     *
+     * @details Clears every container and key state, so the writer accepts one new
+     * top-level value. `reset(w.offset())` writes the next document right after the last.
      *
      * @param off The starting byte offset.
      */
     mut fn reset(off: uint) -> void {
         this.off = off
         this.comma = false
+        this.depth = 0u
+        this.state = 0u
     }
+
+    /**
+     * @brief Check whether one whole top-level value has been written.
+     *
+     * @return True once the top-level value and all its containers are closed.
+     */
+    fn isComplete() -> bool = this.state == 4u
 
     /**
      * @brief The offset just past what has been written.
@@ -895,8 +929,13 @@ type JsonWriter = class {
      * @return This instance for chaining.
      */
     mut fn *beginObject() -> Self {
+        let st = this.state
+        if st == 2u || st == 4u { throw _wOrder(st) }
         this.lit(3u, 2u)
+        if this.depth == this.open.length { this.open.push(1 as byte) } else { this.open[this.depth] = 1 as byte }
+        this.depth = this.depth + 1u
         this.comma = false
+        this.state = 2u
         return this
     }
 
@@ -906,9 +945,15 @@ type JsonWriter = class {
      * @return This instance for chaining.
      */
     mut fn *endObject() -> Self {
+        if this.state != 2u {
+            throw if this.state == 3u => "JsonWriter: a key needs a value before endObject"
+                  else "JsonWriter: endObject does not match an open object"
+        }
         this.comma = false
         this.lit(4u, 1u)
+        this.depth = this.depth - 1u
         this.comma = true
+        this.state = if this.depth == 0u => 4u else if this.open[this.depth - 1u] == 1 as byte => 2u else 1u
         return this
     }
 
@@ -918,8 +963,13 @@ type JsonWriter = class {
      * @return This instance for chaining.
      */
     mut fn *beginArray() -> Self {
+        let st = this.state
+        if st == 2u || st == 4u { throw _wOrder(st) }
         this.lit(5u, 2u)
+        if this.depth == this.open.length { this.open.push(2 as byte) } else { this.open[this.depth] = 2 as byte }
+        this.depth = this.depth + 1u
         this.comma = false
+        this.state = 1u
         return this
     }
 
@@ -929,9 +979,12 @@ type JsonWriter = class {
      * @return This instance for chaining.
      */
     mut fn *endArray() -> Self {
+        if this.state != 1u { throw "JsonWriter: endArray does not match an open array" }
         this.comma = false
         this.lit(6u, 1u)
+        this.depth = this.depth - 1u
         this.comma = true
+        this.state = if this.depth == 0u => 4u else if this.open[this.depth - 1u] == 1 as byte => 2u else 1u
         return this
     }
 
@@ -942,6 +995,10 @@ type JsonWriter = class {
      * @return This instance for chaining.
      */
     mut fn *key(k: string) -> Self {
+        if this.state != 2u {
+            throw if this.state == 3u => "JsonWriter: a key needs a value before the next key"
+                  else "JsonWriter: a key needs an open object"
+        }
         let r = __str.json_key_into(this.buf, this.off, k, this.comma)
         while r == 0u {
             _wGrow(this.buf, this.buf.length + k.length() * 6u + 4u)
@@ -949,6 +1006,7 @@ type JsonWriter = class {
         }
         this.off = r
         this.comma = false
+        this.state = 3u
         return this
     }
 
@@ -959,6 +1017,8 @@ type JsonWriter = class {
      * @return This instance for chaining.
      */
     mut fn *str(s: string) -> Self {
+        let st = this.state
+        if st == 2u || st == 4u { throw _wOrder(st) }
         let r = __str.json_str_into(this.buf, this.off, s, this.comma)
         while r == 0u {
             _wGrow(this.buf, this.buf.length + s.length() * 6u + 3u)
@@ -966,6 +1026,7 @@ type JsonWriter = class {
         }
         this.off = r
         this.comma = true
+        if st != 1u { this.state = if st == 3u => 2u else 4u }
         return this
     }
 
@@ -976,6 +1037,8 @@ type JsonWriter = class {
      * @return This instance for chaining.
      */
     mut fn *uint(u: uint) -> Self {
+        let st = this.state
+        if st == 2u || st == 4u { throw _wOrder(st) }
         let r = __str.json_uint_into(this.buf, this.off, u, this.comma)
         if r == 0u {
             _wGrow(this.buf, this.off + 25u)
@@ -983,6 +1046,7 @@ type JsonWriter = class {
         }
         this.off = r
         this.comma = true
+        if st != 1u { this.state = if st == 3u => 2u else 4u }
         return this
     }
 
@@ -993,6 +1057,8 @@ type JsonWriter = class {
      * @return This instance for chaining.
      */
     mut fn *int(i: int) -> Self {
+        let st = this.state
+        if st == 2u || st == 4u { throw _wOrder(st) }
         let r = __str.json_int_into(this.buf, this.off, i, this.comma)
         if r == 0u {
             _wGrow(this.buf, this.off + 25u)
@@ -1000,6 +1066,7 @@ type JsonWriter = class {
         }
         this.off = r
         this.comma = true
+        if st != 1u { this.state = if st == 3u => 2u else 4u }
         return this
     }
 
@@ -1010,9 +1077,12 @@ type JsonWriter = class {
      * @return This instance for chaining.
      */
     mut fn *float(f: f64) -> Self {
+        let st = this.state
+        if st == 2u || st == 4u { throw _wOrder(st) }
         if this.comma { this.off = _wByte(this.buf, this.off, 0x2Cu) }
         this.off = _wFloat(this.buf, this.off, f)
         this.comma = true
+        if st != 1u { this.state = if st == 3u => 2u else 4u }
         return this
     }
 
@@ -1023,8 +1093,11 @@ type JsonWriter = class {
      * @return This instance for chaining.
      */
     mut fn *bool(b: bool) -> Self {
+        let st = this.state
+        if st == 2u || st == 4u { throw _wOrder(st) }
         this.lit(if b => 1u else 2u, 6u)
         this.comma = true
+        if st != 1u { this.state = if st == 3u => 2u else 4u }
         return this
     }
 
@@ -1034,8 +1107,11 @@ type JsonWriter = class {
      * @return This instance for chaining.
      */
     mut fn *null() -> Self {
+        let st = this.state
+        if st == 2u || st == 4u { throw _wOrder(st) }
         this.lit(0u, 5u)
         this.comma = true
+        if st != 1u { this.state = if st == 3u => 2u else 4u }
         return this
     }
 
@@ -1046,9 +1122,12 @@ type JsonWriter = class {
      * @return This instance for chaining.
      */
     mut fn *value(v: JsonValue) -> Self {
+        let st = this.state
+        if st == 2u || st == 4u { throw _wOrder(st) }
         if this.comma { this.off = _wByte(this.buf, this.off, 0x2Cu) }
         this.off = _wValue(v, this.buf, this.off, false, 0u)
         this.comma = true
+        if st != 1u { this.state = if st == 3u => 2u else 4u }
         return this
     }
 }
@@ -1090,6 +1169,8 @@ type PathSegment = variant {
 
 /**
  * @brief Follow object keys and array indices.
+ *
+ * @details A key selects the first member with that name, as Json.get does.
  *
  * @param value The JSON value.
  * @param path The sequence of keys and array indices.
@@ -1133,6 +1214,10 @@ local fn getPathAt(*value: JsonValue, path: PathSegment[], depth: uint) -> JsonV
 /**
  * @brief Update a value at a sequence of keys and indices.
  *
+ * @details A key updates the first member with that name and keeps later duplicates.
+ * A missing final key is appended; a missing key or index earlier in the path leaves
+ * the tree unchanged. The input is not modified.
+ *
  * @param value The JSON value.
  * @param path The sequence of keys and array indices.
  * @param newVal The replacement value.
@@ -1163,26 +1248,13 @@ local fn setPathAt(*value: JsonValue, path: PathSegment[], depth: uint, *newVal:
                     }
                     if found {
                         let updated = setPathAt(entries[foundIdx].value, path, depth + 1u, newVal)
-                        let out: JsonEntry[] = []
-                        let j: uint = 0u
-                        while j < n {
-                            if j == foundIdx {
-                                let e: JsonEntry = { key: k, value: updated }
-                                out.push(e)
-                            } else {
-                                out.push(entries[j])
-                            }
-                            j = j + 1u
-                        }
+                        let out = entries.slice(0u, n)
+                        let e: JsonEntry = { key: k, value: updated }
+                        out[foundIdx] = e
                         return JsonValue.Object(out)
                     }
                     if isFinal {
-                        let out: JsonEntry[] = []
-                        let j: uint = 0u
-                        while j < n {
-                            out.push(entries[j])
-                            j = j + 1u
-                        }
+                        let out = entries.slice(0u, n)
                         let e: JsonEntry = { key: k, value: newVal }
                         out.push(e)
                         return JsonValue.Object(out)
@@ -1198,16 +1270,8 @@ local fn setPathAt(*value: JsonValue, path: PathSegment[], depth: uint, *newVal:
                     let n = arr.length
                     if idx >= n { return value }
                     let updated = setPathAt(arr[idx], path, depth + 1u, newVal)
-                    let out: JsonValue[] = []
-                    let j: uint = 0u
-                    while j < n {
-                        if j == idx {
-                            out.push(updated)
-                        } else {
-                            out.push(arr[j])
-                        }
-                        j = j + 1u
-                    }
+                    let out = arr.slice(0u, n)
+                    out[idx] = updated
                     return JsonValue.Array(out)
                 },
                 _ { return value }
@@ -1219,6 +1283,9 @@ local fn setPathAt(*value: JsonValue, path: PathSegment[], depth: uint, *newVal:
 /**
  * @brief Apply several named edits to one object.
  *
+ * @details Edits apply in order: each replaces the first member with its key, or is
+ * appended when the key is absent. The input is not modified.
+ *
  * @param value The JSON value.
  * @param edits The key and value updates.
  * @return The updated object or the unchanged non-object.
@@ -1226,12 +1293,7 @@ local fn setPathAt(*value: JsonValue, path: PathSegment[], depth: uint, *newVal:
 fn setMany(*value: JsonValue, *edits: JsonEntry[]) -> JsonValue {
     match value {
         JsonValue.Object(entries) {
-            let out: JsonEntry[] = []
-            let i: uint = 0u
-            while i < entries.length {
-                out.push(entries[i])
-                i = i + 1u
-            }
+            let out = entries.slice(0u, entries.length)
             let e: uint = 0u
             while e < edits.length {
                 let edit = edits[e]
@@ -1288,12 +1350,7 @@ fn merge(*a: JsonValue, *b: JsonValue) -> JsonValue {
 fn push(*arr: JsonValue, *item: JsonValue) -> JsonValue {
     match arr {
         JsonValue.Array(values) {
-            let out: JsonValue[] = []
-            let i: uint = 0u
-            while i < values.length {
-                out.push(values[i])
-                i = i + 1u
-            }
+            let out = values.slice(0u, values.length)
             out.push(item)
             return JsonValue.Array(out)
         },
@@ -1303,6 +1360,8 @@ fn push(*arr: JsonValue, *item: JsonValue) -> JsonValue {
 
 /**
  * @brief Drop an object member by name.
+ *
+ * @details Removes every member with that name, so the key is absent afterwards.
  *
  * @param obj The object to update.
  * @param key The object member name.
@@ -1337,15 +1396,7 @@ fn removeAt(*arr: JsonValue, idx: uint) -> JsonValue {
         JsonValue.Array(values) {
             let n = values.length
             if idx >= n { return arr }
-            let out: JsonValue[] = []
-            let i: uint = 0u
-            while i < n {
-                if i != idx {
-                    out.push(values[i])
-                }
-                i = i + 1u
-            }
-            return JsonValue.Array(out)
+            return JsonValue.Array(values.slice(0u, idx).concat(values.slice(idx + 1u, n)))
         },
         _ { return arr }
     }

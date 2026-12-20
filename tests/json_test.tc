@@ -96,10 +96,174 @@ fn streaming(mut t: TestUnit) {
     t.assertEq(w.toString(), "2.5")
 }
 
+fn writer() -> JsonWriter = new JsonWriter([], 0u)
+
+fn kindName(k: Kind) -> string = match k {
+    Kind.Null => "Null",
+    Kind.Bool => "Bool",
+    Kind.Number => "Number",
+    Kind.Str => "Str",
+    Kind.Array => "Array",
+    Kind.Object => "Object"
+}
+
+fn exhaustion(mut t: TestUnit) {
+    let empty = document("{}")
+    let none = empty.entries()!
+    t.assertFalse(none.hasNext())
+    t.assertFalse(document("[]").values()!.hasNext())
+    t.assertThrows(fn () { let (_, _) = document("{}").entries()!.next() }, "JsonObjectIterator: no more entries")
+    t.assertThrows(fn () { let (_, _) = document("[]").values()!.next() }, "JsonArrayIterator: no more values")
+    let it = document("[10,20]").values()!
+    t.assertTrue(it.hasNext())
+    t.assertTrue(it.hasNext())
+    t.assertTrue(it.hasNext())
+    let (i0, v0) = it.next()
+    t.assertEq(i0, 0u)
+    t.assertEq(v0.asUint()!, 10u)
+    let (_, v1) = it.next()
+    t.assertEq(v1.asUint()!, 20u)
+    t.assertFalse(it.hasNext())
+    t.assertFalse(it.hasNext())
+    t.assertThrows(fn () {
+        let one = document("[1]").values()!
+        let (_, _) = one.next()
+        let (_, _) = one.next()
+    }, "JsonArrayIterator: no more values")
+    let sum = 0u
+    foreach i, v in document("[1,2,3]").values()! { sum = sum + i * v.asUint()! }
+    t.assertEq(sum, 8u)
+    let keys = ""
+    foreach k, v in document("{\"a\":[1,[2]],\"b\":{\"c\":{}},\"d\":3}").entries()! {
+        keys = keys + k + ":" + kindName(v.kind()) + ";"
+    }
+    t.assertEq(keys, "a:Array;b:Object;d:Number;")
+}
+
+fn nullAndDuplicates(mut t: TestUnit) {
+    let j = document("{\"z\":null,\"a\":1,\"a\":2}")
+    t.assertTrue(j.get("z") != null)
+    t.assertTrue(j.get("z")!.isNull())
+    t.assertTrue(j.get("z")!.kind() == Kind.Null)
+    t.assertTrue(j.get("absent") == null)
+    t.assertFalse(j.has("absent"))
+    t.assertEq(j.get("a")!.asUint()!, 1u)
+    let count = 0u
+    foreach k, _ in j.entries()! { if k == "a" { count = count + 1u } }
+    t.assertEq(count, 2u)
+    let v = j.toValue()
+    let before = stringify(v)
+    t.assertEq(before, "{\"z\":null,\"a\":1,\"a\":2}")
+    let zPath: PathSegment[] = [PathSegment.Key("z")]
+    let aPath: PathSegment[] = [PathSegment.Key("a")]
+    let gone: PathSegment[] = [PathSegment.Key("absent")]
+    t.assertEq(stringify(getPath(v, zPath)!), "null")
+    t.assertTrue(getPath(v, gone) == null)
+    t.assertEq(stringify(getPath(v, aPath)!), "1")
+    t.assertEq(stringify(setPath(v, aPath, JsonValue.Uint(9u))), "{\"z\":null,\"a\":9,\"a\":2}")
+    let edit: JsonEntry = {key: "a", value: JsonValue.Uint(7u)}
+    let added: JsonEntry = {key: "n", value: JsonValue.Bool(false)}
+    t.assertEq(stringify(setMany(v, [edit, added])), "{\"z\":null,\"a\":7,\"a\":2,\"n\":false}")
+    t.assertEq(stringify(removeKey(v, "a")), "{\"z\":null}")
+    t.assertEq(stringify(setPath(v, gone, JsonValue.Null())), "{\"z\":null,\"a\":1,\"a\":2,\"absent\":null}")
+    let deep: PathSegment[] = [PathSegment.Key("absent"), PathSegment.Key("x")]
+    t.assertEq(stringify(setPath(v, deep, JsonValue.Null())), before)
+    let arr = document("[1,2,3]").toValue()
+    t.assertEq(stringify(removeAt(arr, 1u)), "[1,3]")
+    t.assertEq(stringify(removeAt(arr, 2u)), "[1,2]")
+    t.assertEq(stringify(removeAt(arr, 3u)), "[1,2,3]")
+    t.assertEq(stringify(push(arr, JsonValue.Null())), "[1,2,3,null]")
+    let idx: PathSegment[] = [PathSegment.Index(0u)]
+    t.assertEq(stringify(setPath(arr, idx, JsonValue.Str("x"))), "[\"x\",2,3]")
+    t.assertEq(stringify(arr), "[1,2,3]")
+    t.assertEq(stringify(v), before)
+}
+
+fn extremes(mut t: TestUnit) {
+    let j = document("[9223372036854775807,-9223372036854775808,18446744073709551615,\"\\u00e9\\ud83d\\ude00\"]")
+    t.assertEq(j[0]!.asInt()!, 9223372036854775807)
+    t.assertEq(j[1]!.asInt()!, -9223372036854775807 - 1)
+    t.assertTrue(j[1]!.asUint() == null)
+    t.assertEq(j[2]!.asUint()!, 18446744073709551615u)
+    t.assertTrue(j[2]!.asInt() == null)
+    t.assertEq(j[3]!.asString()!, "é😀")
+    let w = new JsonWriter([], 0u)
+    w.beginArray().int(-9223372036854775807 - 1).uint(18446744073709551615u).str("é😀\u{1}").endArray()
+    t.assertEq(w.toString(), "[-9223372036854775808,18446744073709551615,\"é😀\\u0001\"]")
+    t.assertEq(stringify(j.toValue()), "[9223372036854775807,-9223372036854775808,18446744073709551615,\"é😀\"]")
+    let nan = 0.0 / 0.0
+    let inf = 1.0 / 0.0
+    let w2 = new JsonWriter([], 0u)
+    w2.beginArray().float(nan).float(inf).float(0.0 - inf).float(-0.5).endArray()
+    t.assertEq(w2.toString(), "[null,null,null,-0.5]")
+    t.assertEq(stringify(JsonValue.Float(nan)), "null")
+}
+
+fn writerOrder(mut t: TestUnit) {
+    t.assertThrows(fn () { writer().key("a") }, "JsonWriter: a key needs an open object")
+    t.assertThrows(fn () { writer().beginArray().key("a") }, "JsonWriter: a key needs an open object")
+    t.assertThrows(fn () { writer().beginObject().uint(1u) }, "JsonWriter: a value inside an object needs a key first")
+    t.assertThrows(fn () { writer().beginObject().beginArray() }, "JsonWriter: a value inside an object needs a key first")
+    t.assertThrows(fn () { writer().beginObject().key("a").key("b") }, "JsonWriter: a key needs a value before the next key")
+    t.assertThrows(fn () { writer().beginObject().key("a").endObject() }, "JsonWriter: a key needs a value before endObject")
+    t.assertThrows(fn () { writer().beginObject().endArray() }, "JsonWriter: endArray does not match an open array")
+    t.assertThrows(fn () { writer().beginArray().endObject() }, "JsonWriter: endObject does not match an open object")
+    t.assertThrows(fn () { writer().endArray() }, "JsonWriter: endArray does not match an open array")
+    t.assertThrows(fn () { writer().null().bool(true) }, "JsonWriter: the top-level value is already complete")
+    t.assertThrows(fn () { writer().beginArray().endArray().beginObject() }, "JsonWriter: the top-level value is already complete")
+    t.assertThrows(fn () { writer().beginObject().key("a").beginArray().endArray().endObject().endObject() }, "JsonWriter: endObject does not match an open object")
+}
+
+fn writerReuse(mut t: TestUnit) {
+    let buf: byte[] = []
+    buf.resize(5u, 0)
+    let prefix = "body="
+    foreach i, b in prefix.bytes() { buf[i] = b }
+    let w = new JsonWriter(buf, 5u)
+    t.assertFalse(w.isComplete())
+    w.beginObject().key("a").beginObject().key("b").beginArray().beginArray().endArray().endArray()
+    t.assertFalse(w.isComplete())
+    w.endObject().key("c").str("".padEnd(300u, "x")).endObject()
+    t.assertTrue(w.isComplete())
+    let out = w.toString()
+    t.assertTrue(out.startsWith("body={\"a\":{\"b\":[[]]},\"c\":\"xxx"))
+    t.assertEq(w.offset(), 5u + 23u + 300u)
+    w.reset(5u)
+    t.assertFalse(w.isComplete())
+    w.beginObject().key("k")
+    w.reset(5u)
+    w.uint(4u)
+    t.assertTrue(w.isComplete())
+    t.assertEq(w.toString(), "body=4")
+    w.reset(w.offset())
+    w.beginArray().endArray()
+    t.assertEq(w.toString(), "body=4[]")
+    let tree = document("{\"id\":7,\"tags\":[\"a\",true,null,-2,1.5],\"o\":{}}").toValue()
+    let w2 = new JsonWriter([], 0u)
+    w2.beginObject().key("id").uint(7u).key("tags").beginArray().str("a").bool(true).null().int(-2).float(1.5)
+        .endArray().key("o").beginObject().endObject().endObject()
+    t.assertEq(w2.toString(), stringify(tree))
+    let w3 = new JsonWriter([], 0u)
+    w3.value(tree)
+    t.assertEq(w3.toString(), stringify(tree))
+    let pre: byte[] = []
+    pre.resize(2u, 0)
+    pre[0u] = 0x3Eu as byte
+    pre[1u] = 0x20u as byte
+    let n = writeTo(tree, pre, 2u)
+    t.assertEq(n, 2u + stringify(tree).bytesLength())
+    t.assertEq(pre[0u], 0x3Eu as byte)
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("navigation", "Nodes and iterators", navigation)
     let unit1 = new TestUnit("edits", "Path updates preserve input", edits)
     let unit2 = new TestUnit("streaming", "Streaming and reuse", streaming)
-    let suite = new UnitSet("std.json", "", [unit0, unit1, unit2])
+    let unit3 = new TestUnit("exhaustion", "Empty, nested and flat iteration, lookahead and exhausted next", exhaustion)
+    let unit4 = new TestUnit("nullAndDuplicates", "Null versus absent, duplicate keys and unchanged input", nullAndDuplicates)
+    let unit5 = new TestUnit("extremes", "Integer extremes, escaped Unicode and non-finite floats", extremes)
+    let unit6 = new TestUnit("writerOrder", "Every out-of-order writer call throws", writerOrder)
+    let unit7 = new TestUnit("writerReuse", "Prefix offsets, growth, reset and tree-equivalent output", writerReuse)
+    let suite = new UnitSet("std.json", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6, unit7])
     return suite.run()
 }

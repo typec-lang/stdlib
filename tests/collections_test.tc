@@ -151,6 +151,66 @@ fn checkListBounds(mut t: TestUnit) {
     t.assertEq(edge.get(0u), 21)
 }
 
+fn checkArrayList(mut t: TestUnit) {
+    foreach hint in [0u, 1u, 1000u] {
+        let a = new ArrayList<uint>(hint)
+        t.assertTrue(a.isEmpty())
+        a.insertAt(0u, 7u)
+        foreach i in 0u, 40u { a.add(i) }
+        t.assertEq(a.size(), 41u)
+        t.assertEq(a.first(), 7u)
+        t.assertEq(a.last(), 39u)
+        t.assertEq(a[20u], 19u)
+    }
+    let fromArray = new ArrayList<int>([1, 2, 3])
+    let source = [4, 5]
+    let copied = new ArrayList<int>(source)
+    source[0u] = 99
+    t.assertEq(copied.first(), 4)
+    t.assertEq(fromArray.removeLast(), 3)
+    t.assertEq(fromArray.size(), 2u)
+
+    let nulls = new ArrayList<int?>()
+    nulls.add(null)
+    nulls.add(0)
+    nulls.insertAt(1u, null)
+    t.assertEq(nulls.size(), 3u)
+    t.assertNull(nulls.get(0u))
+    t.assertNull(nulls.get(1u))
+    t.assertEq(nulls.get(2u) ?? -1, 0)
+    let at = nulls.indexOf(0)
+    t.assertTrue(at != null && at == 2u)
+    let none = nulls.indexOf(null)
+    t.assertTrue(none != null && none == 0u)
+    nulls.set(0u, 5)
+    t.assertEq(nulls.removeAt(0u) ?? -1, 5)
+    t.assertNull(nulls.removeAt(0u))
+
+    let reuse = new ArrayList<string>()
+    reuse.add("a")
+    reuse.add("b")
+    reuse.clear()
+    t.assertTrue(reuse.isEmpty())
+    t.assertNull(reuse.indexOf("a"))
+    t.assertThrows(fn () {
+        let empty = new ArrayList<string>()
+        empty.add("x")
+        empty.clear()
+        if empty.get(0u) == "x" { }
+    }, "ArrayList: index out of bounds")
+    reuse.add("c")
+    t.assertEq(reuse.size(), 1u)
+    t.assertEq(reuse.get(0u), "c")
+    t.assertEq(reuse.toArray().length, 1u)
+    t.assertThrows(fn () { if new ArrayList<int>().first() > 0 { } }, "ArrayList: empty list")
+    t.assertThrows(fn () { if new ArrayList<int>().last() > 0 { } }, "ArrayList: empty list")
+    t.assertThrows(fn () { if new ArrayList<int>().removeLast() > 0 { } }, "ArrayList: empty list")
+    let single = new ArrayList<int>([1])
+    single.reverse()
+    new ArrayList<int>().reverse()
+    t.assertEq(single.first(), 1)
+}
+
 fn checkDeque(mut t: TestUnit) {
     let a = new ArrayDeque<int>(2u)
     let q: Deque<int> = a
@@ -296,6 +356,7 @@ fn main() -> uint {
     let unit5 = new TestUnit("checkNullableDeque", "Stored nulls survive growth and iteration", checkNullableDeque)
     let unit6 = new TestUnit("checkTraversal", "Independent cursors, lookahead and shallow clones", checkTraversal)
     let unit7 = new TestUnit("checkListBounds", "Interface calls at and past the list bounds", checkListBounds)
-    let suite = new UnitSet("std.collections", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6, unit7])
+    let unit8 = new TestUnit("checkArrayList", "Capacity hints, growth, nulls, clear and reuse", checkArrayList)
+    let suite = new UnitSet("std.collections", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6, unit7, unit8])
     return suite.run()
 }

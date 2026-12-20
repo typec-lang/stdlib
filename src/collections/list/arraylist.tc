@@ -58,28 +58,33 @@ type ArrayListIterator<T> = class Iterator<uint, T> {
 /**
  * @brief A resizable list with constant-time indexed access.
  *
+ * @details The list keeps its elements in one native array whose length is the list's
+ * size. Appending is amortized constant time; inserting or removing at position `i`
+ * moves the `size() - i` elements after it. A removed, replaced or cleared element is
+ * no longer referenced by the list, so the collector can reclaim it while the list lives.
+ *
  * @tparam T The element type.
  */
 type ArrayList<T> = class List<T>, Iterable<uint, T>, Clone<ArrayList<T>> {
     let local data: T[]
-    let local count: uint
 
     /**
      * @brief Create an empty list that grows on first insertion.
      */
     mut fn init() {
         this.data = []
-        this.count = 0
     }
 
     /**
-     * @brief Create an empty list. The requested capacity is currently ignored.
+     * @brief Create an empty list with a capacity hint.
      *
-     * @param initialCapacity The requested initial capacity.
+     * @details The hint reserves nothing yet: reserving storage for a generic `T`
+     * without a fill value needs `new T[](capacity)`. Storage grows on demand.
+     *
+     * @param initialCapacity The expected number of elements.
      */
     mut fn init(initialCapacity: uint) {
         this.data = []
-        this.count = 0
     }
 
     /**
@@ -88,12 +93,7 @@ type ArrayList<T> = class List<T>, Iterable<uint, T>, Clone<ArrayList<T>> {
      * @param fromArray The initial elements in order.
      */
     mut fn init(*fromArray: T[]) {
-        let n = fromArray.length
-        this.data = []
-        this.count = n
-        foreach i: uint in 0, n {
-            this.data.push(fromArray[i])
-        }
+        this.data = fromArray.slice(0u, fromArray.length)
     }
 
     /**
@@ -102,7 +102,7 @@ type ArrayList<T> = class List<T>, Iterable<uint, T>, Clone<ArrayList<T>> {
      * @return The number of stored elements.
      */
     fn size() -> uint {
-        return this.count
+        return this.data.length
     }
 
     /**
@@ -111,14 +111,14 @@ type ArrayList<T> = class List<T>, Iterable<uint, T>, Clone<ArrayList<T>> {
      * @return True when the collection has no elements.
      */
     fn isEmpty() -> bool {
-        return this.count == 0
+        return this.data.length == 0u
     }
 
     /**
      * @brief Remove all elements (capacity unchanged).
      */
     mut fn clear() -> void {
-        this.count = 0
+        this.data.resize(0u)
     }
 
     /**
@@ -127,11 +127,7 @@ type ArrayList<T> = class List<T>, Iterable<uint, T>, Clone<ArrayList<T>> {
      * @param element The element to use.
      */
     mut fn add(*element: T) -> void {
-        if this.count == this.data.length {
-            this.grow(element)
-        }
-        this.data[this.count] = element
-        this.count = this.count + 1
+        this.data.push(element)
     }
 
     /**
@@ -143,19 +139,10 @@ type ArrayList<T> = class List<T>, Iterable<uint, T>, Clone<ArrayList<T>> {
      * @throws If the index exceeds the list size.
      */
     mut fn insertAt(index: uint, *element: T) -> void {
-        if index > this.count {
+        if index > this.data.length {
             throw "ArrayList: index out of bounds"
         }
-        if this.count == this.data.length {
-            this.grow(element)
-        }
-        let i = this.count
-        while i > index {
-            this.data[i] = this.data[i - 1]
-            i = i - 1
-        }
-        this.data[index] = element
-        this.count = this.count + 1
+        this.data.insert(index, element)
     }
 
     /**
@@ -167,7 +154,7 @@ type ArrayList<T> = class List<T>, Iterable<uint, T>, Clone<ArrayList<T>> {
      * @throws If the index is outside the list.
      */
     fn *get | [](index: uint) -> T {
-        if index >= this.count {
+        if index >= this.data.length {
             throw "ArrayList: index out of bounds"
         }
         return this.data[index]
@@ -182,7 +169,7 @@ type ArrayList<T> = class List<T>, Iterable<uint, T>, Clone<ArrayList<T>> {
      * @throws If the index is outside the list.
      */
     mut fn set | []=(index: uint, *value: T) -> void {
-        if index >= this.count {
+        if index >= this.data.length {
             throw "ArrayList: index out of bounds"
         }
         this.data[index] = value
@@ -197,17 +184,10 @@ type ArrayList<T> = class List<T>, Iterable<uint, T>, Clone<ArrayList<T>> {
      * @throws If the index is outside the list.
      */
     mut fn *removeAt(index: uint) -> T {
-        if index >= this.count {
+        if index >= this.data.length {
             throw "ArrayList: index out of bounds"
         }
-        let removed = this.data[index]
-        let i = index
-        while i < this.count - 1 {
-            this.data[i] = this.data[i + 1]
-            i = i + 1
-        }
-        this.count = this.count - 1
-        return removed
+        return this.data.remove(index)
     }
 
     /**
@@ -217,10 +197,8 @@ type ArrayList<T> = class List<T>, Iterable<uint, T>, Clone<ArrayList<T>> {
      * @return The zero-based index of the first match, or `null` if absent.
      */
     fn indexOf(element: T) -> uint? {
-        foreach i in 0u, this.count {
-            if this.data[i] == element { return i }
-        }
-        return null
+        let i = this.data.indexOf(element)
+        return if i < this.data.length => i else null
     }
 
     /**
@@ -239,7 +217,7 @@ type ArrayList<T> = class List<T>, Iterable<uint, T>, Clone<ArrayList<T>> {
      * @return An independent array of exactly `size()` elements. Referenced objects are shared.
      */
     fn *toArray() -> new T[] {
-        return this.data.slice(0u, this.count)
+        return this.data.slice(0u, this.data.length)
     }
 
     /**
@@ -261,11 +239,10 @@ type ArrayList<T> = class List<T>, Iterable<uint, T>, Clone<ArrayList<T>> {
      * @throws If the list is empty.
      */
     mut fn *removeLast() -> T {
-        if this.count == 0 {
+        if this.data.length == 0u {
             throw "ArrayList: empty list"
         }
-        this.count = this.count - 1
-        return this.data[this.count]
+        return this.data.pop()
     }
 
     /**
@@ -276,7 +253,7 @@ type ArrayList<T> = class List<T>, Iterable<uint, T>, Clone<ArrayList<T>> {
      * @throws If the list is empty.
      */
     fn *first() -> T {
-        if this.count == 0 {
+        if this.data.length == 0u {
             throw "ArrayList: empty list"
         }
         return this.data[0]
@@ -290,10 +267,10 @@ type ArrayList<T> = class List<T>, Iterable<uint, T>, Clone<ArrayList<T>> {
      * @throws If the list is empty.
      */
     fn *last() -> T {
-        if this.count == 0 {
+        if this.data.length == 0u {
             throw "ArrayList: empty list"
         }
-        return this.data[this.count - 1]
+        return this.data[this.data.length - 1u]
     }
 
     /**
@@ -304,7 +281,7 @@ type ArrayList<T> = class List<T>, Iterable<uint, T>, Clone<ArrayList<T>> {
      * @throws If either index is outside the list.
      */
     mut fn swap(i: uint, j: uint) -> void {
-        if i >= this.count || j >= this.count {
+        if i >= this.data.length || j >= this.data.length {
             throw "ArrayList: index out of bounds"
         }
         let tmp = this.data[i]
@@ -316,11 +293,11 @@ type ArrayList<T> = class List<T>, Iterable<uint, T>, Clone<ArrayList<T>> {
      * @brief Reverse the list in place.
      */
     mut fn reverse() -> void {
-        if this.count == 0 {
+        if this.data.length == 0u {
             return
         }
         let i: uint = 0
-        let j = this.count - 1
+        let j = this.data.length - 1u
         while i < j {
             let tmp = this.data[i]
             this.data[i] = this.data[j]
@@ -336,23 +313,17 @@ type ArrayList<T> = class List<T>, Iterable<uint, T>, Clone<ArrayList<T>> {
      * @return A new iterator over the stored entries.
      */
     fn *getIterator() -> new Iterator<uint, T> {
-        return new ArrayListIterator<T>(this.data, this.count)
+        return new ArrayListIterator<T>(this.data, this.data.length)
     }
 
     /**
      * @brief Copy the list while sharing the elements.
      *
+     * @details Copies the storage once.
+     *
      * @return A copy of the collection.
      */
     fn *clone() -> new ArrayList<T> {
-        return new ArrayList<T>(this.toArray())
-    }
-
-    local mut fn grow(*fill: T) -> void {
-        let newCapacity = this.data.length * 2
-        if newCapacity == 0 {
-            newCapacity = 16
-        }
-        this.data.resize(newCapacity, fill)
+        return new ArrayList<T>(this.data)
     }
 }

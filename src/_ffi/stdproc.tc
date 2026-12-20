@@ -160,4 +160,18 @@ extern proc from "stdproc" = {
      * @return 0 on success, or a library code.
      */
     fn proc_kill(mut child: ChildHandle) -> int
+
+    /**
+     * @brief Read whichever of the two output pipes are ready on one blocking thread.
+     *
+     * @details The caller must be the only reader of both pipes. Each closes at EOF.
+     * One zero count means no bytes from that pipe this time. Two zero counts mean
+     * both streams have ended. Wait for the child separately.
+     *
+     * @param child A child with separate stdout and stderr pipes.
+     * @param stdout A nonempty output buffer.
+     * @param stderr A distinct nonempty error buffer.
+     * @return The two byte counts in stream order, or a negative errno and zero.
+     */
+    fn proc_read_output(mut child: ChildHandle, mut stdout: byte[], mut stderr: byte[]) -> (int, int)
 }

@@ -4,7 +4,7 @@
 
 /**
  * @file proc_binding_test.tc
- * @brief Program lookup and argv on all hosts, plus POSIX exit, signals, polling and pipes.
+ * @brief Program lookup, argv and paired output on all hosts, plus POSIX signals and pipes.
  */
 from std.testing.test import TestUnit, UnitSet
 from std._ffi.stdproc import proc, ChildHandle
@@ -174,10 +174,52 @@ fn pipes(mut t: TestUnit) {
     let (_, _, _) = proc.proc_wait(split)
 }
 
+fn paired(mut t: TestUnit) {
+    let windows = sys.platform() == "windows"
+    let argv = if windows => ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+        "[Console]::Out.Write('hello'); [Console]::Error.Write('message'); exit 7"]
+        else ["/bin/sh", "-c", "printf hello; exec 1>&-; printf message >&2; exit 7"]
+    let child = run(argv, PIPE_OUT | PIPE_ERR)
+    let out = new byte[](1u, 0)
+    let err = new byte[](3u, 0)
+    let empty: byte[] = []
+    let (a, b) = proc.proc_read_output(child, empty, err)
+    t.assertTrue(a == -22 && b == 0)
+    let (c, d) = proc.proc_read_output(child, out, empty)
+    t.assertTrue(c == -22 && d == 0)
+    let text = ""
+    let message = ""
+    let done = false
+    foreach _ in 0u, 13u {
+        let (n, m) = proc.proc_read_output(child, out, err)
+        if n < 0 || n > 1 || m < 0 || m > 3 { break }
+        if n == 0 && m == 0 {
+            done = true
+            break
+        }
+        text = text + string(out.slice(0u, n as uint))
+        message = message + string(err.slice(0u, m as uint))
+    }
+    t.assertTrue(done)
+    t.assertEq(text, "hello")
+    t.assertEq(message, "message")
+    let (x, y) = proc.proc_read_output(child, out, err)
+    t.assertTrue(x == 0 && y == 0)
+    let (code, signaled, status) = proc.proc_wait(child)
+    t.assertTrue(code == 7 && signaled == 0 && status == 0)
+    t.assertEq(proc.proc_pid(child), 0)
+    let noOutput = if windows => ["cmd.exe", "/d", "/c", "exit", "0"] else ["/bin/sh", "-c", "exit 0"]
+    let bare = run(noOutput, 0)
+    let (absent, count) = proc.proc_read_output(bare, out, err)
+    t.assertTrue(absent == -9 && count == 0)
+    let (_, _, _) = proc.proc_wait(bare)
+}
+
 fn main() -> uint {
     let programs = new TestUnit("program", "Executable path, argv, child environment and cwd", programAndArgs)
     let missing = new TestUnit("missing", "A valid argv[0] cannot replace a missing program", missingProgram)
-    let suite = new UnitSet("std._ffi.stdproc", "", [programs, missing])
+    let streams = new TestUnit("paired", "Independent buffer bounds, empty buffers, EOF and missing streams", paired)
+    let suite = new UnitSet("std._ffi.stdproc", "", [programs, missing, streams])
     if sys.platform() != "windows" {
         suite.addUnit(new TestUnit("exits", "Ordinary exit, repeated wait and try_wait, reaped pid, missing executable", exits))
         suite.addUnit(new TestUnit("signals", "terminate and kill, bounded try_wait polling against wait, repeated calls", signals))

@@ -9,7 +9,6 @@
 
 from std.common import Result, Status
 from std._ffi.stdproc import proc, ChildHandle
-from std.concurrent.primitives import ProcessStatus
 
 /**
  * @brief Connect a pipe to the child's standard input.
@@ -382,10 +381,10 @@ type Command = class {
     /**
      * @brief Run the command, capture stdout and stderr, and wait for it.
      *
-     * @details Both pipes are read at the same time, stderr by a helper process, so a child
-     * that fills one pipe while the other is still open cannot block. The child is reaped on
-     * every path; if reading stdout fails, the child is killed first. Standard input is
-     * inherited, and `pipeFlags` is left unchanged.
+     * @details A single reader drains whichever pipes are ready, so capture needs
+     * only one free blocking thread. The child is reaped after both streams end or
+     * killed and reaped on a read error. Standard input is inherited and `pipeFlags`
+     * is left unchanged.
      *
      * @return The exit status with the stdout and stderr bytes, or an error code.
      */
@@ -393,18 +392,25 @@ type Command = class {
         match this.startWith(PIPE_STDOUT | PIPE_STDERR) {
             Result.Err(e) { return Result.Err(e) }
             Result.Ok(child) {
-                let errTask = spawn drainStream(child.handle, false)
-                let out = drainStream(child.handle, true)
-                if out.code != 0 { child.close() }
-                let (err, errStatus) = errTask.await()
-                let waited = child.wait()
-                if out.code != 0 { return Result.Err(out.code) }
-                if errStatus != ProcessStatus.Ok { return Result.Err(-5) }
-                if err.code != 0 { return Result.Err(err.code) }
-                match waited {
+                let out: byte[] = []
+                let err: byte[] = []
+                let outBuf = new byte[](8192u, 0)
+                let errBuf = new byte[](8192u, 0)
+                while true {
+                    let (n, m) = proc.proc_read_output(child.handle, outBuf, errBuf)
+                    if n < 0 {
+                        child.close()
+                        let _ = child.wait()
+                        return Result.Err(n)
+                    }
+                    if n == 0 && m == 0 { break }
+                    appendChunk(out, outBuf, n as uint)
+                    appendChunk(err, errBuf, m as uint)
+                }
+                match child.wait() {
                     Result.Err(e) { return Result.Err(e) }
                     Result.Ok(status) {
-                        let result: ProcOutput = {status: status, stdout: out.bytes, stderr: err.bytes}
+                        let result: ProcOutput = {status: status, stdout: out, stderr: err}
                         return Result.Ok(result)
                     }
                 }
@@ -413,26 +419,9 @@ type Command = class {
     }
 }
 
-local type Drained = struct {
-    bytes: byte[],
-    code: int
-}
-
-local fn drainStream(handle: ChildHandle, useStdout: bool) -> Drained {
-    let acc: byte[] = []
-    let chunk: byte[] = new byte[](4096u, 0)
-    while true {
-        let n = if useStdout => proc.proc_read_stdout(handle, chunk, 4096u) else proc.proc_read_stderr(handle, chunk, 4096u)
-        if n < 0 {
-            let failed: Drained = {bytes: acc, code: n}
-            return failed
-        }
-        if n == 0 {
-            let done: Drained = {bytes: acc, code: 0}
-            return done
-        }
-        let at = acc.length
-        acc.resize(at + (n as uint), 0 as byte)
-        acc.copyFrom(at, if n == 4096 => chunk else chunk.slice(0u, n as uint))
-    }
+local fn appendChunk(mut acc: byte[], chunk: byte[], n: uint) -> void {
+    if n == 0u { return }
+    let at = acc.length
+    acc.resize(at + n, 0 as byte)
+    acc.copyFrom(at, if n == chunk.length => chunk else chunk.slice(0u, n))
 }

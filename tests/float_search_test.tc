@@ -1,0 +1,146 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file float_search_test.tc
+ * @brief Equality in array and list searches.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std.collections.list.arraylist import ArrayList
+from std.math import nan, inf
+
+let const MISS: uint = 18446744073709551615u
+
+fn check<T>(mut t: TestUnit, xs: T[], value: T, expected: uint) {
+    let list = new ArrayList<T>(xs)
+    t.assertEq(xs.indexOf(value), expected)
+    t.assertEq(xs.contains(value), expected != MISS)
+    let index = list.indexOf(value)
+    if expected == MISS {
+        t.assertNull(index)
+    } else {
+        t.assertTrue(index != null && index == expected)
+    }
+    t.assertEq(list.contains(value), expected != MISS)
+}
+
+fn doubles(mut t: TestUnit) {
+    let xs = [-0.0, 1.0, 0.0, nan(), inf(), -inf()]
+    check(t, xs, 0.0, 0u)
+    check(t, [0.0, 1.0, -0.0], -0.0, 0u)
+    check(t, [-0.0], 0.0, 0u)
+    check(t, [0.0], -0.0, 0u)
+    check(t, xs, xs[3u], MISS)
+    check(t, xs, 1.0, 1u)
+    check(t, xs, 2.0, MISS)
+    check(t, xs, inf(), 4u)
+    check(t, xs, -inf(), 5u)
+
+    let wide = new f64[](65u, 3.5)
+    wide[19u] = -0.0
+    wide[64u] = 0.0
+    check(t, wide, 0.0, 19u)
+    check(t, wide, -0.0, 19u)
+}
+
+fn singles(mut t: TestUnit) {
+    let n = nan() as f32
+    let infinity = inf() as f32
+    let xs = [-0.0f, 1.0f, 0.0f, n, infinity, -infinity]
+    check(t, xs, 0.0f, 0u)
+    check(t, [0.0f, 1.0f, -0.0f], -0.0f, 0u)
+    check(t, [-0.0f], 0.0f, 0u)
+    check(t, [0.0f], -0.0f, 0u)
+    check(t, xs, xs[3u], MISS)
+    check(t, xs, 1.0f, 1u)
+    check(t, xs, 2.0f, MISS)
+    check(t, xs, infinity, 4u)
+    check(t, xs, -infinity, 5u)
+
+    let wide = new f32[](65u, 3.5f)
+    wide[19u] = 0.0f
+    wide[64u] = -0.0f
+    check(t, wide, -0.0f, 19u)
+    check(t, wide, 0.0f, 19u)
+}
+
+fn nullable(mut t: TestUnit) {
+    let ds: f64?[] = [null, -0.0, nan(), 0.0, 2.5, inf(), -inf()]
+    check<f64?>(t, ds, null, 0u)
+    check<f64?>(t, ds, 0.0, 1u)
+    check<f64?>(t, ds, ds[2u], MISS)
+    check<f64?>(t, ds, 2.5, 4u)
+    check<f64?>(t, ds, inf(), 5u)
+    check<f64?>(t, ds, -inf(), 6u)
+    check<f64?>(t, [null, 0.0, -0.0], -0.0, 1u)
+    check<f64?>(t, [null, -0.0], 0.0, 1u)
+    check<f64?>(t, [null], 0.0, MISS)
+    check<f64?>(t, [0.0, null], null, 1u)
+    check<f64?>(t, [-0.0], null, MISS)
+    t.assertEq(ds.indexOf(null), 0u)
+    t.assertTrue(ds.contains(null))
+    t.assertEq(ds.indexOf(0.0), 1u)
+
+    let n = nan() as f32
+    let infinity = inf() as f32
+    let fs: f32?[] = [null, -0.0f, n, 0.0f, 2.5f, infinity, -infinity]
+    check<f32?>(t, fs, null, 0u)
+    check<f32?>(t, fs, 0.0f, 1u)
+    check<f32?>(t, fs, fs[2u], MISS)
+    check<f32?>(t, fs, 2.5f, 4u)
+    check<f32?>(t, fs, infinity, 5u)
+    check<f32?>(t, fs, -infinity, 6u)
+    check<f32?>(t, [null, 0.0f, -0.0f], -0.0f, 1u)
+    check<f32?>(t, [null, -0.0f], 0.0f, 1u)
+    check<f32?>(t, [null], 0.0f, MISS)
+    check<f32?>(t, [0.0f, null], null, 1u)
+    check<f32?>(t, [-0.0f], null, MISS)
+    t.assertEq(fs.indexOf(null), 0u)
+    t.assertTrue(fs.contains(null))
+    t.assertEq(fs.indexOf(0.0f), 1u)
+}
+
+fn source(mut calls: uint[]) -> new f64[] {
+    calls.push(1u)
+    return [1.0, -0.0]
+}
+
+fn needle(mut calls: uint[], value: f64) -> f64 {
+    calls.push(2u)
+    return value
+}
+
+fn evaluation(mut t: TestUnit) {
+    let calls: uint[] = []
+    t.assertEq(source(calls).indexOf(needle(calls, 0.0)), 1u)
+    t.assertTrue(source(calls).contains(needle(calls, 0.0)))
+    t.assertFalse(source(calls).contains(needle(calls, nan())))
+    t.assertEq(calls.length, 6u)
+    foreach i, v in calls { t.assertEq(v, i % 2u + 1u) }
+    let xs = [-0.0]
+    t.assertEq(xs.indexOf(do { xs = [9.0] return 0.0 }), 0u)
+    t.assertFalse(xs.contains(0.0))
+}
+
+fn controls(mut t: TestUnit) {
+    let sign = 1u << 63u
+    let bits = 0x7FF8000000000000u
+    check(t, [sign, bits, 0u], 0u, 2u)
+    check(t, [sign, bits, 0u], bits, 1u)
+    check(t, [sign], 0u, MISS)
+    check(t, ["a", "abc"], "a" + "bc", 1u)
+    let a = [1, 2]
+    check(t, [a], a, 0u)
+    check(t, [a], [1, 2], MISS)
+}
+
+fn main() -> uint {
+    let a = new TestUnit("doubles", "Double precision", doubles)
+    let b = new TestUnit("singles", "Single precision", singles)
+    let c = new TestUnit("nullable", "Nullable floats and null needles", nullable)
+    let d = new TestUnit("evaluation", "Evaluate receiver and argument once, in order", evaluation)
+    let e = new TestUnit("controls", "Integer bits, string contents and reference identity", controls)
+    let suite = new UnitSet("Float searches", "", [a, b, c, d, e])
+    return suite.run()
+}

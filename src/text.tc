@@ -14,16 +14,15 @@ from std.core import ToString
  * @brief Accumulate string fragments before joining them.
  */
 type StringBuilder = class ToString {
-    /**
-     * @brief The buffered string fragments.
-     */
-    let parts: string[]
+    let local parts: string[]
+    let local count: uint
 
     /**
      * @brief Create an empty string builder.
      */
     mut fn init() {
         this.parts = []
+        this.count = 0u
     }
 
     /**
@@ -33,9 +32,8 @@ type StringBuilder = class ToString {
      */
     mut fn init(initialCapacity: uint) {
         this.parts = new string[](initialCapacity, "")
-        // new string[](n) yields a length-n array of empty slots; reset to a
-        // genuinely empty builder so length()/toString() start at zero.
         this.parts.resize(0u)
+        this.count = 0u
     }
 
     /**
@@ -46,6 +44,7 @@ type StringBuilder = class ToString {
      */
     mut fn *append(s: string) -> Self {
         this.parts.push(s)
+        this.count = this.count + s.length()
         return this
     }
 
@@ -56,9 +55,8 @@ type StringBuilder = class ToString {
      * @return This instance for chaining.
      */
     mut fn *appendLine(s: string) -> Self {
-        this.parts.push(s)
-        this.parts.push("\n")
-        return this
+        this.append(s)
+        return this.append("\n")
     }
 
     /**
@@ -68,8 +66,7 @@ type StringBuilder = class ToString {
      * @return This instance for chaining.
      */
     mut fn *appendInt(v: int) -> Self {
-        this.parts.push("" + v)
-        return this
+        return this.append("" + v)
     }
 
     /**
@@ -79,8 +76,7 @@ type StringBuilder = class ToString {
      * @return This instance for chaining.
      */
     mut fn *appendUint(v: uint) -> Self {
-        this.parts.push("" + v)
-        return this
+        return this.append("" + v)
     }
 
     /**
@@ -90,8 +86,7 @@ type StringBuilder = class ToString {
      * @return This instance for chaining.
      */
     mut fn *appendFloat(v: f64) -> Self {
-        this.parts.push("" + v)
-        return this
+        return this.append("" + v)
     }
 
     /**
@@ -128,21 +123,19 @@ type StringBuilder = class ToString {
     /**
      * @brief Measure the accumulated text.
      *
-     * @return The total length of the parts.
+     * @details Kept up to date by every append, so it takes constant time. A combining
+     * mark counts as its own code point.
+     *
+     * @return The total length in code points.
      */
-    fn length() -> uint {
-        let total: uint = 0u
-        foreach part in this.parts {
-            total = total + part.length()
-        }
-        return total
-    }
+    fn length() -> uint = this.count
 
     /**
      * @brief Discard all accumulated fragments.
      */
     mut fn clear() -> void {
         this.parts.resize(0u)
+        this.count = 0u
     }
 
     /**
@@ -155,11 +148,40 @@ type StringBuilder = class ToString {
     }
 }
 
+let local const MAX_UINT: uint = 18446744073709551615u
+let local const INT_MIN_MAGNITUDE: uint = 9223372036854775808u
+
+// Scan bytes [from, end) of s as decimal digits. Returns (value, 0) on success, (0, 1)
+// for a syntax error and (0, 2) when the value does not fit in 64 bits.
+local fn scanDecimal(s: string, from: uint) -> (uint, uint) {
+    let n = s.bytesLength()
+    if from >= n {
+        return (0u, 1u)
+    }
+    let v = 0u
+    foreach i in from, n {
+        let c = s.byteAt(i)
+        if c < 48u || c > 57u {
+            return (0u, 1u)
+        }
+        let d = c - 48u
+        if v > (MAX_UINT - d) / 10u {
+            return (0u, 2u)
+        }
+        v = v * 10u + d
+    }
+    return (v, 0u)
+}
+
 /**
  * @brief Parse a signed decimal integer.
  *
- * @param s The input string.
- * @return The integer or a description of the parse failure.
+ * @details Accepts an optional `+` or `-` followed by ASCII digits; leading zeros are
+ * allowed. Values from `-9223372036854775808` to `9223372036854775807` are in range.
+ *
+ * @param s The text to parse.
+ * @return The integer, or an error starting with `invalid int:` for bad syntax or
+ *         `out of range int:` for a value outside 64 bits.
  *
  * @see parseUint
  */
@@ -167,76 +189,124 @@ fn parseInt(s: string) -> Result<int, string> {
     if s.isEmpty() {
         return Result.Err("invalid int: empty string")
     }
-    let digits = s
-    if s.startsWith("-") || s.startsWith("+") {
-        digits = s.substring(1u, s.length())
-    }
-    if digits.isEmpty() || !digits.isNumeric() {
+    let first = s.byteAt(0u)
+    let negative = first == 45u
+    let from: uint = if negative || first == 43u => 1u else 0u
+    let (mag, status) = scanDecimal(s, from)
+    if status == 1u {
         return Result.Err("invalid int: " + s)
     }
-    return Result.Ok(s.toInt())
+    let limit = if negative => INT_MIN_MAGNITUDE else INT_MIN_MAGNITUDE - 1u
+    if status == 2u || mag > limit {
+        return Result.Err("out of range int: " + s)
+    }
+    if !negative {
+        return Result.Ok(mag as int)
+    }
+    if mag == INT_MIN_MAGNITUDE {
+        return Result.Ok(-9223372036854775807 - 1)
+    }
+    return Result.Ok(-(mag as int))
 }
 
 /**
  * @brief Parse an unsigned decimal integer.
  *
- * @param s The input string.
- * @return The integer or a description of the parse failure.
+ * @details Accepts ASCII digits only, without a sign; leading zeros are allowed.
+ *
+ * @param s The text to parse.
+ * @return The integer, or an error starting with `invalid uint:` for bad syntax or
+ *         `out of range uint:` for a value above `18446744073709551615`.
  *
  * @see parseInt
  */
 fn parseUint(s: string) -> Result<uint, string> {
-    if s.isEmpty() || !s.isNumeric() {
+    let (v, status) = scanDecimal(s, 0u)
+    if status == 1u {
         return Result.Err("invalid uint: " + s)
     }
-    return Result.Ok(s.toUInt())
+    if status == 2u {
+        return Result.Err("out of range uint: " + s)
+    }
+    return Result.Ok(v)
 }
+
+local fn isDigit(c: uint) -> bool = c >= 48u && c <= 57u
 
 /**
  * @brief Parse a floating-point number.
  *
- * @param s The input string.
- * @return The number or a description of the parse failure.
+ * @details Accepts an optional sign, digits with an optional decimal point (`.5` and
+ * `5.` are allowed, a lone `.` is not), and an optional exponent such as `e-7` or
+ * `E+3`, which is what `appendFloat` and string conversion write. Names such as `inf`
+ * and `nan` are rejected. A value too small for `f64` becomes zero.
  *
- * @note Exponent notation is unsupported.
+ * @param s The text to parse.
+ * @return The number, or an error starting with `invalid float:` for bad syntax or
+ *         `out of range float:` for a magnitude beyond `f64`.
  */
 fn parseFloat(s: string) -> Result<f64, string> {
-    if s.isEmpty() {
-        return Result.Err("invalid float: empty string")
+    let n = s.bytesLength()
+    let i: uint = 0u
+    if n > 0u && (s.byteAt(0u) == 43u || s.byteAt(0u) == 45u) {
+        i = 1u
     }
-    let body = s
-    if s.startsWith("-") || s.startsWith("+") {
-        body = s.substring(1u, s.length())
+    let intDigits: uint = 0u
+    let fracZeros: uint = 0u
+    let nonZero = false
+    let anyDigit = false
+    while i < n && isDigit(s.byteAt(i)) {
+        if s.byteAt(i) != 48u { nonZero = true }
+        if nonZero { intDigits = intDigits + 1u }
+        anyDigit = true
+        i = i + 1u
     }
-    if body.isEmpty() {
+    if i < n && s.byteAt(i) == 46u {
+        i = i + 1u
+        while i < n && isDigit(s.byteAt(i)) {
+            if s.byteAt(i) != 48u {
+                nonZero = true
+            } else if !nonZero {
+                fracZeros = fracZeros + 1u
+            }
+            anyDigit = true
+            i = i + 1u
+        }
+    }
+    if !anyDigit {
         return Result.Err("invalid float: " + s)
     }
-    // Split on the decimal point: at most one dot, both sides numeric.
-    let dotCount: uint = body.count(".")
-    if dotCount == 0u {
-        if !body.isNumeric() {
+    let exp: int = 0
+    if i < n && (s.byteAt(i) == 101u || s.byteAt(i) == 69u) {
+        i = i + 1u
+        let expNegative = i < n && s.byteAt(i) == 45u
+        if i < n && (s.byteAt(i) == 45u || s.byteAt(i) == 43u) {
+            i = i + 1u
+        }
+        let expStart = i
+        while i < n && isDigit(s.byteAt(i)) {
+            if exp < 100000 { exp = exp * 10 + ((s.byteAt(i) - 48u) as int) }
+            i = i + 1u
+        }
+        if i == expStart {
             return Result.Err("invalid float: " + s)
         }
-        return Result.Ok(s.toFloat())
+        if expNegative { exp = -exp }
     }
-    if dotCount > 1u {
+    if i != n {
         return Result.Err("invalid float: " + s)
     }
-    let idx: uint = body.indexOf(".")
-    let intPart = body.substring(0u, idx)
-    let fracPart = body.substring(idx + 1u, body.length())
-    // ".5" / "5." are accepted as long as the non-empty side is numeric and the
-    // empty side stays empty (a lone "." is rejected).
-    if intPart.isEmpty() && fracPart.isEmpty() {
-        return Result.Err("invalid float: " + s)
+    let v = s.toFloat()
+    if v > 1.7976931348623157e308 || v < -1.7976931348623157e308 {
+        return Result.Err("out of range float: " + s)
     }
-    if !intPart.isEmpty() && !intPart.isNumeric() {
-        return Result.Err("invalid float: " + s)
+    if v == 0.0 && nonZero {
+        let magnitude = if intDigits > 0u => (intDigits as int) + exp else exp - (fracZeros as int)
+        if magnitude > 0 {
+            return Result.Err("out of range float: " + s)
+        }
     }
-    if !fracPart.isEmpty() && !fracPart.isNumeric() {
-        return Result.Err("invalid float: " + s)
-    }
-    return Result.Ok(s.toFloat())
+    return Result.Ok(v)
 }
 
 /**
@@ -294,6 +364,9 @@ fn padEnd(s: string, width: uint, fill: string) -> string {
 
 /**
  * @brief Split text into lines.
+ *
+ * @details Breaks at `\n` and `\r\n`, which are removed. Every break ends a line, so
+ * text ending in a newline yields a final empty string, and empty text is one empty line.
  *
  * @param s The input string.
  * @return The lines in source order.

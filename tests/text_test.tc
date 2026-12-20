@@ -9,7 +9,7 @@
 from std.testing.test import TestUnit, UnitSet
 from std.text import StringBuilder, parseBool, parseInt, parseUint, parseFloat, padStart, padEnd, lines, join
 from std.fmt import DIGITS, show, bin, hex, intToStr, uintToStr, floatToStr, withThousands, padLeft, padRight, center
-from std.common import unwrap, isErr
+from std.common import unwrap, isErr, Result
 
 fn builder(mut t: TestUnit) {
     let b = new StringBuilder(4u)
@@ -25,6 +25,66 @@ fn builder(mut t: TestUnit) {
     let f = new StringBuilder()
     f.appendFloat(1.25)
     t.assertEq(unwrap(parseFloat(f.toString())), 1.25)
+}
+
+fn errText<T>(r: Result<T, string>) -> string = match r {
+    Result.Ok(_) => "",
+    Result.Err(e) => e
+}
+
+fn ranges(mut t: TestUnit) {
+    t.assertEq(unwrap(parseInt("9223372036854775807")), 9223372036854775807)
+    t.assertEq(unwrap(parseInt("-9223372036854775808")), -9223372036854775807 - 1)
+    t.assertEq(errText(parseInt("9223372036854775808")), "out of range int: 9223372036854775808")
+    t.assertEq(errText(parseInt("-9223372036854775809")), "out of range int: -9223372036854775809")
+    t.assertEq(unwrap(parseInt("+000000000000000000000000042")), 42)
+    t.assertEq(unwrap(parseInt("-0")), 0)
+    t.assertEq(errText(parseInt("-")), "invalid int: -")
+    t.assertEq(errText(parseInt("1_000")), "invalid int: 1_000")
+    t.assertEq(unwrap(parseUint("18446744073709551615")), 18446744073709551615u)
+    t.assertEq(errText(parseUint("18446744073709551616")), "out of range uint: 18446744073709551616")
+    t.assertEq(errText(parseUint("99999999999999999999999")), "out of range uint: 99999999999999999999999")
+    t.assertEq(unwrap(parseUint("0000")), 0u)
+    t.assertEq(errText(parseUint("+1")), "invalid uint: +1")
+    t.assertEq(errText(parseUint("")), "invalid uint: ")
+
+    t.assertEq(unwrap(parseFloat("0")), 0.0)
+    t.assertEq(unwrap(parseFloat("0.000")), 0.0)
+    t.assertEq(unwrap(parseFloat(".5")), 0.5)
+    t.assertEq(unwrap(parseFloat("5.")), 5.0)
+    t.assertEq(unwrap(parseFloat("1e-7")), 1.0e-7)
+    t.assertEq(unwrap(parseFloat("-1.5E+3")), -1500.0)
+    t.assertEq(errText(parseFloat("2e308")), "out of range float: 2e308")
+    t.assertEq(unwrap(parseFloat("1e-400")), 0.0)
+    t.assertEq(errText(parseFloat("1e")), "invalid float: 1e")
+    t.assertEq(errText(parseFloat("1e+")), "invalid float: 1e+")
+    t.assertEq(errText(parseFloat(".")), "invalid float: .")
+    t.assertEq(errText(parseFloat("e5")), "invalid float: e5")
+    t.assertEq(errText(parseFloat("inf")), "invalid float: inf")
+    t.assertEq(errText(parseFloat("1.2.3")), "invalid float: 1.2.3")
+    t.assertEq(errText(parseFloat("1e309")), "out of range float: 1e309")
+    let huge = "1" + "".padEnd(349u, "0")
+    t.assertEq(errText(parseFloat(huge)), "out of range float: " + huge)
+    t.assertEq(errText(parseFloat("0.00001e400")), "out of range float: 0.00001e400")
+    foreach v in [1.0e-7, 0.1, 123.456, 1.0e21, -2.5e-300, 9007199254740993.0] {
+        let b = new StringBuilder()
+        b.appendFloat(v)
+        t.assertEq(unwrap(parseFloat(b.toString())), v)
+    }
+
+    let sb = new StringBuilder(4u)
+    sb.append("e\u{0301}")
+    t.assertEq(sb.length(), 2u)
+    t.assertEq(sb.length(), 2u)
+    sb.appendLine("x").appendInt(-3).appendUint(4u).appendChar(0x1F600u)
+    t.assertEq(sb.length(), 8u)
+    t.assertEq(sb.toString().length(), 8u)
+    sb.clear()
+    t.assertEq(sb.length(), 0u)
+    t.assertEq(sb.toString(), "")
+    t.assertEq("|".join(lines("a\r\nb\n")), "a|b|")
+    t.assertEq(lines("").length, 1u)
+    t.assertEq(lines("a\n\n").length, 3u)
 }
 
 fn parsing(mut t: TestUnit) {
@@ -62,6 +122,7 @@ fn main() -> uint {
     let unit0 = new TestUnit("builder", "Unicode and chaining", builder)
     let unit1 = new TestUnit("parsing", "Numbers and text", parsing)
     let unit2 = new TestUnit("formats", "Radices, rounding and padding", formats)
-    let suite = new UnitSet("std.text", "", [unit0, unit1, unit2])
+    let unit3 = new TestUnit("ranges", "Integer limits, float syntax and range, builder length", ranges)
+    let suite = new UnitSet("std.text", "", [unit0, unit1, unit2, unit3])
     return suite.run()
 }

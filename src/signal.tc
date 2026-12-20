@@ -5,9 +5,16 @@
 /**
  * @file signal.tc
  * @brief Operating system signal subscriptions and dispositions.
+ *
+ * @details notify() subscribes to a set of signals and returns a Subscription; read its
+ * `events` and call stop() when done. The host has one signal queue for the whole process,
+ * so only one subscription is active at a time. A program that needs several listeners
+ * receives in one place and passes signals on. Windows delivers Interrupt (Ctrl-C, console
+ * close) and Terminate (Ctrl-Break) from outside; the other signals come only from inside
+ * the process (std._ffi.stdsignal).
  */
 
-from std.common import Status
+from std.common import Status, Result
 from std.concurrent.primitives import ChannelStatus
 from std._ffi.stdsignal import signal
 
@@ -49,44 +56,120 @@ local fn signalToId(sig: Signal) -> int = match sig {
     Signal.User2     => 12
 }
 
-local fn idToSignal(id: int) -> Signal = match id {
-    2  => Signal.Interrupt,
-    15 => Signal.Terminate,
-    1  => Signal.Hangup,
-    10 => Signal.User1,
-    12 => Signal.User2,
-    _  => Signal.Interrupt
+local fn idsOf(signals: Signal[]) -> int[] {
+    let ids: int[] = []
+    foreach _, sig in signals {
+        let id = signalToId(sig)
+        if !ids.contains(id) { ids.push(id) }
+    }
+    return ids
 }
 
-local fn signalPoller(tx: sender<Signal>) -> void {
+local fn signalOf(id: int, ids: int[]) -> Signal? {
+    if !ids.contains(id) { return null }
+    return match id {
+        2  => Signal.Interrupt,
+        15 => Signal.Terminate,
+        1  => Signal.Hangup,
+        10 => Signal.User1,
+        _  => Signal.User2
+    }
+}
+
+local fn signalPoller(ids: int[], tx: sender<Signal>, stop: receiver<bool>) -> void {
     while true {
         let id = signal.signal_poll()
-        if id < 0 {
-            tx.close()
-            return
-        }
-        if tx.send(idToSignal(id)) == ChannelStatus.Closed { return }
+        if id < 0 { break }
+        let (_, st) = stop.tryRecv()
+        if st != ChannelStatus.Empty { break }
+        let sig = signalOf(id, ids)
+        if sig != null { let _ = tx.trySend(sig) }
+    }
+    tx.close()
+}
+
+/**
+ * @brief An active signal subscription.
+ *
+ * @details Receive the subscribed signals from `events`. It holds up to 16 signals; while it
+ * is full, later signals are dropped rather than queued, so read it promptly. Call stop() to
+ * end the subscription.
+ */
+type Subscription = class {
+    /**
+     * @brief The subscribed signals, in arrival order. Closed after stop().
+     */
+    let events: receiver<Signal>
+    let local ids: int[]
+    let local stopCh: channel<bool>
+    let local poller: process<void>
+    let local stopped: bool
+
+    mut fn init(*events: receiver<Signal>, *ids: int[], *stopCh: channel<bool>, *poller: process<void>) {
+        this.events = events
+        this.ids = ids
+        this.stopCh = stopCh
+        this.poller = poller
+        this.stopped = false
+    }
+
+    /**
+     * @brief End the subscription.
+     *
+     * @details Wakes the poller without raising a signal, waits for it to end, restores the
+     * default disposition of the subscribed signals and frees the slot for a new
+     * notify(). Calling it again does nothing.
+     */
+    mut fn stop() -> void {
+        if this.stopped { return }
+        this.stopped = true
+        let _ = this.stopCh.trySend(true)
+        let _ = signal.signal_wake()
+        let (_, _) = this.poller.await()
+        foreach _, id in this.ids { let _ = signal.signal_reset(id) }
+        let _ = signal.signal_claim(false)
     }
 }
 
 /**
  * @brief Subscribe to operating system signals.
  *
+ * @details One subscription can be active at a time, since every subscription reads the same
+ * process-wide queue: receive from its `events` and pass signals on from there. Repeated
+ * signals in @p signals count once. On a failed registration, the signals registered so far
+ * are reset and nothing stays subscribed. Signals that are not in the set are never
+ * delivered to this subscription.
+ *
  * @param signals The signals to subscribe to.
- * @return A receiver for the selected signals.
+ * @return The subscription, or Err: -22 for an empty set, -16 when another subscription is
+ *         active, or the registration error.
  */
-fn notify(signals: Signal[]) -> receiver<Signal> {
-    foreach sig in signals {
-        signal.signal_notify(signalToId(sig))
+fn notify(signals: Signal[]) -> Result<Subscription, int> {
+    let ids = idsOf(signals)
+    if ids.length == 0u { return Result.Err(-22) }
+    let claimed = signal.signal_claim(true)
+    if claimed != 0 { return Result.Err(claimed) }
+    let done: int[] = []
+    foreach _, id in ids {
+        let rc = signal.signal_notify(id)
+        if rc != 0 {
+            foreach _, back in done { let _ = signal.signal_reset(back) }
+            let _ = signal.signal_claim(false)
+            return Result.Err(rc)
+        }
+        done.push(id)
     }
-
-    let ch: channel<Signal> = channel<Signal>()
-    spawn signalPoller(ch.getSender())
-    return ch.getReceiver()
+    let ch: channel<Signal> = channel<Signal>(16u)
+    let stopCh = channel<bool>(1u)
+    let poller = spawn signalPoller(ids, ch.getSender(), stopCh.getReceiver())
+    return Result.Ok(new Subscription(ch.getReceiver(), ids, stopCh, poller))
 }
 
 /**
  * @brief Ignore subsequent deliveries of the signal.
+ *
+ * @details While ignored, the signal reaches no subscription; notify() for it, or reset(),
+ * undoes this.
  *
  * @param sig The signal to configure.
  * @return `Done()` on success or `Failed` with the error code.
@@ -98,6 +181,9 @@ fn ignore(sig: Signal) -> Status<int> {
 
 /**
  * @brief Restore the default signal disposition.
+ *
+ * @details After a reset the operating system's default action applies, which ends the
+ * process for every signal in Signal on POSIX, even while a subscription lists it.
  *
  * @param sig The signal to configure.
  * @return `Done()` on success or `Failed` with the error code.

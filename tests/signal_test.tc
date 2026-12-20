@@ -4,32 +4,104 @@
 
 /**
  * @file signal_test.tc
- * @brief Signal handling inside an isolated test process.
+ * @brief Signal subscriptions: delivery, filtering, the single slot, stalled readers and stop.
  */
 from std.testing.test import TestUnit, UnitSet
-from std.signal import Signal, notify, ignore, reset
+from std.signal import Signal, Subscription, notify, ignore, reset
 from std._ffi.stdsignal import signal
-from std.common import expectDone
+from std.common import expectDone, Result
 from std.concurrent.primitives import ChannelStatus
+from std.time import time, fromMillis
+
+fn subscribe(signals: Signal[]) -> Subscription = match notify(signals) {
+    Result.Ok(s) => s,
+    Result.Err(e) => throw "notify failed: " + e
+}
+
+fn errOf(r: Result<Subscription, int>) -> int = match r {
+    Result.Ok(_) => 0,
+    Result.Err(e) => e
+}
+
+fn next(events: receiver<Signal>) -> Signal? {
+    foreach _ in 0u, 400u {
+        let (sig, st) = events.tryRecv()
+        if st == ChannelStatus.Ok { return sig }
+        if st == ChannelStatus.Closed { return null }
+        time.sleep(fromMillis(5u))
+    }
+    return null
+}
 
 fn delivery(mut t: TestUnit) {
+    let sub = subscribe([Signal.User2])
+    t.assertEq(signal.signal_raise(12), 0)
+    t.assertTrue(next(sub.events) == Signal.User2)
+    sub.stop()
+    sub.stop()
+    let (_, st) = sub.events.tryRecv()
+    t.assertTrue(st == ChannelStatus.Closed)
     expectDone(ignore(Signal.User1))
     t.assertEq(signal.signal_raise(10), 0)
     t.assertEq(signal.signal_try_poll(), 0)
     expectDone(reset(Signal.User1))
-    let events = notify([Signal.User2])
+}
+
+fn slots(mut t: TestUnit) {
+    let none: Signal[] = []
+    t.assertEq(errOf(notify(none)), -22)
+    let first = subscribe([Signal.User1, Signal.User1, Signal.User2])
+    t.assertEq(errOf(notify([Signal.User2])), -16)
+    t.assertEq(signal.signal_raise(10), 0)
+    t.assertTrue(next(first.events) == Signal.User1)
+    let (_, st) = first.events.tryRecv()
+    t.assertTrue(st == ChannelStatus.Empty)
+    first.stop()
+    let second = subscribe([Signal.User1])
+    t.assertEq(signal.signal_notify(12), 0)
     t.assertEq(signal.signal_raise(12), 0)
-    let (event, status) = events.recv()
-    if status != ChannelStatus.Ok { throw "missing user signal" }
-    t.assertTrue(event == Signal.User2)
-    events.close()
-    // Wake the poller so it observes the closed receiver.
-    t.assertEq(signal.signal_raise(12), 0)
-    expectDone(reset(Signal.User2))
+    t.assertEq(signal.signal_raise(10), 0)
+    t.assertTrue(next(second.events) == Signal.User1)
+    let (_, other) = second.events.tryRecv()
+    t.assertTrue(other == ChannelStatus.Empty)
+    second.stop()
+    t.assertEq(signal.signal_ignore(12), 0)
+}
+
+fn stalled(mut t: TestUnit) {
+    let sub = subscribe([Signal.User1])
+    foreach _ in 0u, 30u { t.assertEq(signal.signal_raise(10), 0) }
+    time.sleep(fromMillis(50u))
+    let start = time.monotonic()
+    sub.stop()
+    t.assertTrue(time.monotonic().nanos - start.nanos < 2000000000u)
+    let got = 0u
+    while true {
+        let (_, st) = sub.events.tryRecv()
+        if st != ChannelStatus.Ok { break }
+        got = got + 1u
+    }
+    t.assertTrue(got >= 1u && got <= 16u)
+    let again = subscribe([Signal.User1])
+    again.stop()
+}
+
+fn standard(mut t: TestUnit) {
+    let sub = subscribe([Signal.Interrupt, Signal.Terminate, Signal.Hangup])
+    t.assertEq(signal.signal_raise(1), 0)
+    t.assertTrue(next(sub.events) == Signal.Hangup)
+    t.assertEq(signal.signal_raise(2), 0)
+    t.assertTrue(next(sub.events) == Signal.Interrupt)
+    t.assertEq(signal.signal_raise(15), 0)
+    t.assertTrue(next(sub.events) == Signal.Terminate)
+    sub.stop()
 }
 
 fn main() -> uint {
-    let unit0 = new TestUnit("delivery", "Ignore, reset and receive a local notification", delivery)
-    let suite = new UnitSet("std.signal", "", [unit0])
+    let unit0 = new TestUnit("delivery", "Receive, stop twice, a closed receiver, ignore and reset", delivery)
+    let unit1 = new TestUnit("slots", "Empty set, duplicates, the busy slot, filtering of unsubscribed signals", slots)
+    let unit2 = new TestUnit("stalled", "A reader that never reads keeps at most 16 and stop stays prompt", stalled)
+    let unit3 = new TestUnit("standard", "Interrupt, Terminate and Hangup through one subscription", standard)
+    let suite = new UnitSet("std.signal", "", [unit0, unit1, unit2, unit3])
     return suite.run()
 }

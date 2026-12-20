@@ -83,4 +83,20 @@ extern signal from "stdsignal" = {
      * @return 0 on success, negative errno on error.
      */
     fn signal_raise(sig: int) -> int
+    /**
+     * @brief Wake a process waiting in signal_poll without raising a signal.
+     *
+     * @details Queues a 0 entry, which signal_poll returns and signal_try_poll reports as
+     * empty. std.signal uses it to stop its poller.
+     *
+     * @return 0 on success, or a negative errno.
+     */
+    fn signal_wake() -> int
+    /**
+     * @brief Take or release the single subscription slot.
+     *
+     * @param take True to take the slot, false to release it.
+     * @return 0 on success, or -EBUSY (-16) when taking a slot that is already taken.
+     */
+    fn signal_claim(take: bool) -> int
 }

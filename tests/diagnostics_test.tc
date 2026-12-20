@@ -10,6 +10,8 @@ from std.testing.test import TestUnit, UnitSet
 from std.io import print, println, eprint, eprintln, flush, flushErr, readLine
 from std.log import LogSink, ConsoleSink, Logger, LogLevel
 from std.debug import assert, assertEq, panic, todo, unreachableMsg, debugPrint
+from std._ffi.term import __term
+from std.sys import sys
 
 type Capture = class LogSink {
     let count: uint
@@ -84,10 +86,32 @@ fn diagnostics(mut t: TestUnit) {
     }
 }
 
+fn terminal(mut t: TestUnit) {
+    let empty: byte[] = []
+    t.assertEq(__term.read_bytes(empty, 8u), 0)
+    t.assertEq(__term.read_bytes(empty, 0u), 0)
+    t.assertTrue(__term.get_width() >= 1u)
+    t.assertTrue(__term.get_height() >= 1u)
+    if !__term.is_tty_stdout() {
+        t.assertEq(__term.get_width(), 80u)
+        t.assertEq(__term.get_height(), 24u)
+    }
+    t.assertEq(__term.disable_raw_mode(), -1)
+    if sys.platform() != "windows" {
+        t.assertEq(__term.get_cursor_row(), 0u)
+        t.assertEq(__term.get_cursor_col(), 0u)
+    }
+    if !__term.is_tty_stdin() {
+        t.assertEq(__term.enable_raw_mode(), -1)
+        t.assertEq(__term.disable_raw_mode(), -1)
+    }
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("logging", "Log sink and threshold", logging)
     let unit1 = new TestUnit("console", "Console input and output", console)
     let unit2 = new TestUnit("diagnostics", "Debug failure messages", diagnostics)
-    let suite = new UnitSet("std.diagnostics", "", [unit0, unit1, unit2])
+    let unit3 = new TestUnit("terminal", "Terminal calls that cannot change the terminal: empty reads, sizes, refused raw mode, cursor outside raw mode", terminal)
+    let suite = new UnitSet("std.diagnostics", "", [unit0, unit1, unit2, unit3])
     return suite.run()
 }

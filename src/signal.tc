@@ -7,11 +7,10 @@
  * @brief Operating system signal subscriptions and dispositions.
  *
  * @details notify() subscribes to a set of signals and returns a Subscription; read its
- * `events` and call stop() when done. The host has one signal queue for the whole process,
- * so only one subscription is active at a time. A program that needs several listeners
- * receives in one place and passes signals on. Windows delivers Interrupt (Ctrl-C, console
- * close) and Terminate (Ctrl-Break) from outside; the other signals come only from inside
- * the process (std._ffi.stdsignal).
+ * `events` and call stop() when done. The host supports one active subscription per
+ * process. Programs with several listeners receive in one place and pass signals on.
+ * Windows delivers Interrupt (Ctrl-C, console close) and Terminate (Ctrl-Break) from
+ * outside. The other signals come only from inside the process (std._ffi.stdsignal).
  */
 
 from std.common import Status, Result
@@ -78,7 +77,7 @@ local fn signalOf(id: int, ids: int[]) -> Signal? {
 
 local fn signalPoller(ids: int[], tx: sender<Signal>, stop: receiver<bool>) -> void {
     while true {
-        let id = signal.signal_poll()
+        let id = signal.signal_subscription_poll()
         if id < 0 { break }
         let (_, st) = stop.tryRecv()
         if st != ChannelStatus.Empty { break }
@@ -118,13 +117,14 @@ type Subscription = class {
      *
      * @details Wakes the poller without raising a signal, waits for it to end, restores the
      * default disposition of the subscribed signals and frees the slot for a new
-     * notify(). Calling it again does nothing.
+     * notify(). Buffered events stay with this receiver. A later subscription starts
+     * with an empty queue. Calling stop() again does nothing.
      */
     mut fn stop() -> void {
         if this.stopped { return }
         this.stopped = true
         let _ = this.stopCh.trySend(true)
-        let _ = signal.signal_wake()
+        let _ = signal.signal_subscription_wake()
         let (_, _) = this.poller.await()
         foreach _, id in this.ids { let _ = signal.signal_reset(id) }
         let _ = signal.signal_claim(false)
@@ -134,8 +134,8 @@ type Subscription = class {
 /**
  * @brief Subscribe to operating system signals.
  *
- * @details One subscription can be active at a time, since every subscription reads the same
- * process-wide queue: receive from its `events` and pass signals on from there. Repeated
+ * @details One subscription can be active at a time. It receives only events for its own
+ * signals during its lifetime. Unrelated native registrations keep their events. Repeated
  * signals in @p signals count once. On a failed registration, the signals registered so far
  * are reset and nothing stays subscribed. Signals that are not in the set are never
  * delivered to this subscription.
@@ -147,7 +147,9 @@ type Subscription = class {
 fn notify(signals: Signal[]) -> Result<Subscription, int> {
     let ids = idsOf(signals)
     if ids.length == 0u { return Result.Err(-22) }
-    let claimed = signal.signal_claim(true)
+    let mask = 0u
+    foreach _, id in ids { mask = mask | (1u << (id as uint)) }
+    let claimed = signal.signal_subscribe(mask)
     if claimed != 0 { return Result.Err(claimed) }
     let done: int[] = []
     foreach _, id in ids {

@@ -10,10 +10,9 @@
  * (hangup), 2 (interrupt), 10 and 12 (user signals), and 15 (termination); any other ID
  * gives -ENOTSUP from every call.
  *
- * There is one queue for the whole VM, in arrival order, so two pollers share its events.
- * It can lose events when full: on POSIX a pipe with room for about 64 KiB of pending
- * signals, on Windows a ring of 64 that overwrites the oldest. Dispositions are process-wide
- * and independent per signal.
+ * Raw pollers share a process-wide queue. The active std.signal subscription has its own
+ * queue for the IDs it has claimed. Each queue can lose events when full. POSIX uses
+ * a nonblocking pipe and Windows uses a ring of 64. Dispositions are independent per signal.
  *
  * On Windows only interrupt (Ctrl-C and console close) and termination (Ctrl-Break) come from
  * outside; hangup and the user signals exist only inside the process, through signal_raise,
@@ -87,7 +86,7 @@ extern signal from "stdsignal" = {
      * @brief Wake a process waiting in signal_poll without raising a signal.
      *
      * @details Queues a 0 entry, which signal_poll returns and signal_try_poll reports as
-     * empty. std.signal uses it to stop its poller.
+     * empty.
      *
      * @return 0 on success, or a negative errno.
      */
@@ -99,4 +98,29 @@ extern signal from "stdsignal" = {
      * @return 0 on success, or -EBUSY (-16) when taking a slot that is already taken.
      */
     fn signal_claim(take: bool) -> int
+
+    /**
+     * @brief Reserve the subscription slot and start a fresh private queue.
+     *
+     * @details Register each disposition separately with signal_notify. Release the slot
+     * with signal_claim(false) after stopping the poller and resetting the dispositions.
+     *
+     * @param mask One bit at each subscribed portable ID.
+     * @return Zero on success, -EBUSY when claimed, or a negative error code.
+     */
+    fn signal_subscribe(mask: uint) -> int
+
+    /**
+     * @brief Wait for an event in the active subscription.
+     *
+     * @return A portable signal ID, zero for a wake, or a negative error code.
+     */
+    fn signal_subscription_poll() -> int
+
+    /**
+     * @brief Wake only the subscription poller.
+     *
+     * @return Zero on success or a negative error code.
+     */
+    fn signal_subscription_wake() -> int
 }

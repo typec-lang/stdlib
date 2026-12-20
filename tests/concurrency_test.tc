@@ -9,6 +9,7 @@
 from std.testing.test import TestUnit, UnitSet
 from std.concurrent.concurrent import WaitGroup, Latch, Once, pool, fanOut, parallelMap, race
 from std.concurrent.primitives import ProcessStatus, ChannelStatus, NotifyStatus, exitOf
+from std.time import time, fromMillis
 
 fn square(x: int) -> int = x * x
 fn five() -> int = 5
@@ -20,11 +21,10 @@ fn coordination(mut t: TestUnit) {
     wg.done()
     wg.done()
     wg.wait()
-    t.assertEq(wg.count, 0u)
     wg.add(1u)
     wg.done()
     wg.wait()
-    t.assertEq(wg.count, 0u)
+    wg.wait()
     let latch = new Latch()
     latch.signal()
     latch.wait()
@@ -183,12 +183,97 @@ fn lifecycle(mut t: TestUnit) {
     }
 }
 
+fn doneMany(wg: WaitGroup, n: uint) -> int {
+    foreach _ in 0u, n { wg.done() }
+    return 0
+}
+
+fn failOn(x: int) -> int {
+    if x == 3 { throw "bad item" }
+    return x * 10
+}
+
+fn failing() -> int { throw "lost" }
+
+fn slowFive() -> int {
+    time.sleep(fromMillis(20u))
+    return 5
+}
+
+fn pools(mut t: TestUnit) {
+    let two = [1, 2]
+    let squares = pool(10u, two, square)
+    t.assertEq(squares.length, 2u)
+    t.assertTrue(squares[0u] == 1 && squares[1u] == 4)
+    let many: int[] = []
+    foreach i in 0, 1000 { many.push(i) }
+    let big = pool(4u, many, square)
+    t.assertEq(big.length, 1000u)
+    t.assertEq(big[999u], 998001)
+    t.assertEq(big[0u], 0)
+    let maybe = fn(x: int) -> int? = if x == 2 => null else x
+    let nulls = pool(2u, [1, 2, 3], maybe)
+    t.assertTrue(nulls[0u] == 1 && nulls[1u] == null && nulls[2u] == 3)
+    let mapped = parallelMap([1, 2, 3], maybe)
+    t.assertTrue(mapped[1u] == null && mapped[2u] == 3)
+    let total = channel<int>(8u)
+    fanOut(two, 10u, fn(x: int) { total.send(x) })
+    let (a, sa) = total.recv()
+    let (b, sb) = total.recv()
+    if sa == ChannelStatus.Ok && sb == ChannelStatus.Ok { t.assertEq(a + b, 3) } else { t.fail("fanOut lost an item") }
+    t.assertThrows(fn () { if pool(2u, [1, 2, 3, 4], failOn).length > 0u { } }, "pool: a worker did not finish")
+    t.assertThrows(fn () { if parallelMap([1, 2, 3, 4], failOn).length > 0u { } }, "parallelMap: a worker did not finish")
+    t.assertThrows(fn () { fanOut([1, 2, 3, 4], 2u, fn(x: int) { if failOn(x) > 0 { } }) }, "fanOut: a worker did not finish")
+    t.assertThrows(fn () {
+        let all: int[] = []
+        foreach i in 0, 200 { all.push(3) }
+        fanOut(all, 2u, fn(x: int) { if failOn(x) > 0 { } })
+    }, "fanOut: a worker did not finish")
+    t.assertThrows(fn () {
+        let all: int[] = []
+        foreach i in 0, 200 { all.push(3) }
+        if pool(2u, all, failOn).length > 0u { }
+    }, "pool: a worker did not finish")
+}
+
+fn races(mut t: TestUnit) {
+    let none: (fn() -> int)[] = []
+    t.assertThrows(fn () { if race<int>(none) > 0 { } }, "race: no task to run")
+    t.assertThrows(fn () { if race<int>([failing, failing]) > 0 { } }, "race: no task delivered a result")
+    t.assertEq(race<int>([failing, slowFive]), 5)
+}
+
+fn waitGroups(mut t: TestUnit) {
+    let wg = new WaitGroup()
+    wg.add(5000u)
+    let workers: process<int>[] = []
+    foreach i in 0u, 10u { workers.push(spawn doneMany(wg, 500u)) }
+    wg.wait()
+    foreach p in workers {
+        let (_, st) = p.await()
+        t.assertTrue(st == ProcessStatus.Ok)
+    }
+    wg.add(2u)
+    let x = spawn doneMany(wg, 1u)
+    let y = spawn doneMany(wg, 1u)
+    wg.wait()
+    let (_, xs) = x.await()
+    let (_, ys) = y.await()
+    t.assertTrue(xs == ProcessStatus.Ok && ys == ProcessStatus.Ok)
+    wg.wait()
+    wg.add(0u)
+    wg.wait()
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("coordination", "Synchronization primitives", coordination)
     let unit1 = new TestUnit("workers", "Ordered results and pooled side effects", workers)
     let unit2 = new TestUnit("ownership", "Shared state and exit notification", ownership)
     let unit3 = new TestUnit("statuses", "Every channel, process and notify status, kill(0) and exit packing", statuses)
     let unit4 = new TestUnit("lifecycle", "Posts drained by close, repeated close, posts and queries after close", lifecycle)
-    let suite = new UnitSet("std.concurrency", "", [unit0, unit1, unit2, unit3, unit4])
+    let unit5 = new TestUnit("pools", "Worker limits, nullable ordered results, failures and all-failing inputs", pools)
+    let unit6 = new TestUnit("races", "Empty, all-failed and a win after a loser fails", races)
+    let unit7 = new TestUnit("waitGroups", "5000 completions with a concurrent waiter, then reuse", waitGroups)
+    let suite = new UnitSet("std.concurrency", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6, unit7])
     return suite.run()
 }

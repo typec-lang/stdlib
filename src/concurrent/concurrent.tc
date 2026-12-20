@@ -13,53 +13,71 @@ from std.concurrent.primitives import ChannelStatus, ProcessStatus, exitOf
 
 /**
  * @brief Wait for a registered number of completions.
+ *
+ * @details One process adds the work count and waits; any process may call done(). No method
+ * writes the group after it is created, so worker processes can share it while the waiter
+ * waits.
+ *
+ * - Keep the counts balanced: each add(n) needs n calls to done(). A done() with no matching
+ *   add leaves a completion that a later wait() counts.
+ * - Only one process waits, and only it calls add().
+ * - Up to 4096 completions can be pending; past that done() waits until wait() takes some, so
+ *   a waiter must run while more than 4096 workers finish.
+ *
+ * @code
+ * let wg = new WaitGroup()
+ * wg.add(3u)
+ * foreach i in 0u, 3u { let p = spawn worker(wg) }   // each worker calls wg.done()
+ * wg.wait()
+ * @endcode
  */
 type WaitGroup = class {
-    /**
-     * @brief The number of completions to receive.
-     */
-    let count: uint
-
-    /**
-     * @brief The channel carrying completion signals.
-     */
-    let tokens: channel<uint>
+    let local tokens: channel<uint>
+    let local added: channel<uint>
 
     /**
      * @brief Create a group with no pending completions.
      */
     mut fn init() {
-        this.count = 0u
-        // Up to 4096 completions can arrive before the first wait.
         this.tokens = channel<uint>(4096u)
+        this.added = channel<uint>(1u)
     }
 
     /**
      * @brief Register additional work before waiting.
      *
-     * @param n The number of additional tasks.
+     * @param n The number of completions to add.
      */
-    mut fn add(n: uint) -> void {
-        this.count = this.count + n
+    fn add(n: uint) -> void {
+        if n == 0u { return }
+        let (prev, st) = this.added.tryRecv()
+        if st == ChannelStatus.Ok {
+            this.added.send(prev + n)
+        } else {
+            this.added.send(n)
+        }
     }
 
     /**
      * @brief Send one completion signal.
+     *
+     * @details Waits only when 4096 completions are already pending.
      */
-    mut fn done() -> void {
+    fn done() -> void {
         this.tokens.send(1u)
     }
 
     /**
-     * @brief Wait for registered completions. A completed group can be reused.
+     * @brief Wait for every completion added since the last wait.
+     *
+     * @details Returns at once when nothing was added. The group can be reused afterwards.
      */
-    mut fn wait() -> void {
-        while this.count > 0u {
-            let (_, st) = this.tokens.recv()
-            if st != ChannelStatus.Ok {
-                break
-            }
-            this.count = this.count - 1u
+    fn wait() -> void {
+        let (n, st) = this.added.tryRecv()
+        if st != ChannelStatus.Ok { return }
+        foreach _ in 0u, n {
+            let (_, got) = this.tokens.recv()
+            if got != ChannelStatus.Ok { return }
         }
     }
 }
@@ -126,8 +144,17 @@ type Once = class {
 
 local fn runWork<T, R>(work: fn(item: T) -> R, item: T) -> R = work(item)
 
+local fn workerLimit(workers: uint, n: uint) -> uint = if workers == 0u => 1u else if workers > n => n else workers
+
+local fn stopWorkers<R>(procs: process<R>[]) -> void {
+    foreach p in procs { p.kill(0u) }
+}
+
 /**
  * @brief Run one transformation per item in parallel.
+ *
+ * @details Starts one process per item. If one fails, the others are stopped before the
+ * error is thrown.
  *
  * @tparam T The element type.
  * @tparam R The task result type.
@@ -135,7 +162,7 @@ local fn runWork<T, R>(work: fn(item: T) -> R, item: T) -> R = work(item)
  * @param work The operation to run for each item.
  * @return The results in input order.
  *
- * @throws If a worker fails to finish.
+ * @throws "parallelMap: a worker did not finish" if a worker fails.
  * @see pool
  */
 fn parallelMap<T, R>(*items: T[], *work: fn(item: T) -> R) -> R[] {
@@ -144,11 +171,11 @@ fn parallelMap<T, R>(*items: T[], *work: fn(item: T) -> R) -> R[] {
         let p: process<R> = spawn runWork<T, R>(work, it)
         procs.push(p)
     }
-
     let out: R[] = []
     foreach p in procs {
         let (r, st) = p.await()
         if st != ProcessStatus.Ok {
+            stopWorkers<R>(procs)
             throw "parallelMap: a worker did not finish"
         }
         out.push(r)
@@ -156,19 +183,9 @@ fn parallelMap<T, R>(*items: T[], *work: fn(item: T) -> R) -> R[] {
     return out
 }
 
-/**
- * @brief An input `value` paired with its original position `idx`.
- *
- * @tparam T The element type.
- */
-type WorkItem<T> = struct { idx: uint, value: T }
+local type WorkItem<T> = struct { idx: uint, value: T }
 
-/**
- * @brief A worker result `value` paired with its original input position `idx`.
- *
- * @tparam R The task result type.
- */
-type WorkResult<R> = struct { idx: uint, value: R }
+local type WorkResult<R> = struct { idx: uint, value: R }
 
 local fn poolWorker<T, R>(
     work: fn(item: T) -> R,
@@ -189,6 +206,11 @@ local fn poolWorker<T, R>(
 /**
  * @brief Distribute transformations across a worker pool.
  *
+ * @details Starts min(workers, items.length) processes, at least one. Both queues hold one
+ * entry per worker: the caller feeds jobs while collecting results, so memory does not
+ * grow with the input. If a worker fails, the others are stopped before the error is
+ * thrown.
+ *
  * @tparam T The element type.
  * @tparam R The task result type.
  * @param workers The worker limit. Zero selects one worker. Empty inputs start no workers.
@@ -196,134 +218,130 @@ local fn poolWorker<T, R>(
  * @param work The operation to run for each item.
  * @return The results in input order.
  *
- * @throws If a worker fails to finish.
+ * @throws "pool: a worker did not finish" if a worker fails.
  * @see parallelMap
  */
 fn pool<T, R>(workers: uint, *items: T[], *work: fn(item: T) -> R) -> R[] {
     let n: uint = items.length
     if n == 0u { return [] }
-    let limit = if workers == 0u => 1u else if workers > n => n else workers
-
-    // Buffer both channels to n so feeding/collecting never deadlocks against
-    // a slow consumer/producer for the (common) bounded-batch case.
-    let jobs: channel<WorkItem<T>> = channel<WorkItem<T>>(n)
-    let results: channel<WorkResult<R>> = channel<WorkResult<R>>(n)
-
+    let limit = workerLimit(workers, n)
+    let jobs: channel<WorkItem<T>> = channel<WorkItem<T>>(limit)
+    let results: channel<WorkResult<R>> = channel<WorkResult<R>>(limit)
+    let deaths: channel<uint> = channel<uint>(limit)
     let procs: process<void>[] = []
     foreach w in 0u, limit {
         let p: process<void> = spawn poolWorker<T, R>(
             work, jobs.getReceiver(), results.getSender()
         )
+        let _ = p.notify(deaths)
         procs.push(p)
     }
-
-    foreach i in 0u, n {
-        let wi: WorkItem<T> = {idx: i, value: items[i]}
-        jobs.send(wi)
-    }
-    jobs.close()
-
-    // Collect n results, placing each at its original index (ordered output).
-    // A worker that dies takes its results with it, and nobody closes the
-    // results channel, so its death is watched too: a crash means the output
-    // can never be complete.
-    let deaths: channel<uint> = channel<uint>(limit)
-    foreach p in procs {
-        let _ = p.notify(deaths)
-    }
     let out: R[] = []
+    let next: uint = 0u
     let got: uint = 0u
     while got < n {
-        select {
-            wr << results {
-                if got == 0u {
-                    out.resize(n, wr.value)
+        if next < n {
+            let wi: WorkItem<T> = {idx: next, value: items[next]}
+            select {
+                jobs >> wi {
+                    next = next + 1u
+                    if next == n { jobs.close() }
                 }
-                out[wr.idx] = wr.value
-                got = got + 1u
+                wr << results {
+                    if got == 0u { out.resize(n, wr.value) }
+                    out[wr.idx] = wr.value
+                    got = got + 1u
+                }
+                v << deaths {
+                    if exitOf(v).crashed {
+                        stopWorkers<void>(procs)
+                        throw "pool: a worker did not finish"
+                    }
+                }
             }
-            v << deaths {
-                if exitOf(v).crashed {
-                    throw "pool: a worker did not finish"
+        } else {
+            select {
+                wr << results {
+                    if got == 0u { out.resize(n, wr.value) }
+                    out[wr.idx] = wr.value
+                    got = got + 1u
+                }
+                v << deaths {
+                    if exitOf(v).crashed {
+                        stopWorkers<void>(procs)
+                        throw "pool: a worker did not finish"
+                    }
                 }
             }
         }
     }
-
     foreach p in procs {
         let (_, _) = p.await()
     }
     return out
 }
 
-local fn fanOutWorker<T>(
-    work: fn(item: T) -> void,
-    jobs: receiver<WorkItem<T>>,
-    acks: sender<uint>
-) -> void {
+local fn fanOutWorker<T>(work: fn(item: T) -> void, jobs: receiver<T>) -> void {
     while true {
         let (job, st) = jobs.recv()
         if st != ChannelStatus.Ok {
             break
         }
-        work(job.value)
-        acks.send(1u)
+        work(job)
     }
 }
 
 /**
  * @brief Distribute work across workers and wait for completion.
  *
+ * @details Starts min(workers, items.length) processes, at least one, and returns once every
+ * worker has ended. The job queue holds one item per worker. If a worker fails, the others
+ * are stopped before the error is thrown; items it had not reached are not run.
+ *
  * @tparam T The element type.
  * @param items The input items.
  * @param workers The worker limit. Zero selects one worker. Empty inputs start no workers.
  * @param work The operation to run for each item.
  *
- * @throws If a worker fails to finish.
+ * @throws "fanOut: a worker did not finish" if a worker fails.
  */
 fn fanOut<T>(*items: T[], workers: uint, *work: fn(item: T) -> void) -> void {
     let n: uint = items.length
     if n == 0u { return }
-    let limit = if workers == 0u => 1u else if workers > n => n else workers
-    let jobs: channel<WorkItem<T>> = channel<WorkItem<T>>(n)
-    let acks: channel<uint> = channel<uint>(n)
-
+    let limit = workerLimit(workers, n)
+    let jobs: channel<T> = channel<T>(limit)
+    let deaths: channel<uint> = channel<uint>(limit)
     let procs: process<void>[] = []
     foreach w in 0u, limit {
-        let p: process<void> = spawn fanOutWorker<T>(
-            work, jobs.getReceiver(), acks.getSender()
-        )
+        let p: process<void> = spawn fanOutWorker<T>(work, jobs.getReceiver())
+        let _ = p.notify(deaths)
         procs.push(p)
     }
-
-    foreach i in 0u, n {
-        let wi: WorkItem<T> = {idx: i, value: items[i]}
-        jobs.send(wi)
-    }
-    jobs.close()
-
-    // Wait for every item to be acknowledged processed; a worker that dies
-    // never acknowledges, so its death ends the wait.
-    let deaths: channel<uint> = channel<uint>(limit)
-    foreach p in procs {
-        let _ = p.notify(deaths)
-    }
-    let acked: uint = 0u
-    while acked < n {
+    let next: uint = 0u
+    let ended: uint = 0u
+    while next < n {
         select {
-            a << acks {
-                acked = acked + 1u
+            jobs >> items[next] {
+                next = next + 1u
             }
             v << deaths {
+                ended = ended + 1u
                 if exitOf(v).crashed {
+                    stopWorkers<void>(procs)
                     throw "fanOut: a worker did not finish"
                 }
             }
         }
     }
-
-    foreach p in procs {
-        let (_, _) = p.await()
+    jobs.close()
+    while ended < limit {
+        let (v, st) = deaths.recv()
+        if st != ChannelStatus.Ok { break }
+        ended = ended + 1u
+        if exitOf(v).crashed {
+            stopWorkers<void>(procs)
+            throw "fanOut: a worker did not finish"
+        }
     }
 }
 

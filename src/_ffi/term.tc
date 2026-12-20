@@ -124,22 +124,24 @@ extern __term from "term" = {
     fn is_tty_stdin() -> bool
 
     /**
-     * @brief Query the current cursor row (requires raw mode).
+     * @brief Query the current cursor row.
      *
-     * @details POSIX sends the terminal a position request and reads its reply, so it works
-     * only in raw mode with stdin and stdout both terminals; otherwise it returns 0 at once
-     * and writes nothing. Windows asks the console buffer directly.
+     * @details On POSIX, the query requires raw mode and two terminal streams.
+     * Both coordinates in the reply must be positive 32-bit unsigned integers.
+     * Windows reads the console buffer directly.
      *
      * @return The one-based cursor row or zero on failure.
      */
     fn get_cursor_row() -> uint
 
     /**
-     * @brief Get the current cursor column (requires raw mode).
+     * @brief Query the current cursor column.
      *
-     * @details Same mechanism as get_cursor_row but returns column.
+     * @details POSIX requires raw mode and validates both coordinates before
+     * returning the column. Windows reads the console buffer directly.
      *
-     * @return Column as 1-based coordinate, 0 on failure.
+     * @return The one-based cursor column or zero on failure.
+     * @see get_cursor_row
      */
     fn get_cursor_col() -> uint
 }

@@ -57,12 +57,16 @@ extern io from "stdio" = {
     fn flush_stderr() -> void
 
     /**
-     * @brief Read a line from stdin (up to newline or EOF).
+     * @brief Read a line from stdin, up to a newline or the end of input.
      *
-     * @details Strips the trailing newline character.
-     * Offloaded to IO thread pool — does not block the worker thread.
+     * @details Strips `\n` and a `\r` just before it. Keeps U+0000 and repairs
+     * ill-formed UTF-8 with U+FFFD. A final line without a newline comes back whole.
+     * Runs on the I/O thread pool, so the calling process parks while the worker
+     * thread keeps running others. A line that reaches 64 MiB comes back in pieces:
+     * the next call continues it.
      *
-     * @return The line, or empty string on EOF.
+     * @return The line, `""` for a blank line, or `null` when input ends (or a read
+     *         fails) before any byte.
      */
-    fn read_line() -> string
+    fn read_line() -> string?
 }

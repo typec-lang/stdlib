@@ -53,7 +53,7 @@ fn eprintln(s: string) -> void {
  * @return The line without its newline or an empty string at end of input.
  */
 fn readLine() -> string {
-    return io.read_line()
+    return io.read_line() ?? ""
 }
 
 /**

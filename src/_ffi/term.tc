@@ -25,6 +25,8 @@ extern __term from "term" = {
      * @details The first enable saves the original settings. Repeated calls succeed
      * without saving again or acquiring a separate session. Choose one owner to
      * restore the terminal after all users finish, including on error paths.
+     * On Windows, a failed enable attempts to restore the previous modes.
+     * Call @ref disable_raw_mode to retry any pending restoration.
      *
      * @return 0 on success (also when raw mode is already on), -1 on failure, such as
      *         when stdin is not a terminal.
@@ -37,6 +39,8 @@ extern __term from "term" = {
      * @details One successful disable restores the original settings for every
      * caller, even after several enables. Nested users must coordinate with the
      * owner and leave restoration to it. Disable before program exit.
+     * On Windows, retry a failed restore before enabling again. The retry
+     * only touches streams that still need restoration.
      *
      * @return 0 on success, -1 on failure or when raw mode is not on.
      */

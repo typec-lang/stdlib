@@ -340,17 +340,42 @@ fn checkStack(mut t: TestUnit) {
     stack.push(1)
     stack.push(2)
     t.assertEq(stack.peek(), 2)
+    t.assertEq(stack.peek(), 2)
     t.assertEq(stack.size(), 2u)
     t.assertEq(stack.pop(), 2)
     t.assertEq(stack.peek(), 1)
     stack.clear()
     t.assertTrue(stack.isEmpty())
+    foreach i: int in 0, 100 { stack.push(i) }
+    t.assertEq(stack.size(), 100u)
+    t.assertEq(stack.peek(), 99)
+    foreach i: int in 0, 100 { t.assertEq(stack.pop(), 99 - i) }
+    t.assertTrue(stack.isEmpty())
+    stack.push(5)
+    t.assertEq(stack.pop(), 5)
+
+    let nulls = new Stack<string?>()
+    nulls.push("below")
+    nulls.push(null)
+    t.assertNull(nulls.peek())
+    t.assertEq(nulls.size(), 2u)
+    t.assertNull(nulls.pop())
+    t.assertEq(nulls.peek() ?? "", "below")
+
+    t.assertThrows(fn () { if new Stack<int>().pop() > 0 { } }, "Stack: empty stack")
+    t.assertThrows(fn () { if new Stack<int>().peek() > 0 { } }, "Stack: empty stack")
+    t.assertThrows(fn () {
+        let drained = new Stack<int>()
+        drained.push(1)
+        drained.pop()
+        if drained.peek() > 0 { }
+    }, "Stack: empty stack")
 }
 
 fn main() -> uint {
     let unit0 = new TestUnit("checkList", "List mutation and cloning", checkList)
     let unit1 = new TestUnit("checkDeque", "Wraparound and growth", checkDeque)
-    let unit2 = new TestUnit("checkStack", "Last in first out", checkStack)
+    let unit2 = new TestUnit("checkStack", "Last in first out, nullable tops and empty throws", checkStack)
     let unit3 = new TestUnit("checkEmptyDeque", "Empty peeks and removals throw at both ends", checkEmptyDeque)
     let unit4 = new TestUnit("checkDequeReuse", "Clear a wrapped buffer and reuse both ends", checkDequeReuse)
     let unit5 = new TestUnit("checkNullableDeque", "Stored nulls survive growth and iteration", checkNullableDeque)

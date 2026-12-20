@@ -7,21 +7,23 @@
  * @brief Last-in, first-out storage.
  */
 
-from std.collections.list.arraylist import ArrayList
-
 /**
  * @brief A last-in, first-out collection.
+ *
+ * @details Backed by one native array: `push` is amortized constant time, `pop` and
+ * `peek` are constant time. A popped or cleared element is no longer referenced by
+ * the stack, so the collector can reclaim it while the stack lives.
  *
  * @tparam T The element type.
  */
 type Stack<T> = class {
-    let local items: ArrayList<T>
+    let local items: T[]
 
     /**
      * @brief Create an empty stack.
      */
     mut fn init() {
-        this.items = new ArrayList<T>()
+        this.items = []
     }
 
     /**
@@ -30,25 +32,35 @@ type Stack<T> = class {
      * @param element The element to use.
      */
     mut fn push(*element: T) -> void {
-        this.items.add(element)
+        this.items.push(element)
     }
 
     /**
-     * @brief Remove and return the top element. Throws if empty.
+     * @brief Remove and return the top element.
      *
      * @return The removed top element.
+     * @throws "Stack: empty stack" when the stack is empty.
+     * @see isEmpty
      */
     mut fn *pop() -> T {
-        return this.items.removeLast()
+        if this.items.length == 0u {
+            throw "Stack: empty stack"
+        }
+        return this.items.pop()
     }
 
     /**
-     * @brief Return the top element without removing it. Throws if empty.
+     * @brief Return the top element without removing it.
      *
-     * @return The current top element without removing it.
+     * @return The current top element.
+     * @throws "Stack: empty stack" when the stack is empty.
+     * @see isEmpty
      */
     fn *peek() -> T {
-        return this.items.last()
+        if this.items.length == 0u {
+            throw "Stack: empty stack"
+        }
+        return this.items[this.items.length - 1u]
     }
 
     /**
@@ -57,7 +69,7 @@ type Stack<T> = class {
      * @return The number of stored elements.
      */
     fn size() -> uint {
-        return this.items.size()
+        return this.items.length
     }
 
     /**
@@ -66,13 +78,13 @@ type Stack<T> = class {
      * @return True when the collection has no elements.
      */
     fn isEmpty() -> bool {
-        return this.items.isEmpty()
+        return this.items.length == 0u
     }
 
     /**
-     * @brief Remove all elements.
+     * @brief Remove all elements, keeping the storage for reuse.
      */
     mut fn clear() -> void {
-        this.items.clear()
+        this.items.resize(0u)
     }
 }

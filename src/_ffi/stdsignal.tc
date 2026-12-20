@@ -55,20 +55,21 @@ extern signal from "stdsignal" = {
     fn signal_ignore(sig: int) -> int
 
     /**
-     * @brief Drain one pending signal from the runtime queue.
+     * @brief Wait for the next signal or explicit wake marker.
      *
-     * @details Suspends the calling process until a trapped signal is pending (other processes keep
-     * running). It has no timeout: a process waiting here ends only when a signal arrives or
-     * the process is killed, so a loop that must stop on request should use signal_try_poll.
+     * @details Suspends the caller until an entry is available. Other processes keep
+     * running. This call has no timeout. Use signal_wake to unblock a waiting poller.
      *
-     * @return The portable signal id (SIG_*) of the next pending signal, or negative errno on error.
+     * @return The portable signal ID, zero for an explicit wake, or a negative errno.
      */
     fn signal_poll() -> int
 
     /**
-     * @brief Non-blocking variant of signal_poll.
+     * @brief Read the next pending signal without waiting.
      *
-     * @return The pending signal id (> 0), 0 if none pending, or negative errno.
+     * @details Consumes consecutive wake markers and keeps looking for a real signal.
+     *
+     * @return The portable signal ID, zero if no signal remains, or a negative errno.
      */
     fn signal_try_poll() -> int
 
@@ -82,15 +83,17 @@ extern signal from "stdsignal" = {
      * @return 0 on success, negative errno on error.
      */
     fn signal_raise(sig: int) -> int
+
     /**
      * @brief Wake a process waiting in signal_poll without raising a signal.
      *
-     * @details Queues a 0 entry, which signal_poll returns and signal_try_poll reports as
-     * empty.
+     * @details Queues a zero marker. A blocking signal_poll returns zero for it.
+     * A nonblocking signal_try_poll skips it and checks the remaining entries.
      *
      * @return 0 on success, or a negative errno.
      */
     fn signal_wake() -> int
+
     /**
      * @brief Take or release the single subscription slot.
      *

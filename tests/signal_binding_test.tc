@@ -4,10 +4,14 @@
 
 /**
  * @file signal_binding_test.tc
- * @brief Every native signal slot with in-process signals only: order, IDs and cycles.
+ * @brief In-process signal IDs, arrival order, registration cycles and wake markers.
  */
 from std.testing.test import TestUnit, UnitSet
 from std._ffi.stdsignal import signal
+from std.common import unwrapOptOr
+from std.time import fromSecs
+from std.timer import timeout
+from std.concurrent.primitives import ProcessStatus
 
 fn ids(mut t: TestUnit) {
     t.assertEq(signal.signal_try_poll(), 0)
@@ -57,10 +61,50 @@ fn cycles(mut t: TestUnit) {
     t.assertEq(signal.signal_ignore(12), 0)
 }
 
+fn pollSignal() -> int = signal.signal_poll()
+
+fn waitForPoll(*poller: process<int>) -> int {
+    return unwrapOptOr(timeout(fromSecs(2u), fn() -> int {
+        let (id, status) = poller.await()
+        return if status == ProcessStatus.Ok => id else -1
+    }), -1)
+}
+
+fn boundedPoll() -> int {
+    let poller = spawn pollSignal()
+    let result = waitForPoll(poller)
+    if result == -1 {
+        let _ = signal.signal_raise(10)
+        let _ = waitForPoll(poller)
+    }
+    return result
+}
+
+fn wakeMarkers(mut t: TestUnit) {
+    t.assertEq(signal.signal_notify(10), 0)
+    t.assertEq(signal.signal_wake(), 0)
+    t.assertEq(boundedPoll(), 0)
+    t.assertEq(signal.signal_try_poll(), 0)
+
+    t.assertEq(signal.signal_wake(), 0)
+    t.assertEq(signal.signal_wake(), 0)
+    t.assertEq(signal.signal_raise(10), 0)
+    t.assertEq(signal.signal_try_poll(), 10)
+    t.assertEq(signal.signal_try_poll(), 0)
+
+    t.assertEq(signal.signal_wake(), 0)
+    t.assertEq(signal.signal_try_poll(), 0)
+    t.assertEq(signal.signal_raise(10), 0)
+    t.assertEq(boundedPoll(), 10)
+    t.assertEq(signal.signal_try_poll(), 0)
+    t.assertEq(signal.signal_reset(10), 0)
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("ids", "Invalid IDs on every call and an empty queue", ids)
     let unit1 = new TestUnit("order", "Arrival order, repeated notify, blocking poll with a pending signal, hangup", order)
     let unit2 = new TestUnit("cycles", "Ignore, reset and notify again; resetting one signal leaves the other", cycles)
-    let suite = new UnitSet("std._ffi.stdsignal", "", [unit0, unit1, unit2])
+    let unit3 = new TestUnit("wake markers", "Blocking poll returns zero and nonblocking poll skips every wake", wakeMarkers)
+    let suite = new UnitSet("std._ffi.stdsignal", "", [unit0, unit1, unit2, unit3])
     return suite.run()
 }

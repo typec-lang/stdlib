@@ -10,6 +10,7 @@ from std.testing.test import TestUnit, UnitSet
 from std.text import StringBuilder, parseBool, parseInt, parseUint, parseFloat, padStart, padEnd, lines, join
 from std.fmt import DIGITS, show, bin, hex, intToStr, uintToStr, floatToStr, withThousands, padLeft, padRight, center
 from std.common import unwrap, isErr, Result
+from std.math import inf, nan
 
 fn builder(mut t: TestUnit) {
     let b = new StringBuilder(4u)
@@ -87,6 +88,51 @@ fn ranges(mut t: TestUnit) {
     t.assertEq(lines("a\n\n").length, 3u)
 }
 
+fn fixedPoint(mut t: TestUnit) {
+    t.assertEq(floatToStr(0.0, 2u), "0.00")
+    t.assertEq(floatToStr(-0.0, 2u), "-0.00")
+    t.assertEq(floatToStr(-0.004, 2u), "-0.00")
+    t.assertEq(floatToStr(nan(), 2u), "NaN")
+    t.assertEq(floatToStr(inf(), 2u), "Infinity")
+    t.assertEq(floatToStr(0.0 - inf(), 0u), "-Infinity")
+    t.assertEq(floatToStr(1.0e21, 2u), "1000000000000000000000.00")
+    t.assertEq(floatToStr(1.0e-7, 10u), "0.0000001000")
+    t.assertEq(floatToStr(1.0e-7, 2u), "0.00")
+    t.assertEq(floatToStr(0.5, 0u), "1")
+    t.assertEq(floatToStr(-0.5, 0u), "-1")
+    t.assertEq(floatToStr(2.5, 0u), "3")
+    t.assertEq(floatToStr(0.125, 2u), "0.13")
+    t.assertEq(floatToStr(-0.125, 2u), "-0.13")
+    t.assertEq(floatToStr(2.675, 2u), "2.67")
+    t.assertEq(floatToStr(999.9999, 2u), "1000.00")
+    t.assertEq(floatToStr(99.5, 0u), "100")
+    t.assertEq(floatToStr(0.1, 20u), "0.10000000000000000555")
+    t.assertEq(floatToStr(1.0, 20u), "1.00000000000000000000")
+    t.assertEq(floatToStr(1.0, 5000u).length(), 1076u)
+
+    let minInt = -9223372036854775807 - 1
+    let maxUint = 18446744073709551615u
+    t.assertEq(intToStr(minInt, 2u), "-1" + "".padEnd(63u, "0"))
+    t.assertEq(intToStr(minInt, 10u), "-9223372036854775808")
+    t.assertEq(intToStr(minInt, 16u), "-8000000000000000")
+    t.assertEq(intToStr(minInt, 36u), "-1y2p0ij32e8e8")
+    t.assertEq(intToStr(255, 1u), "255")
+    t.assertEq(uintToStr(maxUint, 2u), "".padEnd(64u, "1"))
+    t.assertEq(uintToStr(maxUint, 10u), "18446744073709551615")
+    t.assertEq(uintToStr(maxUint, 16u), "ffffffffffffffff")
+    t.assertEq(uintToStr(maxUint, 36u), "3w5e11264sgsf")
+    t.assertEq(uintToStr(0u, 37u), "0")
+    t.assertEq(withThousands(minInt, ","), "-9,223,372,036,854,775,808")
+    t.assertEq(withThousands(-1234567, "."), "-1.234.567")
+    t.assertEq(withThousands(123, ","), "123")
+    t.assertEq(withThousands(0, ","), "0")
+    t.assertEq(withThousands(1000, "\u{202F}"), "1\u{202F}000")
+    t.assertEq(padLeft("ab", 5u, "é"), "éééab")
+    t.assertEq(padRight("ab", 4u, "ñ"), "abññ")
+    t.assertEq(center("é", 4u, "*"), "*é**")
+    t.assertEq(center("long", 2u, "*"), "long")
+}
+
 fn parsing(mut t: TestUnit) {
     t.assertEq(unwrap(parseInt("-42")), -42)
     t.assertEq(unwrap(parseUint("42")), 42u)
@@ -123,6 +169,7 @@ fn main() -> uint {
     let unit1 = new TestUnit("parsing", "Numbers and text", parsing)
     let unit2 = new TestUnit("formats", "Radices, rounding and padding", formats)
     let unit3 = new TestUnit("ranges", "Integer limits, float syntax and range, builder length", ranges)
-    let suite = new UnitSet("std.text", "", [unit0, unit1, unit2, unit3])
+    let unit4 = new TestUnit("fixedPoint", "Exact float rounding, specials, integer extremes and grouping", fixedPoint)
+    let suite = new UnitSet("std.text", "", [unit0, unit1, unit2, unit3, unit4])
     return suite.run()
 }

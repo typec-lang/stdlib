@@ -14,26 +14,30 @@ from std.core import ToString
  */
 let const DIGITS: string = "0123456789abcdefghijklmnopqrstuvwxyz"
 
-local fn digitChar(d: uint) -> string {
-    return DIGITS.substring(d, d + 1u)
-}
+let local const LIMB: uint = 1000000000u
+let local const MAX_FRACTION_DIGITS: uint = 1074u
+let local const MAX_F64: f64 = 1.7976931348623157e308
 
 local fn renderDigits(m: uint, radix: uint) -> string {
     if m == 0u {
         return "0"
     }
-    let out: string = ""
+    let buf = new byte[](64u, 0)
+    let pos: uint = 64u
     let n = m
     while n > 0u {
-        let d = n % radix
-        out = digitChar(d) + out
+        pos = pos - 1u
+        buf[pos] = DIGITS.byteAt(n % radix) as byte
         n = n / radix
     }
-    return out
+    return string(buf.slice(pos, 64u))
 }
 
 /**
  * @brief Format a signed integer in the requested base.
+ *
+ * @details Digits above 9 are lowercase letters. A radix outside 2 to 36 falls back
+ * to 10. The minimum `int` is formatted exactly.
  *
  * @param v The value to format.
  * @param radix The number base.
@@ -41,23 +45,17 @@ local fn renderDigits(m: uint, radix: uint) -> string {
  */
 fn intToStr(v: int, radix: uint) -> string {
     let r = if radix < 2u || radix > 36u => 10u else radix
-
-    if v == 0 {
-        return "0"
-    }
-
     if v < 0 {
-        // Negate into an unsigned magnitude so the most-negative value is safe
-        // to render (its positive twin overflows a signed int).
-        let mag = (-v) as uint
-        return "-" + renderDigits(mag, r)
+        return "-" + renderDigits(0u - (v as uint), r)
     }
-
     return renderDigits(v as uint, r)
 }
 
 /**
  * @brief Format an unsigned integer in the requested base.
+ *
+ * @details Digits above 9 are lowercase letters. A radix outside 2 to 36 falls back
+ * to 10.
  *
  * @param v The value to format.
  * @param radix The number base.
@@ -68,76 +66,131 @@ fn uintToStr(v: uint, radix: uint) -> string {
     return renderDigits(v, r)
 }
 
+local fn multiplyLimbs(mut limbs: uint[], factor: uint) -> void {
+    let carry = 0u
+    foreach i in 0u, limbs.length {
+        let x = limbs[i] * factor + carry
+        limbs[i] = x % LIMB
+        carry = x / LIMB
+    }
+    while carry > 0u {
+        limbs.push(carry % LIMB)
+        carry = carry / LIMB
+    }
+}
+
+// The exact decimal expansion of a finite x >= 0: its digits and how many of them come
+// before the decimal point. x is scaled by powers of two into m * 2^e with m an integer
+// below 2^53, which is exact, and m * 2^e or m * 5^k / 10^k is expanded in base 1e9.
+local fn exactDigits(x: f64) -> (string, uint) {
+    if x == 0.0 {
+        return ("0", 1u)
+    }
+    let m = x
+    let e: int = 0
+    while m >= 9007199254740992.0 {
+        m = m / 2.0
+        e = e + 1
+    }
+    while m < 4503599627370496.0 {
+        m = m * 2.0
+        e = e - 1
+    }
+    let mant = m as uint
+    let limbs: uint[] = [mant % LIMB, (mant / LIMB) % LIMB, mant / (LIMB * LIMB)]
+    let times: uint = if e >= 0 => e as uint else (0 - e) as uint
+    let batch: uint = if e >= 0 => 29u else 13u
+    let batchFactor: uint = if e >= 0 => 536870912u else 1220703125u
+    let single: uint = if e >= 0 => 2u else 5u
+    let left = times
+    while left >= batch {
+        multiplyLimbs(limbs, batchFactor)
+        left = left - batch
+    }
+    foreach _ in 0u, left {
+        multiplyLimbs(limbs, single)
+    }
+    let top = limbs.length
+    while top > 1u && limbs[top - 1u] == 0u {
+        top = top - 1u
+    }
+    let parts: string[] = [renderDigits(limbs[top - 1u], 10u)]
+    let i = top - 1u
+    while i > 0u {
+        i = i - 1u
+        parts.push(renderDigits(limbs[i], 10u).padStart(9u, "0"))
+    }
+    let digits = "".join(parts)
+    if e >= 0 {
+        return (digits, digits.length())
+    }
+    if digits.length() > times {
+        return (digits, digits.length() - times)
+    }
+    return ("".padStart(times - digits.length() + 1u, "0") + digits, 1u)
+}
+
 /**
  * @brief Format a floating-point number in fixed-point notation.
+ *
+ * @details Rounds the exact binary value, halves away from zero, so `2.675` (stored
+ * just below) gives `2.67` and `0.125` gives `0.13`. Large values keep every integer
+ * digit (`1e21` gives `1000000000000000000000.00`). A negative value that rounds to
+ * zero, and negative zero, keep their sign. NaN and the infinities become `NaN`,
+ * `Infinity` and `-Infinity`, as string conversion writes them. The output is
+ * locale-independent. A precision above 1074, which is more digits than any `f64`
+ * has after the point, is treated as 1074.
  *
  * @param v The value to format.
  * @param precision The number of fractional digits.
  * @return The formatted decimal string.
  */
 fn floatToStr(v: f64, precision: uint) -> string {
-    let neg = v < 0.0
-    let x = if neg => -v else v
-
-    // Integer part as a uint, and the fractional remainder in [0, 1).
-    let intPart = x as uint
-    let frac = x - (intPart as f64)
-
-    // Round the fractional part to `precision` digits half-up. Pull digits into
-    // a string; track carry so 0.999.. rounds up into the integer part.
-    let fracStr: string = ""
-    let rem = frac
-    let carry: uint = 0u
-
-    if precision == 0u {
-        // No decimals — round the integer part directly on the half.
-        let bumped = if rem >= 0.5 => intPart + 1u else intPart
-        let body = uintToStr(bumped, 10u)
-        return if neg => "-" + body else body
+    if v != v {
+        return "NaN"
     }
-
-    foreach _i in 0u, precision {
-        rem = rem * 10.0
-        let digit = rem as uint
-        rem = rem - (digit as f64)
-        fracStr = fracStr + uintToStr(digit, 10u)
+    if v > MAX_F64 {
+        return "Infinity"
     }
-
-    // Half-up rounding decision on the leftover remainder.
-    if rem >= 0.5 {
-        carry = 1u
+    if v < 0.0 - MAX_F64 {
+        return "-Infinity"
     }
-
-    // Apply carry by re-reading fracStr as an integer, adding the carry, and
-    // re-padding to `precision` digits. If it overflows the decimal width, the
-    // overflow rolls into the integer part.
-    let intPartOut = intPart
-    if carry == 1u {
-        let fracVal = fracStr.toUInt() + 1u
-        // 10^precision as the rollover threshold.
-        let pow = pow10(precision)
-        if fracVal >= pow {
-            intPartOut = intPartOut + 1u
-            fracStr = padLeft(uintToStr(fracVal - pow, 10u), precision, "0")
-        } else {
-            fracStr = padLeft(uintToStr(fracVal, 10u), precision, "0")
+    let neg = v < 0.0 || (v == 0.0 && 1.0 / v < 0.0)
+    let p = if precision > MAX_FRACTION_DIGITS => MAX_FRACTION_DIGITS else precision
+    let (digits, point) = exactDigits(if v < 0.0 => 0.0 - v else v)
+    let all = digits.bytes()
+    let keep = all.slice(0u, point + p)
+    while keep.length < point + p {
+        keep.push(48)
+    }
+    let next: uint = if point + p < all.length => all[point + p] as uint else 48u
+    let intLen = point
+    if next >= 53u {
+        let i = keep.length
+        let carry = true
+        while carry && i > 0u {
+            i = i - 1u
+            if keep[i] == 57 {
+                keep[i] = 48
+            } else {
+                keep[i] = keep[i] + 1
+                carry = false
+            }
+        }
+        if carry {
+            keep.insert(0u, 49)
+            intLen = intLen + 1u
         }
     }
-
-    let body = uintToStr(intPartOut, 10u) + "." + fracStr
+    let body = if p == 0u => string(keep)
+               else string(keep.slice(0u, intLen)) + "." + string(keep.slice(intLen, keep.length))
     return if neg => "-" + body else body
-}
-
-local fn pow10(n: uint) -> uint {
-    let p: uint = 1u
-    foreach _i in 0u, n {
-        p = p * 10u
-    }
-    return p
 }
 
 /**
  * @brief Group decimal digits in threes.
+ *
+ * @details The minimum `int` is grouped exactly.
  *
  * @param v The value to format.
  * @param sep The separator string.
@@ -145,26 +198,16 @@ local fn pow10(n: uint) -> uint {
  */
 fn withThousands(v: int, sep: string) -> string {
     let neg = v < 0
-    let digits = uintToStr(if neg => (-v) as uint else v as uint, 10u)
-
-    let n = digits.length()
-    let out: string = ""
-    let count: uint = 0u
-
-    // Walk the digits right-to-left, prepending and inserting `sep` after each
-    // run of three (but never before the first digit).
-    let i = n
-    while i > 0u {
-        i = i - 1u
-        let ch = digits.substring(i, i + 1u)
-        if count > 0u && count % 3u == 0u {
-            out = ch + sep + out
-        } else {
-            out = ch + out
-        }
-        count = count + 1u
+    let digits = renderDigits(if neg => 0u - (v as uint) else v as uint, 10u).bytes()
+    let n = digits.length
+    let first = n - ((n - 1u) / 3u) * 3u
+    let groups: string[] = [string(digits.slice(0u, first))]
+    let i = first
+    while i < n {
+        groups.push(string(digits.slice(i, i + 3u)))
+        i = i + 3u
     }
-
+    let out = sep.join(groups)
     return if neg => "-" + out else out
 }
 

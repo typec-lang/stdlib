@@ -22,9 +22,9 @@ extern __term from "term" = {
     /**
      * @brief Enable raw terminal mode (disable line buffering and echo).
      *
-     * @details Saves the original terminal state for later restoration.
-     * POSIX: tcgetattr + tcsetattr with cfmakeraw flags.
-     * Windows: SetConsoleMode disabling ENABLE_LINE_INPUT, ENABLE_ECHO_INPUT.
+     * @details The first enable saves the original settings. Repeated calls succeed
+     * without saving again or acquiring a separate session. Choose one owner to
+     * restore the terminal after all users finish, including on error paths.
      *
      * @return 0 on success (also when raw mode is already on), -1 on failure, such as
      *         when stdin is not a terminal.
@@ -34,10 +34,9 @@ extern __term from "term" = {
     /**
      * @brief Restore the terminal to its original state (before enable_raw_mode).
      *
-     * @details Must be called before program exit or terminal will stay in raw mode: pair
-     * every successful enable_raw_mode with one call here, also on error paths.
-     * POSIX: tcsetattr with saved termios struct.
-     * Windows: SetConsoleMode with saved mode flags.
+     * @details One successful disable restores the original settings for every
+     * caller, even after several enables. Nested users must coordinate with the
+     * owner and leave restoration to it. Disable before program exit.
      *
      * @return 0 on success, -1 on failure or when raw mode is not on.
      */

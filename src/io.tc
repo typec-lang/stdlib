@@ -50,10 +50,10 @@ fn eprintln(s: string) -> void {
 /**
  * @brief Read one line from stdin, without its line ending.
  *
- * @details Strips `\n` and a `\r` just before it, so Windows line endings read the
- * same. A blank line is `""`. A final line without a newline is returned whole. Only
- * input that ends before any byte gives `null`, and every later call gives `null`
- * again. The calling process parks while it waits; other processes keep running.
+ * @details Removes LF or CRLF and preserves a lone CR. A blank line is `""`.
+ * Lines longer than 64 MiB can arrive in pieces. The next call continues the
+ * same line. A terminator at the boundary does not create an extra empty piece.
+ * A final unterminated line is returned before `null`. Only the caller waits.
  * Use `readLine() ?? ""` where end of input should read as an empty line.
  *
  * @return The line, or `null` at end of input.

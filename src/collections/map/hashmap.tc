@@ -86,17 +86,76 @@ type HashMapIterator<K: Hashable & Equatable<K>, V> = class Iterator<K, V> {
     }
 }
 
+// Map slots hold K? and V? so removal can drop both references. V? flattens when V is
+// already nullable; nullValue keeps one null of type V so reads need no boxing.
+local type MapSlotIterator<K: Hashable & Equatable<K>, V> = class Iterator<K, V> {
+    let local keyData: K?[]
+    let local valData: V?[]
+    let local nullValue: { value: V }?
+    let local slotState: uint[]
+    let local pos: uint
+
+    mut fn init(*keyData: K?[], *valData: V?[], *nullValue: { value: V }?, *slotState: uint[]) {
+        this.keyData = keyData
+        this.valData = valData
+        this.nullValue = nullValue
+        this.slotState = slotState
+        this.pos = 0u
+    }
+
+    mut fn hasNext() -> bool {
+        while this.pos < this.slotState.length {
+            if this.slotState[this.pos] == 1u {
+                return true
+            }
+            this.pos = this.pos + 1u
+        }
+        return false
+    }
+
+    mut fn *next() -> (K, V) {
+        let idx = this.pos
+        this.pos = idx + 1u
+        return (this.keyData[idx]!, this.valData[idx] ?? this.nullValue!.value)
+    }
+}
+
 /**
  * @brief A hash table mapping unique keys to values.
+ *
+ * @details Open addressing with linear probing. Lookups, insertions and removals take
+ * expected constant time and call `hash()` once on the argument. When live entries and
+ * removed ones (tombstones) together pass three quarters of the table, it rehashes:
+ * doubling when live entries fill more than half, in place otherwise, so churn cannot
+ * fill it with tombstones. A rehash calls `hash()` once per live key. Removing, replacing
+ * and clearing release the map's references to the old key and value.
+ *
+ * Keys must implement @ref Hashable and @ref Equatable and keep the fields those read
+ * unchanged while stored.
+ *
+ * @code
+ * type Name = class Hashable, Equatable<Name> {
+ *     let text: string
+ *     mut fn init(text: string) { this.text = text }
+ *     fn hash() -> uint = this.text.hashCode()
+ *     fn eq(other: Name) -> bool = this.text == other.text
+ * }
+ *
+ * let ages = new HashMap<Name, int>()
+ * ages[new Name("ada")] = 36
+ * let age = ages.getOr(new Name("bob"), -1)   // -1
+ * @endcode
  *
  * @tparam K The key type.
  * @tparam V The value type.
  */
 type HashMap<K: Hashable & Equatable<K>, V> = class Map<K, V>, Iterable<K, V> {
-    let local keyData: K[]
-    let local valData: V[]
+    let local keyData: K?[]
+    let local valData: V?[]
+    let local nullValue: { value: V }?
     let local slotState: uint[]
     let local count: uint
+    let local tombstones: uint
     let local capacity: uint
 
     // Slot states: 0 = empty, 1 = occupied, 2 = tombstone
@@ -105,12 +164,12 @@ type HashMap<K: Hashable & Equatable<K>, V> = class Map<K, V>, Iterable<K, V> {
      * @brief Create an empty map with default capacity (16).
      */
     mut fn init() {
-        this.capacity = 16
-        this.count = 0
+        this.capacity = 16u
+        this.count = 0u
+        this.tombstones = 0u
         this.keyData = []
         this.valData = []
-        this.slotState = []
-        this.slotState.resize(this.capacity, 0)
+        this.slotState = new uint[](16u, 0u)
     }
 
     /**
@@ -120,41 +179,35 @@ type HashMap<K: Hashable & Equatable<K>, V> = class Map<K, V>, Iterable<K, V> {
      */
     mut fn init(initialCapacity: uint) {
         this.capacity = if initialCapacity == 0u => 16u else initialCapacity
-        this.count = 0
+        this.count = 0u
+        this.tombstones = 0u
         this.keyData = []
         this.valData = []
-        this.slotState = []
-        this.slotState.resize(this.capacity, 0)
+        this.slotState = new uint[](this.capacity, 0u)
     }
 
-    /*
-     * Find the slot for a key: either the key's own slot (occupied), or the
-     * first available slot for insertion (tombstone preferred, else empty).
-     */
     local fn findSlot(key: const K) -> uint {
         let idx = key.hash() % this.capacity
         let start = idx
         let firstTombstone: uint = this.capacity
-
-        while this.slotState[idx] != 0 {
-            if this.slotState[idx] == 2 {
+        while this.slotState[idx] != 0u {
+            if this.slotState[idx] == 2u {
                 if firstTombstone == this.capacity {
                     firstTombstone = idx
                 }
             } else {
-                // Equality observes a key; retaining this view cannot expose writable key data.
-                let const storedKey = this.keyData[idx]
+                let const storedKey = this.keyData[idx]!
                 if storedKey.eq(key) {
                     return idx
                 }
             }
-            idx = (idx + 1) % this.capacity
-            // Deletions can leave every unused slot marked as a tombstone.
+            idx = (idx + 1u) % this.capacity
             if idx == start { break }
         }
-
         return if firstTombstone != this.capacity => firstTombstone else idx
     }
+
+    local fn *valueAt(idx: uint) -> V = this.valData[idx] ?? this.nullValue!.value
 
     /**
      * @brief Returns the number of entries.
@@ -171,19 +224,20 @@ type HashMap<K: Hashable & Equatable<K>, V> = class Map<K, V>, Iterable<K, V> {
      * @return True when the collection has no elements.
      */
     fn isEmpty() -> bool {
-        return this.count == 0
+        return this.count == 0u
     }
 
     /**
-     * @brief Remove all entries.
+     * @brief Remove all entries and return to the default capacity.
      */
     mut fn clear() -> void {
-        this.capacity = 16
-        this.count = 0
+        this.capacity = 16u
+        this.count = 0u
+        this.tombstones = 0u
         this.keyData = []
         this.valData = []
-        this.slotState = []
-        this.slotState.resize(this.capacity, 0)
+        this.nullValue = null
+        this.slotState = new uint[](16u, 0u)
     }
 
     /**
@@ -191,7 +245,7 @@ type HashMap<K: Hashable & Equatable<K>, V> = class Map<K, V>, Iterable<K, V> {
      *
      * @param key The lookup key.
      * @return The stored value, which can be `null` when `V` is nullable.
-     * @throws If the key is absent, even when `V` is nullable.
+     * @throws "HashMap: key not found" if the key is absent, even when `V` is nullable.
      *
      * @warning If the key might be missing, check `has(key)` first or use `getOr`.
      * @see has
@@ -199,14 +253,17 @@ type HashMap<K: Hashable & Equatable<K>, V> = class Map<K, V>, Iterable<K, V> {
      */
     fn *get | [](key: K) -> V {
         let idx = this.findSlot(key)
-        if this.slotState[idx] == 1 {
-            return this.valData[idx]
+        if this.slotState[idx] == 1u {
+            return this.valueAt(idx)
         }
         throw "HashMap: key not found"
     }
 
     /**
      * @brief Returns the value for a key, or `fallback` if the key is absent.
+     *
+     * @details One probe answers both presence and value, so this is the cheapest way
+     * to read a key that might be missing.
      *
      * @param key The lookup key.
      * @param fallback The value to use when the lookup fails.
@@ -216,8 +273,8 @@ type HashMap<K: Hashable & Equatable<K>, V> = class Map<K, V>, Iterable<K, V> {
      */
     fn *getOr(key: K, *fallback: V) -> V {
         let idx = this.findSlot(key)
-        if this.slotState[idx] == 1 {
-            return this.valData[idx]
+        if this.slotState[idx] == 1u {
+            return this.valueAt(idx)
         }
         return fallback
     }
@@ -235,28 +292,36 @@ type HashMap<K: Hashable & Equatable<K>, V> = class Map<K, V>, Iterable<K, V> {
     /**
      * @brief Associate `value` with `key`. Returns the value.
      *
+     * @details Replacing a value keeps the stored key object and releases the old
+     * value. A new entry reuses the first tombstone on its probe path.
+     *
      * @param key The lookup key.
      * @param value The supplied value.
      * @return The value stored under the key.
      */
     mut fn set(*key: K, *value: V) -> V {
         let idx = this.findSlot(key)
-
-        if this.slotState[idx] == 1 {
-            this.valData[idx] = value
-        } else {
-            if this.keyData.length < this.capacity {
-                this.keyData.resize(this.capacity, key)
-                this.valData.resize(this.capacity, value)
-            }
-            this.keyData[idx] = key
-            this.valData[idx] = value
-            this.slotState[idx] = 1
-            this.count = this.count + 1
-
-            if this.count * 4 > this.capacity * 3 {
-                this.grow(idx)
-            }
+        let slot: V? = value
+        if slot is null && this.nullValue == null {
+            this.nullValue = { value: value }
+        }
+        if this.slotState[idx] == 1u {
+            this.valData[idx] = slot
+            return value
+        }
+        if this.keyData.length < this.capacity {
+            this.keyData.resize(this.capacity, null)
+            this.valData.resize(this.capacity, null)
+        }
+        if this.slotState[idx] == 2u {
+            this.tombstones = this.tombstones - 1u
+        }
+        this.keyData[idx] = key
+        this.valData[idx] = slot
+        this.slotState[idx] = 1u
+        this.count = this.count + 1u
+        if (this.count + this.tombstones) * 4u > this.capacity * 3u {
+            this.rehash(if this.count * 2u > this.capacity => this.capacity * 2u else this.capacity)
         }
         return value
     }
@@ -269,35 +334,52 @@ type HashMap<K: Hashable & Equatable<K>, V> = class Map<K, V>, Iterable<K, V> {
      */
     fn has(key: K) -> bool {
         let idx = this.findSlot(key)
-        return this.slotState[idx] == 1
+        return this.slotState[idx] == 1u
     }
 
     /**
      * @brief Remove a key. Returns true if it was present.
+     *
+     * @details Releases the stored key and value. When the slot after it is empty, the
+     * slot and the tombstones just before it become empty again, so a probe chain does
+     * not keep growing under insert-and-remove churn.
      *
      * @param key The lookup key.
      * @return True if an entry was removed.
      */
     mut fn remove(key: K) -> bool {
         let idx = this.findSlot(key)
-        if this.slotState[idx] == 1 {
-            this.slotState[idx] = 2
-            this.count = this.count - 1
+        if this.slotState[idx] != 1u {
+            return false
+        }
+        this.keyData[idx] = null
+        this.valData[idx] = null
+        this.count = this.count - 1u
+        if this.slotState[(idx + 1u) % this.capacity] != 0u {
+            this.slotState[idx] = 2u
+            this.tombstones = this.tombstones + 1u
             return true
         }
-        return false
+        this.slotState[idx] = 0u
+        let prev = (idx + this.capacity - 1u) % this.capacity
+        while prev != idx && this.slotState[prev] == 2u {
+            this.slotState[prev] = 0u
+            this.tombstones = this.tombstones - 1u
+            prev = (prev + this.capacity - 1u) % this.capacity
+        }
+        return true
     }
 
     /**
      * @brief Returns all keys as a new array.
      *
-     * @return A new array of keys.
+     * @return A new array of keys, which stay shared, in slot order.
      */
     fn *keys() -> new K[] {
         let result: K[] = []
-        foreach i: uint in 0, this.capacity {
-            if this.slotState[i] == 1 {
-                result.push(this.keyData[i])
+        foreach i: uint in 0u, this.slotState.length {
+            if this.slotState[i] == 1u {
+                result.push(this.keyData[i]!)
             }
         }
         return result
@@ -306,13 +388,13 @@ type HashMap<K: Hashable & Equatable<K>, V> = class Map<K, V>, Iterable<K, V> {
     /**
      * @brief Returns all values as a new array.
      *
-     * @return A new array of values.
+     * @return A new array of values, which stay shared, in the same order as `keys()`.
      */
     fn *values() -> new V[] {
         let result: V[] = []
-        foreach i: uint in 0, this.capacity {
-            if this.slotState[i] == 1 {
-                result.push(this.valData[i])
+        foreach i: uint in 0u, this.slotState.length {
+            if this.slotState[i] == 1u {
+                result.push(this.valueAt(i))
             }
         }
         return result
@@ -321,13 +403,13 @@ type HashMap<K: Hashable & Equatable<K>, V> = class Map<K, V>, Iterable<K, V> {
     /**
      * @brief Returns all entries as an array of MapEntry structs.
      *
-     * @return A new array of key and value pairs.
+     * @return A new array of key and value pairs, in slot order.
      */
     fn *entries() -> new MapEntry<K, V>[] {
         let result: MapEntry<K, V>[] = []
-        foreach i: uint in 0, this.capacity {
-            if this.slotState[i] == 1 {
-                result.push({key: this.keyData[i], value: this.valData[i]})
+        foreach i: uint in 0u, this.slotState.length {
+            if this.slotState[i] == 1u {
+                result.push({key: this.keyData[i]!, value: this.valueAt(i)})
             }
         }
         return result
@@ -339,9 +421,9 @@ type HashMap<K: Hashable & Equatable<K>, V> = class Map<K, V>, Iterable<K, V> {
      * @param f The callback to invoke for each entry.
      */
     fn forEach(f: fn(key: K, value: V) -> void) -> void {
-        foreach i: uint in 0, this.capacity {
-            if this.slotState[i] == 1 {
-                f(this.keyData[i], this.valData[i])
+        foreach i: uint in 0u, this.slotState.length {
+            if this.slotState[i] == 1u {
+                f(this.keyData[i]!, this.valueAt(i))
             }
         }
     }
@@ -349,34 +431,31 @@ type HashMap<K: Hashable & Equatable<K>, V> = class Map<K, V>, Iterable<K, V> {
     /**
      * @brief Returns an iterator for foreach: foreach key, value in map { }.
      *
-     * @return A new iterator over the stored entries.
+     * @return A new iterator over the stored entries, in slot order.
      */
     fn *getIterator() -> new Iterator<K, V> {
-        return new HashMapIterator<K, V>(this.keyData, this.valData, this.slotState, this.capacity)
+        return new MapSlotIterator<K, V>(this.keyData, this.valData, this.nullValue, this.slotState)
     }
 
-    local mut fn grow(inserted: uint) -> void {
+    local mut fn rehash(newCapacity: uint) -> void {
         let oldKeys = this.keyData
         let oldVals = this.valData
         let oldState = this.slotState
-        let oldCapacity = this.capacity
-
-        this.capacity = this.capacity * 2
-        this.keyData = new K[](this.capacity, oldKeys[inserted])
-        this.valData = new V[](this.capacity, oldVals[inserted])
-        this.slotState = new uint[](this.capacity, 0u)
-
-        // Live keys are already unique. Rehashing only needs to find an empty slot.
-        foreach i: uint in 0, oldCapacity {
-            if oldState[i] == 1 {
-                let key = oldKeys[i]
-                let idx = key.hash() % this.capacity
-                while this.slotState[idx] != 0 {
-                    idx = (idx + 1) % this.capacity
+        this.capacity = newCapacity
+        this.keyData = new K?[](newCapacity, null)
+        this.valData = new V?[](newCapacity, null)
+        this.slotState = new uint[](newCapacity, 0u)
+        this.tombstones = 0u
+        foreach i: uint in 0u, oldState.length {
+            if oldState[i] == 1u {
+                let key = oldKeys[i]!
+                let idx = key.hash() % newCapacity
+                while this.slotState[idx] != 0u {
+                    idx = (idx + 1u) % newCapacity
                 }
                 this.keyData[idx] = key
                 this.valData[idx] = oldVals[i]
-                this.slotState[idx] = 1
+                this.slotState[idx] = 1u
             }
         }
     }

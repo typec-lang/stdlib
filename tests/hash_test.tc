@@ -153,6 +153,74 @@ fn checkReturnedArrays(mut t: TestUnit) {
     t.assertTrue(set.contains(new Key(1u)) && set.contains(new Key(2u)))
 }
 
+fn checkChurn(mut t: TestUnit) {
+    let wrap = new HashMap<Key, string>(4u)
+    wrap.set(new Key(3u), "three")
+    wrap.set(new Key(7u), "seven")
+    t.assertTrue(wrap.remove(new Key(3u)))
+    t.assertEq(wrap.get(new Key(7u)), "seven")
+    t.assertTrue(wrap.remove(new Key(7u)))
+    t.assertFalse(wrap.has(new Key(7u)))
+    t.assertFalse(wrap.has(new Key(3u)))
+    wrap.set(new Key(11u), "eleven")
+    t.assertEq(wrap.size(), 1u)
+    t.assertEq(wrap.get(new Key(11u)), "eleven")
+
+    let m = new HashMap<Key, uint>(8u)
+    m.set(new Key(1u), 1u)
+    m.set(new Key(5u), 5u)
+    m.set(new Key(9u), 9u)
+    m.set(new Key(5u), 50u)
+    t.assertEq(m.get(new Key(5u)), 50u)
+    t.assertEq(m.size(), 3u)
+    foreach i in 0u, 200u {
+        t.assertTrue(m.remove(new Key(5u)))
+        m.set(new Key(13u + 4u * i), i)
+        t.assertTrue(m.remove(new Key(13u + 4u * i)))
+        m.set(new Key(5u), i)
+    }
+    t.assertEq(m.size(), 3u)
+    t.assertEq(m.get(new Key(9u)), 9u)
+    t.assertEq(m.get(new Key(1u)), 1u)
+    t.assertEq(m.get(new Key(5u)), 199u)
+
+    let grown = new HashMap<Key, uint>(2u)
+    foreach i in 0u, 100u { grown[new Key(i)] = i * 2u }
+    t.assertEq(grown.size(), 100u)
+    foreach i in 0u, 100u { t.assertEq(grown.get(new Key(i)), i * 2u) }
+
+    let nulls = new HashMap<Key, int?>()
+    nulls.set(new Key(1u), null)
+    nulls.set(new Key(2u), 0)
+    nulls.set(new Key(6u), null)
+    nulls.set(new Key(3u), 7)
+    let seenNull = 0u
+    let seenZero = 0u
+    foreach key, value in nulls {
+        if value == null {
+            seenNull = seenNull + 1u
+            t.assertTrue(key.n == 1u || key.n == 6u)
+        } else if value == 0 {
+            seenZero = seenZero + 1u
+            t.assertEq(key.n, 2u)
+        }
+    }
+    t.assertEq(seenNull, 2u)
+    t.assertEq(seenZero, 1u)
+    let pairs = nulls.entries()
+    let values = nulls.values()
+    foreach i, pair in pairs {
+        t.assertTrue(pair.value == values[i])
+    }
+    nulls.forEach(fn(k: Key, v: int?) {
+        if (k.n == 1u || k.n == 6u) && v != null { throw "lost a stored null" }
+    })
+    nulls.clear()
+    t.assertTrue(nulls.isEmpty())
+    nulls.set(new Key(4u), 4)
+    t.assertEq(nulls.getOr(new Key(4u), null) ?? -1, 4)
+}
+
 fn readMissingKey(useBrackets: bool) -> int {
     let key = new Key(1u)
     if useBrackets {
@@ -248,6 +316,7 @@ fn main() -> uint {
     let unit3 = new TestUnit("checkMissingKey", "Missing keys throw on get and bracket reads", checkMissingKey)
     let unit4 = new TestUnit("checkContracts", "Equal pairs, collisions and ties through interfaces", checkContracts)
     let unit5 = new TestUnit("checkReturnedArrays", "Returned key, value and element arrays are copies", checkReturnedArrays)
-    let suite = new UnitSet("std.hash", "", [unit0, unit1, unit2, unit3, unit4, unit5])
+    let unit6 = new TestUnit("checkChurn", "Wrapped chains, repeated deletion, growth and nullable iteration", checkChurn)
+    let suite = new UnitSet("std.hash", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6])
     return suite.run()
 }

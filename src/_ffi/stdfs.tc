@@ -17,8 +17,13 @@
  *
  * Return conventions:
  *   - Status codes: 0 on success, negative errno on error
- *   - Boolean queries: 1=yes, 0=no
+ *   - Boolean queries: 1=yes, 0=no (an error, such as a missing path, is no)
  *   - String returns: empty string on error
+ *
+ * Paths holding U+0000 fail the calling process with code 6. Windows lacks symlink,
+ * readlink and chmod (-ENOTSUP or an empty string), and its realpath only makes the path
+ * absolute. The fs_path_* helpers use the cwalk library in the host's path style and
+ * differ from std.fs.path, which is the portable lexical API.
  */
 extern fs from "stdfs" = {
 
@@ -67,7 +72,9 @@ extern fs from "stdfs" = {
     /**
      * @brief Get file metadata by path.
      *
-     * @details On error: size=-1, mode=0, mtime=0.
+     * @details Follows symbolic links. On error: size is the negative errno (-2 for a
+     * missing path), mode=0, mtime=0. The mode holds the file type bits as well as the
+     * permissions (S_IFDIR 0o040000, S_IFREG 0o100000).
      *
      * @param path The filesystem path.
      * @return (size_bytes, mode_bits, mtime_seconds).
@@ -77,7 +84,9 @@ extern fs from "stdfs" = {
     /**
      * @brief List directory contents (excludes "." and "..").
      *
-     * @details On error: entries=empty array, count=negative errno.
+     * @details On success count is entries.length; the order is the platform's. On error:
+     * entries=empty array, count=negative errno. A name that cannot be allocated fails the
+     * calling process with code 6.
      *
      * @param path The filesystem path.
      * @return (entries, count).
@@ -98,13 +107,19 @@ extern fs from "stdfs" = {
     /**
      * @brief Read the target of a symbolic link.
      *
+     * @details Always empty on Windows.
+     *
      * @param path The filesystem path.
-     * @return The target path, or empty string on error.
+     * @return The target exactly as stored, or empty string on error or for a path that is
+     *         not a link.
      */
     fn fs_readlink(path: string) -> string
 
     /**
      * @brief Resolve a path to its absolute, canonical form (resolves symlinks).
+     *
+     * @details The path must exist on POSIX. On Windows only the absolute form is computed:
+     * links are not resolved and existence is not checked.
      *
      * @param path The filesystem path.
      * @return The resolved path, or empty string on error.
@@ -138,7 +153,12 @@ extern fs from "stdfs" = {
     fn fs_chdir(path: string) -> int
 
     /**
-     * @brief Copy a file. Preserves permissions on Unix.
+     * @brief Copy a file. Preserves permissions on Unix when it creates the destination.
+     *
+     * @details Overwrites an existing destination. Copying a file onto itself (the same
+     * path, or on POSIX a hard link to it) is refused with -EINVAL and the file is left
+     * intact; a directory source is refused with -EISDIR. Both checks happen before the
+     * destination is opened.
      *
      * @param src The source.
      * @param dest The destination.
@@ -172,6 +192,8 @@ extern fs from "stdfs" = {
     /**
      * @brief Join two path components, normalizing separators and ./.. segments.
      *
+     * @details join("a", "../b") is "b" and join("a", "/b") is "a/b".
+     *
      * @param a The first operand.
      * @param b The second operand.
      * @return The combined path.
@@ -181,6 +203,8 @@ extern fs from "stdfs" = {
     /**
      * @brief Normalize a path: resolve ./.. segments, collapse double separators.
      *
+     * @details An empty path stays empty (std.fs.path.normalize gives ".").
+     *
      * @param path The filesystem path.
      * @return The normalized path.
      */
@@ -188,6 +212,8 @@ extern fs from "stdfs" = {
 
     /**
      * @brief Get the directory portion of a path.
+     *
+     * @details A path with one segment, "/" and "" give "" (std.fs.path.dirname gives ".").
      *
      * @param path The filesystem path.
      * @return The directory portion of the path.
@@ -204,6 +230,9 @@ extern fs from "stdfs" = {
 
     /**
      * @brief Get the file extension (including the dot), or empty string if none.
+     *
+     * @details Starts at the last dot even when it leads the name: ".bashrc" gives ".bashrc"
+     * and ".." gives "." (std.fs.path.extname gives "" for both).
      *
      * @param path The filesystem path.
      * @return The file extension.

@@ -604,9 +604,7 @@ namespace fs {
     fn stat(path: string) -> Result<FileInfo, int> {
         let (size, _, mtime) = fsFFI.fs_stat_path(path)
         if size < 0 {
-            // fs_stat_path reports size=-1 on error; mode carries no errno, so
-            // surface a generic -ENOENT (-2).
-            return Result.Err(-2)
+            return Result.Err(size)
         }
         let info: FileInfo = {
             size: size as uint,

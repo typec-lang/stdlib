@@ -1,0 +1,137 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file fs_binding_test.tc
+ * @brief All 22 native filesystem slots on a temporary tree.
+ */
+from std.testing.test import TestUnit, UnitSet
+from std._ffi.stdfs import fs as f
+from std.sys import sys
+from std.fs.fs import writeText, readText
+from std.common import unwrap, isFailed
+
+fn root() -> string = sys.tempDir() + "/typec-fs-binding-" + sys.pid()
+
+fn tree(mut t: TestUnit) {
+    let r = root()
+    t.assertEq(f.fs_mkdir(r, 493), 0)
+    t.assertEq(f.fs_mkdir(r, 493), -17)
+    let file = r + "/a.txt"
+    t.assertFalse(isFailed(writeText(file, "precious data")))
+    t.assertEq(f.fs_exists(file), 1)
+    t.assertEq(f.fs_exists(r + "/none"), 0)
+    t.assertEq(f.fs_is_file(file), 1)
+    t.assertEq(f.fs_is_dir(file), 0)
+    t.assertEq(f.fs_is_dir(r), 1)
+    t.assertEq(f.fs_is_file(r), 0)
+    t.assertEq(f.fs_is_file(r + "/none"), 0)
+    let (size, mode, mtime) = f.fs_stat_path(file)
+    t.assertEq(size, 13)
+    t.assertEq(mode & 0xF000, 0x8000)
+    t.assertTrue(mtime > 0)
+    let (_, dmode, _) = f.fs_stat_path(r)
+    t.assertEq(dmode & 0xF000, 0x4000)
+    let (missing, mm, mt) = f.fs_stat_path(r + "/none")
+    t.assertTrue(missing == -2 && mm == 0 && mt == 0)
+    t.assertEq(f.fs_copy(file, file), -22)
+    t.assertEq(unwrap(readText(file)), "precious data")
+    t.assertEq(f.fs_copy(file, r + "/b.txt"), 0)
+    t.assertEq(unwrap(readText(r + "/b.txt")), "precious data")
+    t.assertEq(f.fs_copy(r + "/none", r + "/c.txt"), -2)
+    t.assertEq(f.fs_exists(r + "/c.txt"), 0)
+    t.assertEq(f.fs_rename(r + "/b.txt", r + "/c.txt"), 0)
+    t.assertEq(f.fs_exists(r + "/b.txt"), 0)
+    t.assertEq(f.fs_rename(r + "/none", r + "/d.txt"), -2)
+    let (entries, count) = f.fs_listdir(r)
+    t.assertEq(count, 2)
+    t.assertEq(entries.length, 2u)
+    let (none, ncount) = f.fs_listdir(r + "/none")
+    t.assertTrue(none.length == 0u && ncount == -2)
+    t.assertTrue(f.fs_rmdir(r) < 0)
+    t.assertEq(f.fs_is_dir(r), 1)
+    t.assertEq(f.fs_unlink(r + "/c.txt"), 0)
+    t.assertEq(f.fs_unlink(r + "/c.txt"), -2)
+    t.assertEq(f.fs_unlink(file), 0)
+    t.assertEq(f.fs_rmdir(r), 0)
+    t.assertEq(f.fs_rmdir(r), -2)
+}
+
+fn links(mut t: TestUnit) {
+    let r = root() + "-links"
+    t.assertEq(f.fs_mkdir(r, 493), 0)
+    let file = r + "/target.txt"
+    t.assertFalse(isFailed(writeText(file, "x")))
+    let link = r + "/link"
+    if sys.platform() == "windows" {
+        t.assertTrue(f.fs_symlink(file, link) < 0)
+        t.assertEq(f.fs_readlink(file), "")
+        t.assertTrue(f.fs_chmod(file, 420) < 0)
+    } else {
+        t.assertEq(f.fs_symlink("target.txt", link), 0)
+        t.assertEq(f.fs_symlink("target.txt", link), -17)
+        t.assertEq(f.fs_readlink(link), "target.txt")
+        t.assertEq(f.fs_readlink(file), "")
+        t.assertEq(f.fs_readlink(r + "/none"), "")
+        t.assertEq(f.fs_realpath(link), f.fs_realpath(file))
+        t.assertTrue(f.fs_realpath(file).endsWith("/target.txt"))
+        t.assertEq(f.fs_realpath(r + "/none"), "")
+        t.assertEq(f.fs_copy(link, file), -22)
+        t.assertEq(f.fs_chmod(file, 256), 0)
+        let (_, mode, _) = f.fs_stat_path(file)
+        t.assertEq(mode & 511, 256)
+        t.assertEq(f.fs_chmod(file, 420), 0)
+        t.assertEq(f.fs_chmod(r + "/none", 420), -2)
+        t.assertEq(f.fs_unlink(link), 0)
+        t.assertEq(f.fs_copy(r, r + "/copy"), -21)
+        t.assertEq(f.fs_exists(r + "/copy"), 0)
+    }
+    t.assertEq(f.fs_unlink(file), 0)
+    t.assertEq(f.fs_rmdir(r), 0)
+}
+
+fn workingDirectory(mut t: TestUnit) {
+    let start = f.fs_getcwd()
+    t.assertFalse(start.isEmpty())
+    let r = root() + "-cwd"
+    t.assertEq(f.fs_mkdir(r, 493), 0)
+    t.assertEq(f.fs_chdir(r), 0)
+    t.assertEq(f.fs_realpath(f.fs_getcwd()), f.fs_realpath(r))
+    t.assertEq(f.fs_chdir(r + "/none"), -2)
+    t.assertEq(f.fs_chdir(start), 0)
+    t.assertEq(f.fs_getcwd(), start)
+    t.assertEq(f.fs_rmdir(r), 0)
+}
+
+fn lexical(mut t: TestUnit) {
+    let sep = f.fs_get_separator()
+    t.assertTrue(sep == 47u || sep == 92u)
+    if sys.platform() != "windows" { t.assertEq(sep, 47u) }
+    t.assertEq(f.fs_path_join("a", "../b"), "b")
+    t.assertEq(f.fs_path_join("/a/", "b"), "/a/b")
+    t.assertEq(f.fs_path_join("", "x"), "x")
+    t.assertEq(f.fs_path_normalize("a/./b/../c"), "a/c")
+    t.assertEq(f.fs_path_normalize("../a"), "../a")
+    t.assertEq(f.fs_path_normalize("//a//b//"), "/a/b")
+    t.assertEq(f.fs_path_normalize(""), "")
+    t.assertEq(f.fs_path_dirname("a/b/"), "a")
+    t.assertEq(f.fs_path_dirname("/a"), "/")
+    t.assertEq(f.fs_path_dirname("a"), "")
+    t.assertEq(f.fs_path_basename("a/b/"), "b")
+    t.assertEq(f.fs_path_basename("/"), "")
+    t.assertEq(f.fs_path_basename("été.txt"), "été.txt")
+    t.assertEq(f.fs_path_extension("a.tar.gz"), ".gz")
+    t.assertEq(f.fs_path_extension(".bashrc"), ".bashrc")
+    t.assertEq(f.fs_path_extension(".."), ".")
+    t.assertEq(f.fs_path_extension("a"), "")
+}
+
+fn main() -> uint {
+    let unit0 = new TestUnit("tree", "Directories, files, metadata, copy, rename, listing and cleanup", tree)
+    let unit1 = new TestUnit("links", "Symlinks, readlink, realpath and chmod where supported", links)
+    let unit2 = new TestUnit("workingDirectory", "getcwd and chdir round trip", workingDirectory)
+    let unit3 = new TestUnit("lexical", "Separator and the cwalk path helpers", lexical)
+    let suite = new UnitSet("std._ffi.stdfs", "", [unit0, unit1, unit2, unit3])
+    return suite.run()
+}

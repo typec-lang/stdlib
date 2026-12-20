@@ -435,7 +435,8 @@ type UdpSocket = class {
      * @param buf The byte buffer.
      * @param len The number of bytes to send (clamped to buf.length and to 2^31 - 1).
      * @param dest The destination.
-     * @return The number of bytes sent or an error code.
+     * @return The number of bytes sent or a negative errno. A closed socket gives
+     *         -EBADF and a datagram too large to send gives -EMSGSIZE.
      */
     fn sendTo(buf: byte[], len: uint, dest: Endpoint) -> Result<uint, int> {
         let bad = checkEndpoint(dest)

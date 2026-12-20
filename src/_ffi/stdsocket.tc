@@ -171,7 +171,8 @@ extern socket from "stdsocket" = {
      * @param len Bytes to send (clamped to buf.length and to 2^31 - 1). Zero sends an empty datagram.
      * @param ip Destination IPv4 address in host byte order.
      * @param port Destination port number.
-     * @return Bytes sent, or < 0 on error.
+     * @return Bytes sent or a negative socket errno, including -EBADF for a closed
+     *         descriptor and -EMSGSIZE for a datagram too large to send.
      */
     fn socket_sendto(fd: int, buf: byte[], len: uint, ip: uint, port: uint) -> int
 

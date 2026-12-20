@@ -2,7 +2,12 @@
 // Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
 // Licensed under LGPL-2.1-or-later with the linking exception.
 
-from std.common import Option, unwrap, unwrapOpt
+/**
+ * @file udp_counts_test.tc
+ * @brief Check datagram lengths, sender addresses and socket errors on IPv4 loopback.
+ */
+
+from std.common import Option, Result, unwrap, unwrapOpt
 from std.net.net import Endpoint, UdpSocket, bindUdp
 from std.testing.test import TestUnit, UnitSet
 from std.time import fromSecs
@@ -57,9 +62,39 @@ fn oversized(mut t: TestUnit) {
     exchange(t, 18446744073709551615u, 18446744073709551615u, 3u, "abc")
 }
 
+local fn errorCode<T>(r: Result<T, int>) -> int = match r {
+    Result.Err(code) => code,
+    Result.Ok(_) => 0
+}
+
+fn sendErrors(mut t: TestUnit) {
+    let loopback: Endpoint = {ip: 0x7f000001u, port: 0u}
+    let src = unwrap(bindUdp(loopback))
+    let dest = unwrap(bindUdp(loopback))
+    let to = unwrapOpt(dest.localAddr())
+    let srcAddr = unwrapOpt(src.localAddr())
+    let payload = new byte[](65536u, 0)
+    let tooLarge = errorCode(src.sendTo(payload, payload.length, to))
+    t.assertEq(unwrap(src.sendTo("abc".bytes(), 3u, to)), 3u)
+    t.assertEq(unwrap(src.sendTo("abc".bytes(), 0u, to)), 0u)
+    checkPacket(t, dest, srcAddr, 3u, 3u, "abc")
+    checkPacket(t, dest, srcAddr, 3u, 0u, "---")
+    src.close()
+    let closed = errorCode(src.sendTo("abc".bytes(), 3u, to))
+    let badDescriptor = unwrapOpt(timeout(fromSecs(5u), fn() -> int {
+        let buf = new byte[](3u, 0)
+        return errorCode(src.recvFrom(buf, 3u))
+    }))
+    dest.close()
+    t.assertEq(closed, badDescriptor)
+    t.assertTrue(closed < -1)
+    t.assertTrue(tooLarge < -1 && tooLarge != closed)
+}
+
 fn main() -> uint {
     let normal = new TestUnit("ordinary", "Full, partial and empty datagrams keep their sender", ordinary)
     let wide = new TestUnit("oversized", "Both byte counts clamp before narrowing", oversized)
-    let suite = new UnitSet("std.net.udpCounts", "", [normal, wide])
+    let errors = new TestUnit("sendErrors", "Closed socket and oversized datagram keep distinct errors", sendErrors)
+    let suite = new UnitSet("std.net.udpCounts", "", [normal, wide, errors])
     return suite.run()
 }

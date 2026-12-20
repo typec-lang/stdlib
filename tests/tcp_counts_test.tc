@@ -1,0 +1,98 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file tcp_counts_test.tc
+ * @brief Verify ordered TCP writes and independent receive and reply sizes over loopback.
+ */
+from std._ffi.stdsocket import socket
+from std.common import expectDone, unwrap, unwrapOpt, unwrapOptOr
+from std.net.net import Endpoint, Shutdown, TcpConn, connectTcp, listenTcp
+from std.testing.test import TestUnit, UnitSet
+from std.time import fromSecs
+from std.timer import timeout
+
+local fn overTcp(*exchange: fn(TcpConn, TcpConn) -> string) -> string {
+    let result = timeout(fromSecs(5u), fn() -> string {
+        let loopback: Endpoint = {ip: 0x7f000001u, port: 0u}
+        let listener = unwrap(listenTcp(loopback, 2u))
+        let client = unwrap(connectTcp(unwrapOpt(listener.localAddr())))
+        let server = unwrap(listener.accept())
+        listener.close()
+        let observed = exchange(client, server)
+        client.close()
+        server.close()
+        return observed
+    })
+    return unwrapOptOr(result, "<timeout>")
+}
+
+local fn drain(conn: TcpConn) -> string {
+    let buf = new byte[](8u, 0)
+    let bytes = ""
+    while true {
+        let n = unwrap(conn.read(buf, buf.length))
+        if n == 0u { return bytes }
+        bytes = bytes + string(buf.slice(0u, n))
+    }
+}
+
+local fn vector(mut t: TestUnit, first: uint, second: uint, *expected: string) {
+    let actual = overTcp(fn(client: TcpConn, server: TcpConn) -> string {
+        let n = socket.socket_writev(client.fd, "abc".bytes(), first, "DEF".bytes(), second)
+        let bytes = expected.bytes()
+        if n < 0 || (n as uint) > bytes.length || (n == 0 && bytes.length > 0u) {
+            return "invalid write count " + n
+        }
+        expectDone(client.writeAll(bytes.slice(n as uint, bytes.length)))
+        expectDone(client.shutdown(Shutdown.Write))
+        return drain(server)
+    })
+    t.assertEq(actual, expected)
+}
+
+local fn readSend(mut t: TestUnit, receive: uint, send: uint, expected: string) {
+    let reply = overTcp(fn(client: TcpConn, server: TcpConn) -> string {
+        expectDone(client.writeAll("request".bytes()))
+        expectDone(client.shutdown(Shutdown.Write))
+        let buf = "-------".bytes()
+        let n = socket.socket_read_send(server.fd, buf, receive, "xyz".bytes(), send)
+        if n < 0 || n > 7 || (n as uint) > receive || (n == 0 && receive > 0u) {
+            return "invalid receive count " + n
+        }
+        let got = n as uint
+        if string(buf.slice(got, 7u)) != "-------".substring(got, 7u) { return "overrun" }
+        if string(buf.slice(0u, got)) + drain(server) != "request" { return "bad request" }
+        expectDone(server.shutdown(Shutdown.Write))
+        return drain(client)
+    })
+    // The reply has no reported byte count. Its selected span is checked in typev_socket_test.
+    t.assertTrue(expected.startsWith(reply) && (reply != "" || expected == ""))
+}
+
+fn vectored(mut t: TestUnit) {
+    vector(t, 3u, 3u, "abcDEF")
+    vector(t, 1u, 2u, "aDE")
+    vector(t, 0u, 0u, "")
+    vector(t, 0u, 4294967296u, "DEF")
+    vector(t, 4294967296u, 0u, "abc")
+    vector(t, 4294967297u, 4294967298u, "abcDEF")
+}
+
+fn fused(mut t: TestUnit) {
+    readSend(t, 7u, 3u, "xyz")
+    readSend(t, 2u, 1u, "x")
+    readSend(t, 0u, 3u, "")
+    readSend(t, 7u, 0u, "")
+    readSend(t, 4294967296u, 1u, "x")
+    readSend(t, 2u, 4294967296u, "xyz")
+    readSend(t, 4294967297u, 4294967297u, "xyz")
+}
+
+fn main() -> uint {
+    let writes = new TestUnit("vectored", "Vectored writes preserve prefix order across short writes", vectored)
+    let pairs = new TestUnit("fused", "Receive and response byte counts clamp independently", fused)
+    let suite = new UnitSet("std._ffi.tcpCounts", "", [writes, pairs])
+    return suite.run()
+}

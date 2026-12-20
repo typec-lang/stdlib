@@ -238,27 +238,20 @@ extern socket from "stdsocket" = {
     /**
      * @brief Receive, then send a fixed response, in one call.
      *
-     * @details The result is the receive count only. The response gets a single send
-     * attempt that does not wait; a short or failed send is not reported, so use it only for
-     * small responses on a socket that keeps up (benchmark echo servers).
+     * @details Each 64-bit count is clamped independently to its buffer length and
+     * 2147483647 bytes. Only a positive receive triggers the response. The result
+     * reports no send count, so use small responses on a socket that keeps up.
      *
-     * On try-first hit, performs sync recv + sync send.
-     * On EAGAIN (no data buffered):
-     * On io_uring: submits a single linked recv→send pair; the kernel runs
-     * send immediately on recv success without a userspace round-trip.
-     * On kqueue: parks on read readiness, then the call re-runs the recv
-     * and send when data arrives.
-     *
-     * Designed for HTTP echo / static-response patterns where the response
-     * body is the same every cycle.
-     *
+     * Readiness backends retry on readable data. The completion port receives
+     * asynchronously. Both attempt the reply once. When io_uring handles a
+     * pending receive, the VM can queue the rest of a short reply.
      *
      * @param fd Connected socket fd.
      * @param buf Buffer to read into.
      * @param len Max bytes to read (clamped to buf.length).
      * @param resp Static response buffer to send on successful recv.
      * @param resp_len Bytes of response to send (clamped to resp.length).
-     * @return Bytes received (>0), 0 on orderly close, < 0 on error.
+     * @return Bytes received, 0 for an empty receive span or orderly close, < 0 on error.
      */
     fn socket_read_send(fd: int, mut buf: byte[], len: uint, resp: byte[], resp_len: uint) -> int
 
@@ -324,8 +317,9 @@ extern socket from "stdsocket" = {
     /**
      * @brief Vectored write: send two buffers in a single syscall (gather send).
      *
-     * @details Equivalent to writev with two iovec entries (header + body). The count can be
-     * short; send what is left with socket_write.
+     * @details Each 64-bit count is clamped to its buffer length. The call sends at
+     * most the first 2147483647 bytes of the two spans in order. A short write can
+     * end in either buffer. Resume at the returned byte count with socket_write_from.
      *
      * @param fd Connected socket fd.
      * @param buf1 First buffer (e.g. response header).

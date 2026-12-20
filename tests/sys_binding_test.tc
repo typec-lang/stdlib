@@ -40,8 +40,9 @@ fn machine(mut t: TestUnit) {
 fn directories(mut t: TestUnit) {
     let tmp = sys.sys_tmpdir()
     t.assertFalse(tmp.isEmpty())
-    t.assertFalse(sys.sys_homedir().isEmpty())
+    let home = sys.sys_homedir()
     if sys.sys_platform() == "windows" {
+        t.assertFalse(home.isEmpty())
         t.assertTrue(tmp.length() == 3u || !tmp.endsWith("\\"))
         return
     }
@@ -65,13 +66,18 @@ fn directories(mut t: TestUnit) {
     t.assertEq(sys.sys_tmpdir(), "/tmp")
     t.assertEq(env.env_set("HOME", "/var/typec-home"), 0)
     t.assertEq(sys.sys_homedir(), "/var/typec-home")
+    t.assertEq(env.env_set("HOME", ""), 0)
+    t.assertEq(sys.sys_homedir(), "")
+    t.assertEq(env.env_set("HOME", "relative/home"), 0)
+    t.assertEq(sys.sys_homedir(), "relative/home")
     t.assertEq(env.env_unset("HOME"), 0)
     let fromDatabase = sys.sys_homedir()
     restore("TMPDIR", savedTmpdir)
     restore("TMP", savedTmp)
     restore("TEMP", savedTemp)
     restore("HOME", savedHome)
-    t.assertFalse(fromDatabase.isEmpty())
+    t.assertEq(home, savedHome ?? fromDatabase)
+    t.assertEq(sys.sys_homedir(), home)
     t.assertEq(sys.sys_tmpdir(), tmp)
 }
 

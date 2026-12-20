@@ -62,8 +62,8 @@ extern sys from "stdsys" = {
     /**
      * @brief Current user's home directory path, or "" on error.
      *
-     * @details POSIX reads `HOME`, then the user database. Windows reads the profile
-     * folder.
+     * @details POSIX uses `HOME` even if it is empty or relative. Only an unset
+     * `HOME` triggers a user database lookup. Windows reads the profile folder.
      *
      * @return The home directory path.
      */

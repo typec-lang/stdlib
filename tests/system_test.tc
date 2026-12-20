@@ -8,6 +8,7 @@
  */
 from std.testing.test import TestUnit, UnitSet
 from std.os import os, env
+from std.io import println
 from std.sys import sys
 from std.fs.fs import fs
 from std.common import unwrapOpt, isNone, isDone, isFailed, expectDone, Status
@@ -22,8 +23,12 @@ fn host(mut t: TestUnit) {
     t.assertTrue(sys.pageSize() > 0u)
     t.assertFalse(sys.version().isEmpty())
     t.assertTrue(fs.isDir(sys.tempDir()))
-    let home = sys.homeDir()
-    t.assertTrue(home.isEmpty() || fs.isDir(home))
+    if sys.platform() == "windows" {
+        let home = sys.homeDir()
+        t.assertTrue(home.isEmpty() || fs.isDir(home))
+    } else if env.has("HOME") {
+        t.assertEq(sys.homeDir(), env.getOr("HOME", ""))
+    }
     let memory = sys.totalMemory()
     t.assertTrue(memory == 0u || memory >= sys.pageSize())
     t.assertEq(os.args().length, 0u)
@@ -110,12 +115,17 @@ fn put(name: string, value: string?) {
     expectDone(setRoot(name, value))
 }
 
-fn saved(name: string) -> string? = if isNone(env.get(name)) => null else unwrapOpt(env.get(name))
+fn saved(name: string) -> string? {
+    let value = env.get(name)
+    return if isNone(value) => null else unwrapOpt(value)
+}
 
 fn userRoots(mut t: TestUnit) {
     let platform = sys.platform()
     t.assertFalse(sys.arch().isEmpty())
     let keys = if platform == "windows" => ["APPDATA", "LOCALAPPDATA"] else ["HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]
+    let initialConfig = sys.configDir()
+    let initialCache = sys.cacheDir()
     let before: string?[] = []
     foreach _, k in keys { before.push(saved(k)) }
     if platform == "windows" {
@@ -137,32 +147,59 @@ fn userRoots(mut t: TestUnit) {
             t.assertNull(sys.cacheDir())
         }
     } else {
+        let mac = platform == "darwin"
+        let configTail = if mac => "Library/Application Support" else ".config"
+        let cacheTail = if mac => "Library/Caches" else ".cache"
+        foreach k in keys {
+            put(k, null)
+            t.assertFalse(env.has(k))
+        }
+        let account = sys.homeDir()
+        if account.startsWith("/") {
+            let base = if account.endsWith("/") => account else account + "/"
+            t.assertEq(sys.configDir() ?? "", base + configTail)
+            t.assertEq(sys.cacheDir() ?? "", base + cacheTail)
+        } else {
+            println("No absolute account home available with HOME unset")
+            t.assertNull(sys.configDir())
+            t.assertNull(sys.cacheDir())
+        }
+
         let missing = "/var/typec-missing-" + sys.pid()
         put("HOME", missing + "/")
-        put("XDG_CONFIG_HOME", null)
+        put("XDG_CONFIG_HOME", "relative/config")
         put("XDG_CACHE_HOME", "")
-        if platform == "darwin" {
-            t.assertEq(sys.configDir() ?? "", missing + "/Library/Application Support")
-            t.assertEq(sys.cacheDir() ?? "", missing + "/Library/Caches")
-            put("XDG_CONFIG_HOME", "/elsewhere")
-            t.assertEq(sys.configDir() ?? "", missing + "/Library/Application Support")
-        } else {
-            t.assertEq(sys.configDir() ?? "", missing + "/.config")
-            t.assertEq(sys.cacheDir() ?? "", missing + "/.cache")
-            put("XDG_CONFIG_HOME", "/elsewhere/config")
-            put("XDG_CACHE_HOME", "relative/cache")
-            t.assertEq(sys.configDir() ?? "", "/elsewhere/config")
-            t.assertEq(sys.cacheDir() ?? "", missing + "/.cache")
-            put("XDG_CONFIG_HOME", null)
-        }
+        t.assertEq(sys.configDir() ?? "", missing + "/" + configTail)
+        t.assertEq(sys.cacheDir() ?? "", missing + "/" + cacheTail)
         t.assertFalse(fs.exists(missing))
+        put("XDG_CONFIG_HOME", "/elsewhere/config")
+        put("XDG_CACHE_HOME", "relative/cache")
+        t.assertEq(sys.configDir() ?? "", if mac => missing + "/" + configTail else "/elsewhere/config")
+        t.assertEq(sys.cacheDir() ?? "", missing + "/" + cacheTail)
+        put("XDG_CACHE_HOME", "/elsewhere/cache")
+        if mac {
+            t.assertEq(sys.configDir() ?? "", missing + "/" + configTail)
+            t.assertEq(sys.cacheDir() ?? "", missing + "/" + cacheTail)
+        } else {
+            t.assertEq(sys.configDir() ?? "", "/elsewhere/config")
+            t.assertEq(sys.cacheDir() ?? "", "/elsewhere/cache")
+            put("HOME", "")
+            t.assertEq(sys.configDir() ?? "", "/elsewhere/config")
+            t.assertEq(sys.cacheDir() ?? "", "/elsewhere/cache")
+        }
+
+        put("XDG_CONFIG_HOME", null)
+        put("XDG_CACHE_HOME", null)
         put("HOME", "/")
-        t.assertTrue((sys.cacheDir() ?? "").startsWith("/") && !(sys.cacheDir() ?? "").startsWith("//"))
-        put("HOME", "")
-        t.assertNull(sys.configDir())
-        t.assertNull(sys.cacheDir())
-        put("HOME", "relative/home")
-        t.assertNull(sys.configDir())
+        t.assertEq(sys.configDir() ?? "", "/" + configTail)
+        t.assertEq(sys.cacheDir() ?? "", "/" + cacheTail)
+        foreach home in ["", "relative/home"] {
+            put("HOME", home)
+            t.assertTrue(env.has("HOME"))
+            t.assertEq(sys.homeDir(), home)
+            t.assertNull(sys.configDir())
+            t.assertNull(sys.cacheDir())
+        }
     }
     foreach i, k in keys {
         t.assertTrue(isDone(setRoot(k, before[i])))
@@ -173,8 +210,10 @@ fn userRoots(mut t: TestUnit) {
             t.assertEq(env.getOr(k, ""), before[i] ?? "")
         }
     }
-    let config = sys.configDir()
-    t.assertTrue(config == null || config.length() > 1u)
+    if initialConfig == null { t.assertNull(sys.configDir()) }
+    else { t.assertEq(sys.configDir() ?? "", initialConfig) }
+    if initialCache == null { t.assertNull(sys.cacheDir()) }
+    else { t.assertEq(sys.cacheDir() ?? "", initialCache) }
 }
 
 fn exitWith(code: uint) -> int {

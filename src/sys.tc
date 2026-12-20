@@ -138,8 +138,9 @@ namespace sys {
     /**
      * @brief Locate the current user's home directory.
      *
-     * @details POSIX reads `HOME` (an empty `HOME` gives an empty result), then the user
-     * database. Windows reads the profile folder.
+     * @details On POSIX, a set `HOME` is returned as supplied, even if empty or relative.
+     * Only an unset `HOME` triggers a lookup in the user database. Windows reads the
+     * profile folder.
      *
      * @return The directory path or an empty string when unavailable.
      */
@@ -165,11 +166,14 @@ namespace sys {
     /**
      * @brief Locate the directory for the user's configuration files.
      *
-     * @details Linux and other Unix systems use `XDG_CONFIG_HOME` when it is an absolute
-     * path and `$HOME/.config` otherwise. macOS uses `$HOME/Library/Application Support`.
-     * Windows uses `%APPDATA%`. It requires a drive letter, colon and separator,
-     * or a UNC path with both a server and a share. Device paths are excluded. Each call reads
-     * the environment again without accessing the directory.
+     * @details Linux and other Unix systems except macOS prefer an absolute
+     * `XDG_CONFIG_HOME`. Otherwise they use `.config` under `homeDir()`. macOS ignores
+     * XDG and uses `Library/Application Support` under `homeDir()`.
+     *
+     * When a home is needed, an unset `HOME` uses the account home if absolute.
+     * An empty or relative `HOME` gives `null`. Windows uses `%APPDATA%` and
+     * requires a drive letter, colon and separator, or a UNC server and share.
+     * Device paths are excluded. The lookup never accesses the directory.
      *
      * @return The absolute directory path, or `null` if no supported root is available.
      */
@@ -178,11 +182,14 @@ namespace sys {
     /**
      * @brief Locate the directory for the user's cached, re-creatable data.
      *
-     * @details Linux and other Unix systems use `XDG_CACHE_HOME` when it is an absolute
-     * path and `$HOME/.cache` otherwise. macOS uses
-     * `$HOME/Library/Caches` and Windows `%LOCALAPPDATA%`. Windows accepts the same
-     * drive and UNC roots as configDir and excludes device paths. Each call reads
-     * the environment again without accessing the directory.
+     * @details Linux and other Unix systems except macOS prefer an absolute
+     * `XDG_CACHE_HOME`. Otherwise they use `.cache` under `homeDir()`. macOS ignores
+     * XDG and uses `Library/Caches` under `homeDir()`.
+     *
+     * When a home is needed, an unset `HOME` uses the account home if absolute.
+     * An empty or relative `HOME` gives `null`. Windows uses `%LOCALAPPDATA%` with
+     * the same drive and UNC rules as @ref configDir. Device paths are excluded.
+     * The lookup never accesses the directory.
      *
      * @return The absolute directory path, or `null` if no supported root is available.
      */

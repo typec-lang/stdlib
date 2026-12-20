@@ -9,7 +9,7 @@
 from std.testing.test import TestUnit, UnitSet
 from std.bytes import ByteBuffer, Endian
 from std.encoding import base64, hex, url, B64_STD, B64_URL, HEX_DIGITS
-from std.common import unwrap, isErr
+from std.common import unwrap, isErr, Result
 from std.fs.fs import Reader, Writer
 
 fn buffer(mut t: TestUnit) {
@@ -54,6 +54,57 @@ fn orders(mut t: TestUnit) {
         t.assertTrue(isErr(b.readU32(e)))
         t.assertTrue(isErr(b.readU64(e)))
     }
+}
+
+fn urls(mut t: TestUnit) {
+    let tricky = "x/y+z?w #%\u{0} é/😀"
+    let path = url.encode(tricky)
+    t.assertEq(path, "x/y%2Bz%3Fw%20%23%25%00%20%C3%A9/%F0%9F%98%80")
+    t.assertEq(unwrap(url.decode(path)), tricky)
+    t.assertEq(unwrap(url.decodePath(path)), tricky)
+    let comp = url.encodeComponent(tricky)
+    t.assertEq(unwrap(url.decode(comp)), tricky)
+    t.assertEq(unwrap(url.decodePath(comp)), tricky)
+    t.assertFalse(comp.contains("/"))
+    t.assertEq(url.encode("a&b=c:d@e$f,g;h!i*j'k(l)m"), "a&b=c:d@e$f,g;h!i*j'k(l)m")
+    t.assertEq(unwrap(url.decode("a+b")), "a b")
+    t.assertEq(unwrap(url.decodePath("a+b")), "a+b")
+    t.assertEq(unwrap(url.decodePath("%2B")), "+")
+    t.assertTrue(isErr(url.decodePath("%2")))
+    t.assertTrue(isErr(url.decodePath("%G0")))
+    t.assertTrue(isErr(url.decodePath("%C3")))
+    let big = "".padEnd(20000u, "é😀")
+    t.assertEq(unwrap(url.decode(url.encodeComponent(big))), big)
+
+    let all: byte[] = []
+    foreach i in 0u, 256u { all.push(i as byte) }
+    let h = hex.encode(all)
+    t.assertEq(h.length(), 512u)
+    t.assertEq(h.substring(510u, 512u), "ff")
+    t.assertEq(hex.encode(unwrap(hex.decode(h))), h)
+    t.assertEq(hex.encode(unwrap(hex.decode(h.toUpperCase()))), h)
+    let b64 = base64.encode(all)
+    t.assertEq(b64.length(), 344u)
+    t.assertEq(hex.encode(unwrap(base64.decode(b64))), h)
+    t.assertEq(hex.encode(unwrap(base64.decodeUrl(base64.encodeUrl(all)))), h)
+    t.assertEq(base64.encodeUrl(all).length(), 342u)
+    foreach n in [0u, 1u, 2u, 3u, 4u, 5u] {
+        let part = all.slice(250u, 250u + n)
+        let padded = base64.encode(part)
+        t.assertEq(padded.length() % 4u, 0u)
+        t.assertEq(hex.encode(unwrap(base64.decode(padded))), hex.encode(part))
+        let bare = base64.encodeUrl(part)
+        t.assertFalse(bare.contains("="))
+        t.assertEq(hex.encode(unwrap(base64.decodeUrl(bare))), hex.encode(part))
+    }
+    t.assertTrue(isErr(hex.decode("0z")))
+    let lowErr = hex.decode("ab0z")
+    t.assertTrue(isErr(lowErr))
+    t.assertTrue(match lowErr { Result.Err(e) => e == "invalid hex character at index 3", _ => false })
+    let highErr = hex.decode("abz0")
+    t.assertTrue(match highErr { Result.Err(e) => e == "invalid hex character at index 2", _ => false })
+    let badB64 = base64.decode("YW*j")
+    t.assertTrue(match badB64 { Result.Err(e) => e == "invalid base64 character at index 2", _ => false })
 }
 
 fn transfers(mut t: TestUnit) {
@@ -133,6 +184,7 @@ fn main() -> uint {
     let unit1 = new TestUnit("orders", "Both byte orders", orders)
     let unit2 = new TestUnit("codecs", "Valid and malformed inputs", codecs)
     let unit3 = new TestUnit("transfers", "Blocks, growth, truncation and both file interfaces", transfers)
-    let suite = new UnitSet("std.bytes", "", [unit0, unit1, unit2, unit3])
+    let unit4 = new TestUnit("urls", "Path round trips, form plus, all bytes, tails and error positions", urls)
+    let suite = new UnitSet("std.bytes", "", [unit0, unit1, unit2, unit3, unit4])
     return suite.run()
 }

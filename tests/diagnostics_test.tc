@@ -12,6 +12,7 @@ from std.log import LogSink, ConsoleSink, Logger, LogLevel
 from std.debug import assert, assertEq, panic, todo, unreachableMsg, debugPrint
 from std._ffi.term import __term
 from std.sys import sys
+from std.concurrent.primitives import ProcessStatus
 
 type Capture = class LogSink {
     let count: uint
@@ -79,9 +80,10 @@ fn diagnostics(mut t: TestUnit) {
     let messages = ["assertion failed: x", "assertEq failed: x", "panic: x", "not implemented yet", "unreachable: x"]
     foreach i, expected in messages {
         let task = spawn failCase(i)
-        let (_, _) = task.await()
+        let (_, status) = task.await()
+        t.assertTrue(status == ProcessStatus.Crashed)
         let (code, message) = task.getError()
-        t.assertNeq(code, 0u)
+        t.assertEq(code, 255u)
         t.assertTrue(message == expected)
     }
 }

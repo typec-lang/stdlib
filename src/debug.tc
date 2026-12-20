@@ -5,15 +5,20 @@
 /**
  * @file debug.tc
  * @brief Assertions and diagnostic helpers.
+ *
+ * @details Every failure here is a throw: it ends the calling process, which other
+ * processes see as ProcessStatus.Crashed with code 255 and the thrown text from getError().
+ * Assertions are never compiled out. Arguments are evaluated before the call, so a message
+ * built with `+` costs its concatenation even when the assertion holds.
  */
 
-from std._ffi.stdio import io
+from std.io import eprintln
 
 /**
  * @brief Assert a runtime invariant.
  *
- * @details If `cond` is false, throws `message` to propagate the failure. Intended to be left in
- * production builds to catch contract violations at the point they occur.
+ * @details If `cond` is false, throws "assertion failed: " followed by @p message. Intended
+ * to be left in production builds to catch contract violations at the point they occur.
  *
  * @param cond The condition to test.
  * @param message The diagnostic message.
@@ -29,7 +34,8 @@ fn assert(cond: bool, message: string) -> void {
 /**
  * @brief Assert that two values are equal.
  *
- * @details Compares with `!=` and includes the caller's message on failure.
+ * @details Compares with `!=`; on a difference throws "assertEq failed: " followed by
+ * @p message. The values themselves are not printed: put them in the message if needed.
  *
  * @tparam T The type of the compared values.
  * @param actual The observed value.
@@ -47,8 +53,8 @@ fn assertEq<T>(actual: T, expected: T, message: string) -> void {
 /**
  * @brief Unrecoverable failure.
  *
- * @details Throws `message` and never returns — the `never` return type marks every path after a
- * `panic` call as unreachable.
+ * @details Throws "panic: " followed by @p message and never returns — the `never` return
+ * type marks every path after a `panic` call as unreachable.
  *
  * @param message The diagnostic message.
  * @return Never returns.
@@ -62,21 +68,21 @@ fn panic(message: string) -> never {
 /**
  * @brief Print a labelled diagnostic line to stderr, prefixed for easy grepping.
  *
- * @details Cheap to leave in production code. Writes to stderr (not stdout) so it does
- * not interleave with a program's real output.
+ * @details Writes exactly "[debug] <label>: <value>" and a newline to stderr through
+ * std.io.eprintln, so it does not mix with a program's real output on stdout.
  *
  * @param label The diagnostic label.
  * @param value The supplied value.
  */
 fn debugPrint(label: string, value: string) -> void {
-    io.eprintln_str("[debug] " + label + ": " + value)
+    eprintln("[debug] " + label + ": " + value)
 }
 
 /**
  * @brief Marks a not-yet-implemented code path.
  *
- * @details Throws and never returns, so a `todo()` placeholder satisfies any return type while
- * making the gap explicit at runtime.
+ * @details Throws "not implemented yet" and never returns, so a `todo()` placeholder
+ * satisfies any return type while making the gap explicit at runtime.
  *
  * @return Never returns.
  *
@@ -89,8 +95,9 @@ fn todo() -> never {
 /**
  * @brief Marks a documented-impossible path with an explanatory message.
  *
- * @details Use where the native `unreachable` keyword would do but a runtime message aids debugging
- * if the "impossible" actually happens.
+ * @details Throws "unreachable: " followed by @p message. Use where the native
+ * `unreachable` keyword would do but a runtime message aids debugging if the "impossible"
+ * actually happens.
  *
  * @param message The diagnostic message.
  * @return Never returns.

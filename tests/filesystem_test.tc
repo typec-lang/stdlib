@@ -8,8 +8,9 @@
  */
 from std.testing.test import TestUnit, UnitSet
 from std.fs.path import path
-from std.fs.fs import Reader, Writer, fs, open, readText, writeText, appendText, readBytes, writeBytes, RDONLY, WRONLY, RDWR, CREATE, TRUNCATE, APPEND, DEFAULT_MODE, SEEK_SET, SEEK_CUR, SEEK_END
-from std.common import unwrap, isDone, isFailed, isErr, expectDone
+from std.fs.fs import Reader, Writer, fs, open, readText, writeText, appendText, appendBytes, readBytes, writeBytes, EXCL, RDONLY, WRONLY, RDWR, CREATE, TRUNCATE, APPEND, DEFAULT_MODE, SEEK_SET, SEEK_CUR, SEEK_END
+from std.common import unwrap, isDone, isFailed, isErr, expectDone, Result
+from std._ffi.stdfs import fs as fsFFI
 from std.sys import sys
 
 fn paths(mut t: TestUnit) {
@@ -122,10 +123,94 @@ fn pathEdges(mut t: TestUnit) {
     }
 }
 
+fn wholeFile(mut t: TestUnit) {
+    let root = sys.tempDir() + "/typec-wholefile-" + sys.pid()
+    t.assertTrue(isDone(fs.mkdir(root)))
+    let p = root + "/f.bin"
+    t.assertTrue(isDone(writeText(p, "")))
+    t.assertEq(unwrap(readText(p)), "")
+    t.assertEq(unwrap(readBytes(p)).length, 0u)
+    let data: byte[] = [0 as byte, 255 as byte, 10 as byte, 0 as byte, 128 as byte]
+    t.assertTrue(isDone(writeBytes(p, data)))
+    let back = unwrap(readBytes(p))
+    t.assertEq(back.length, 5u)
+    foreach i, b in data { t.assertEq(back[i], b) }
+    let big: byte[] = []
+    big.resize(3000000u, 7 as byte)
+    big[2999999u] = 9 as byte
+    t.assertTrue(isDone(writeBytes(p, big)))
+    let bigBack = unwrap(readBytes(p))
+    t.assertEq(bigBack.length, 3000000u)
+    t.assertEq(bigBack[2999999u], 9 as byte)
+    let a = root + "/a.txt"
+    t.assertTrue(isDone(appendText(a, "ab")))
+    t.assertTrue(isDone(appendBytes(a, [0x63 as byte])))
+    t.assertTrue(isDone(appendText(a, "d")))
+    t.assertEq(unwrap(readText(a)), "abcd")
+    t.assertEq(unwrapErrCode(open(a, WRONLY | CREATE | EXCL)), -17)
+    t.assertEq(unwrap(readText(a)), "abcd")
+    let fresh = open(root + "/new.txt", WRONLY | CREATE | EXCL)
+    t.assertFalse(isErr(fresh))
+    let fh = unwrap(fresh)
+    t.assertEq(unwrap(fh.writeText("héllo")), 6u)
+    t.assertEq(fh.tell(), 6u)
+    fh.close()
+    fh.close()
+    let buf: byte[] = []
+    buf.resize(4u, 0 as byte)
+    t.assertEq(unwrapErrCode(fh.read(buf, 4u)), -9)
+    t.assertEq(unwrapErrCode(fh.write(buf, 4u)), -9)
+    t.assertEq(unwrapErrCode(fh.seek(0, SEEK_SET)), -9)
+    t.assertEq(unwrapErrCode(fh.size()), -9)
+    let one = unwrap(open(a, RDONLY))
+    let two = unwrap(open(a, RDONLY))
+    t.assertEq(unwrap(one.read(buf, 2u)), 2u)
+    t.assertEq(unwrap(two.read(buf, 1u)), 1u)
+    t.assertEq(buf[0u], 0x61 as byte)
+    t.assertEq(one.tell(), 2u)
+    t.assertEq(two.tell(), 1u)
+    t.assertEq(unwrap(one.seek(1, SEEK_CUR)), 3u)
+    t.assertEq(unwrap(one.seek(-1, SEEK_END)), 3u)
+    t.assertEq(unwrap(one.seek(0, SEEK_SET)), 0u)
+    t.assertEq(unwrapErrCode(one.seek(-1, SEEK_SET)), -22)
+    t.assertEq(unwrapErrCode(one.seek(0, 9u)), -22)
+    t.assertEq(unwrap(one.readText()), "abcd")
+    t.assertEq(one.tell(), 4u)
+    one.close()
+    two.close()
+    t.assertEq(unwrapErrCode(readText(root + "/none")), -2)
+    t.assertEq(unwrapErrCode(readBytes(root + "/none")), -2)
+    t.assertEq(unwrapErrCode(fs.stat(root + "/none")), -2)
+    t.assertTrue(isFailed(writeText(root + "/no/dir/x", "x")))
+    let dirInfo = unwrap(fs.stat(root))
+    t.assertTrue(dirInfo.isDir)
+    let fileInfo = unwrap(fs.stat(a))
+    t.assertFalse(fileInfo.isDir)
+    t.assertEq(fileInfo.size, 4u)
+    t.assertTrue(fileInfo.modifiedAt > 1700000000u)
+    if sys.platform() != "windows" {
+        t.assertTrue(isErr(readText(root)))
+        let sub = root + "/sub"
+        t.assertTrue(isDone(fs.mkdir(sub)))
+        t.assertEq(fsFFI.fs_symlink("sub", root + "/link"), 0)
+        t.assertTrue(isDone(fs.remove(root + "/link")))
+        t.assertTrue(fs.isDir(sub))
+        t.assertTrue(isDone(fs.remove(sub)))
+    }
+    foreach _, name in unwrap(fs.listDir(root)) { t.assertTrue(isDone(fs.remove(root + "/" + name))) }
+    t.assertTrue(isDone(fs.remove(root)))
+}
+
+fn unwrapErrCode<T>(r: Result<T, int>) -> int = match r {
+    Result.Err(e) => e,
+    Result.Ok(_) => 0
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("paths", "Slash-separated paths", paths)
     let unit1 = new TestUnit("files", "Text, bytes, metadata and seeking", files)
     let unit2 = new TestUnit("pathEdges", "Every path helper on empty, root, dots, separators, suffixes and Unicode", pathEdges)
-    let suite = new UnitSet("std.filesystem", "", [unit0, unit1, unit2])
+    let unit3 = new TestUnit("wholeFile", "Whole-file helpers, EXCL, handles, seek modes, metadata and removal", wholeFile)
+    let suite = new UnitSet("std.filesystem", "", [unit0, unit1, unit2, unit3])
     return suite.run()
 }

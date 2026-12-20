@@ -87,6 +87,11 @@ let const TRUNCATE: int = 0x20
 let const APPEND:   int = 0x40
 
 /**
+ * @brief With CREATE: fail with -EEXIST instead of opening a file that already exists.
+ */
+let const EXCL:     int = 0x80
+
+/**
  * @brief Default permission bits for new files.
  */
 let const DEFAULT_MODE: int = 0o644
@@ -121,7 +126,7 @@ type FileInfo = struct {
     isDir: bool,
 
     /**
-     * @brief The last modification timestamp.
+     * @brief The last modification time in Unix seconds.
      */
     modifiedAt: uint
 }
@@ -202,37 +207,32 @@ type File = class Reader, Writer {
      * @return The file contents or an error code.
      */
     mut fn readText() -> Result<string, int> {
-        let (size, statErr) = file.file_stat(this.fd)
-        if statErr != 0 {
-            return Result.Err(statErr)
+        return match readAll(this.fd) {
+            Result.Ok(bytes) => do {
+                this.cursor = bytes.length
+                return Result.Ok(string(bytes))
+            },
+            Result.Err(e) => Result.Err(e)
         }
-        if size == 0u {
-            this.cursor = 0u
-            return Result.Ok("")
-        }
-        let buf: byte[] = new byte[](size, 0)
-        let n = file.file_read(this.fd, buf, size, 0u)
-        if n < 0 {
-            return Result.Err(n)
-        }
-        this.cursor = n as uint
-        if (n as uint) == size {
-            return Result.Ok(string(buf))
-        }
-        return Result.Ok(string(buf.slice(0u, n as uint)))
     }
 
     /**
      * @brief Write a UTF-8 string at the current cursor, advancing it.
      *
-     * @details Ok(n): bytes written.
+     * @details Writes every byte, continuing after short writes, unlike write(), which
+     * may stop early. Ok(n): bytes written, the whole text.
      *
      * @param content The text to write.
      * @return The byte count or an error code.
      */
     mut fn writeText(content: string) -> Result<uint, int> {
         let data = content.bytes()
-        return this.write(data, content.bytesLength())
+        let written = writeAll(this.fd, data, data.length, this.cursor)
+        if written < 0 {
+            return Result.Err(written)
+        }
+        this.cursor = this.cursor + data.length
+        return Result.Ok(data.length)
     }
 
     /**
@@ -309,10 +309,74 @@ type File = class Reader, Writer {
     }
 }
 
+local fn writeAll(fd: int, data: byte[], len: uint, offset: uint) -> int {
+    let done = 0u
+    while done < len {
+        let chunk = if done == 0u => data else data.slice(done, len)
+        let n = file.file_write(fd, chunk, len - done, offset + done)
+        if n < 0 { return n }
+        if n == 0 { return -5 }
+        done = done + (n as uint)
+    }
+    return 0
+}
+
+local fn readAll(fd: int) -> Result<byte[], int> {
+    let (size, statErr) = file.file_stat(fd)
+    if statErr != 0 { return Result.Err(statErr) }
+    let buf: byte[] = new byte[](size, 0)
+    let done = 0u
+    if size > 0u {
+        let first = file.file_read(fd, buf, size, 0u)
+        if first < 0 { return Result.Err(first) }
+        done = first as uint
+    }
+    while done < size {
+        let rest: byte[] = new byte[](size - done, 0)
+        let n = file.file_read(fd, rest, size - done, done)
+        if n < 0 { return Result.Err(n) }
+        if n == 0 { break }
+        buf.copyFrom(done, rest.slice(0u, n as uint))
+        done = done + (n as uint)
+    }
+    return Result.Ok(if done == size => buf else buf.slice(0u, done))
+}
+
+local fn readFile(path: string) -> Result<byte[], int> {
+    let fd = file.file_open(path, RDONLY, 0)
+    if fd < 0 { return Result.Err(fd) }
+    let result = readAll(fd)
+    let closed = file.file_close(fd)
+    if closed < 0 && !(result is Result.Err) { return Result.Err(closed) }
+    return result
+}
+
+local fn writeFile(path: string, data: byte[], append: bool) -> Status<int> {
+    let flags = if append => WRONLY | CREATE | APPEND else WRONLY | CREATE | TRUNCATE
+    let fd = file.file_open(path, flags, DEFAULT_MODE)
+    if fd < 0 { return Status.Failed(fd) }
+    let offset = 0u
+    if append {
+        let (size, statErr) = file.file_stat(fd)
+        if statErr != 0 {
+            file.file_close(fd)
+            return Status.Failed(statErr)
+        }
+        offset = size
+    }
+    let written = writeAll(fd, data, data.length, offset)
+    let closed = file.file_close(fd)
+    if written < 0 { return Status.Failed(written) }
+    if closed < 0 { return Status.Failed(closed) }
+    return Status.Done()
+}
+
 /**
  * @brief Open a file with the given portable flags, returning a File.
  *
- * @details When CREATE is set, the file is created with mode 0o644.
+ * @details When CREATE is set, the file is created with mode 0o644. CREATE with EXCL fails
+ * with -EEXIST (-17) when the file already exists, leaving it untouched: use it to create
+ * a file only if no one else has.
  *
  * @param path The filesystem path.
  * @param flags The combined file opening flags.
@@ -330,140 +394,74 @@ fn open(path: string, flags: int) -> Result<File, int> {
 /**
  * @brief Read an entire file as a UTF-8 string.
  *
- * @details Works on raw descriptors directly to keep the error flow linear.
+ * @details Reads the size the file has when opened, continuing after short reads; bytes
+ * appended meanwhile are not included. Invalid UTF-8 is repaired as string(bytes) does.
  *
  * @param path The filesystem path.
- * @return The file contents or an error code.
+ * @return The file contents or an error code, including one from closing the file.
  */
 fn readText(path: string) -> Result<string, int> {
-    let fd = file.file_open(path, RDONLY, 0)
-    if fd < 0 {
-        return Result.Err(fd)
+    return match readFile(path) {
+        Result.Ok(bytes) => Result.Ok(string(bytes)),
+        Result.Err(e) => Result.Err(e)
     }
-    let (size, statErr) = file.file_stat(fd)
-    if statErr != 0 {
-        file.file_close(fd)
-        return Result.Err(statErr)
-    }
-    if size == 0u {
-        file.file_close(fd)
-        return Result.Ok("")
-    }
-    let buf: byte[] = new byte[](size, 0)
-    let n = file.file_read(fd, buf, size, 0u)
-    file.file_close(fd)
-    if n < 0 {
-        return Result.Err(n)
-    }
-    if (n as uint) == size {
-        return Result.Ok(string(buf))
-    }
-    return Result.Ok(string(buf.slice(0u, n as uint)))
 }
 
 /**
  * @brief Write a UTF-8 string to a file, creating or truncating it.
  *
- * @details Status.Done() on success.
+ * @details Writes every byte, continuing after short writes, and reports an error from
+ * closing the file.
  *
  * @param path The filesystem path.
  * @param content The text to write.
  * @return `Done()` on success or `Failed` with the error code.
  */
-fn writeText(path: string, content: string) -> Status<int> {
-    let fd = file.file_open(path, WRONLY | CREATE | TRUNCATE, DEFAULT_MODE)
-    if fd < 0 {
-        return Status.Failed(fd)
-    }
-    let data = content.bytes()
-    let n = file.file_write(fd, data, content.bytesLength(), 0u)
-    file.file_close(fd)
-    if n < 0 {
-        return Status.Failed(n)
-    }
-    return Status.Done()
-}
+fn writeText(path: string, content: string) -> Status<int> = writeFile(path, content.bytes(), false)
 
 /**
  * @brief Read an entire file as a byte array.
  *
+ * @details Same transfer rules as readText.
+ *
  * @param path The filesystem path.
  * @return The file contents as bytes or an error code.
  */
-fn readBytes(path: string) -> Result<byte[], int> {
-    let fd = file.file_open(path, RDONLY, 0)
-    if fd < 0 {
-        return Result.Err(fd)
-    }
-    let (size, statErr) = file.file_stat(fd)
-    if statErr != 0 {
-        file.file_close(fd)
-        return Result.Err(statErr)
-    }
-    let buf: byte[] = new byte[](size, 0)
-    if size == 0u {
-        file.file_close(fd)
-        return Result.Ok(buf)
-    }
-    let n = file.file_read(fd, buf, size, 0u)
-    file.file_close(fd)
-    if n < 0 {
-        return Result.Err(n)
-    }
-    if (n as uint) == size {
-        return Result.Ok(buf)
-    }
-    return Result.Ok(buf.slice(0u, n as uint))
-}
+fn readBytes(path: string) -> Result<byte[], int> = readFile(path)
 
 /**
  * @brief Write bytes to a file, creating or truncating it.
+ *
+ * @details Same transfer rules as writeText.
  *
  * @param path The filesystem path.
  * @param data The input data.
  * @return `Done()` on success or `Failed` with the error code.
  */
-fn writeBytes(path: string, data: byte[]) -> Status<int> {
-    let fd = file.file_open(path, WRONLY | CREATE | TRUNCATE, DEFAULT_MODE)
-    if fd < 0 {
-        return Status.Failed(fd)
-    }
-    let n = file.file_write(fd, data, data.length, 0u)
-    file.file_close(fd)
-    if n < 0 {
-        return Status.Failed(n)
-    }
-    return Status.Done()
-}
+fn writeBytes(path: string, data: byte[]) -> Status<int> = writeFile(path, data, false)
 
 /**
  * @brief Append a UTF-8 string to a file, creating it if needed.
  *
- * @details Status.Done() on success.
+ * @details Writes at the size the file has when opened, which appends on every platform.
+ * Two processes appending to one file at the same moment can still overwrite each other.
  *
  * @param path The filesystem path.
  * @param content The text to write.
  * @return `Done()` on success or `Failed` with the error code.
  */
-fn appendText(path: string, content: string) -> Status<int> {
-    let fd = file.file_open(path, WRONLY | CREATE | APPEND, DEFAULT_MODE)
-    if fd < 0 {
-        return Status.Failed(fd)
-    }
-    // Position the write at end-of-file so it lands after existing data.
-    let (size, statErr) = file.file_stat(fd)
-    let offset: uint = 0u
-    if statErr == 0 && size > 0u {
-        offset = size
-    }
-    let data = content.bytes()
-    let n = file.file_write(fd, data, content.bytesLength(), offset)
-    file.file_close(fd)
-    if n < 0 {
-        return Status.Failed(n)
-    }
-    return Status.Done()
-}
+fn appendText(path: string, content: string) -> Status<int> = writeFile(path, content.bytes(), true)
+
+/**
+ * @brief Append bytes to a file, creating it if needed.
+ *
+ * @details Same rules as appendText.
+ *
+ * @param path The filesystem path.
+ * @param data The input data.
+ * @return `Done()` on success or `Failed` with the error code.
+ */
+fn appendBytes(path: string, data: byte[]) -> Status<int> = writeFile(path, data, true)
 
 /**
  * @brief Directory operations and filesystem metadata queries.
@@ -559,7 +557,8 @@ namespace fs {
      * @return `Done()` on success or `Failed` with the error code.
      */
     fn remove(path: string) -> Status<int> {
-        let err = if fsFFI.fs_is_dir(path) == 1 => fsFFI.fs_rmdir(path) else fsFFI.fs_unlink(path)
+        let isLink = !fsFFI.fs_readlink(path).isEmpty()
+        let err = if !isLink && fsFFI.fs_is_dir(path) == 1 => fsFFI.fs_rmdir(path) else fsFFI.fs_unlink(path)
         if err != 0 {
             return Status.Failed(err)
         }
@@ -602,13 +601,13 @@ namespace fs {
      * @return File metadata or an error code.
      */
     fn stat(path: string) -> Result<FileInfo, int> {
-        let (size, _, mtime) = fsFFI.fs_stat_path(path)
+        let (size, mode, mtime) = fsFFI.fs_stat_path(path)
         if size < 0 {
             return Result.Err(size)
         }
         let info: FileInfo = {
             size: size as uint,
-            isDir: fsFFI.fs_is_dir(path) == 1,
+            isDir: (mode & 0xF000) == 0x4000,
             modifiedAt: mtime as uint
         }
         return Result.Ok(info)

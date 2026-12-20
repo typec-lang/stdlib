@@ -20,6 +20,10 @@ fn transfers(mut t: TestUnit) {
     let cmd = echoInput()
     cmd.pipeFlags = PIPE_STDIN | PIPE_STDOUT | PIPE_STDERR
     let child = unwrap(cmd.start())
+    let pid = child.pid()
+    t.assertTrue(pid > 0u)
+    t.assertNull(child.tryWait())
+    t.assertEq(child.pid(), pid)
     let limits = [1u, 2u, 4294967296u, 18446744073709551615u]
     let input = "ABCD".bytes()
     let empty: byte[] = []
@@ -33,6 +37,10 @@ fn transfers(mut t: TestUnit) {
     t.assertEq(proc.proc_write_stdin(child.handle, "HI".bytes(), 1u), 1)
     expectDone(child.closeStdin())
     t.assertEq(unwrap(child.wait()).code, 0)
+    t.assertEq(child.pid(), 0u)
+    t.assertEq(proc.proc_pid(child.handle), 0)
+    t.assertEq(unwrap(child.wait()).code, 0)
+    t.assertEq(child.pid(), 0u)
     t.assertEq(proc.proc_write_stdin(child.handle, input, 4294967296u), -9)
 
     let out = "-".bytes()

@@ -45,7 +45,7 @@ extern proc from "stdproc" = {
      * @brief OS pid of a live child. Returns pid > 0, or 0 once wait or try_wait has reaped it.
      *
      * @param child The child process.
-     * @return The child's process identifier.
+     * @return The process identifier, or zero after a wait or poll collects the exit status.
      */
     fn proc_pid(child: ChildHandle) -> int
 

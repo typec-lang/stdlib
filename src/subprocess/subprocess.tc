@@ -88,10 +88,10 @@ type Child = class {
     /**
      * @brief OS pid of the child.
      *
-     * @details Returns 0 if the handle is invalid (FFI returned a negative errno rather than a
-     * positive pid).
+     * @details A call to @ref wait or @ref tryWait that collects the exit status
+     * clears the identifier. A pending poll leaves it unchanged.
      *
-     * @return The process identifier.
+     * @return The process identifier, or zero for an invalid or reaped child.
      */
     mut fn pid() -> uint {
         let p = proc.proc_pid(this.handle)

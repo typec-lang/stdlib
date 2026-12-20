@@ -97,7 +97,8 @@ extern __term from "term" = {
      * POSIX: poll/select on STDIN_FILENO with timeout, then read.
      * Windows: WaitForSingleObject on stdin handle with timeout.
      *
-     * @param timeout_ms Maximum milliseconds to wait (0 = non-blocking poll).
+     * @param timeout_ms Maximum milliseconds to wait, capped at 2147483647 on
+     *        both platforms. Zero polls without waiting.
      * @return Byte value (0-255) on success, -1 on EOF/error, -2 on timeout.
      */
     fn read_byte_timeout(timeout_ms: uint) -> int

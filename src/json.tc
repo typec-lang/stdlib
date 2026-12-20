@@ -1215,8 +1215,9 @@ local fn getPathAt(*value: JsonValue, path: PathSegment[], depth: uint) -> JsonV
  * @brief Update a value at a sequence of keys and indices.
  *
  * @details A key updates the first member with that name and keeps later duplicates.
- * A missing final key is appended; a missing key or index earlier in the path leaves
- * the tree unchanged. The input is not modified.
+ * A missing final key is appended. An invalid index, missing intermediate key or
+ * incompatible kind returns the original tree. An edit copies only the containers
+ * along the changed path, leaving the input untouched and sharing other children.
  *
  * @param value The JSON value.
  * @param path The sequence of keys and array indices.
@@ -1247,7 +1248,9 @@ local fn setPathAt(*value: JsonValue, path: PathSegment[], depth: uint, *newVal:
                         i = i + 1u
                     }
                     if found {
-                        let updated = setPathAt(entries[foundIdx].value, path, depth + 1u, newVal)
+                        let child = entries[foundIdx].value
+                        let updated = setPathAt(child, path, depth + 1u, newVal)
+                        if updated == child { return value }
                         let out = entries.slice(0u, n)
                         let e: JsonEntry = { key: k, value: updated }
                         out[foundIdx] = e
@@ -1269,7 +1272,9 @@ local fn setPathAt(*value: JsonValue, path: PathSegment[], depth: uint, *newVal:
                 JsonValue.Array(arr) {
                     let n = arr.length
                     if idx >= n { return value }
-                    let updated = setPathAt(arr[idx], path, depth + 1u, newVal)
+                    let child = arr[idx]
+                    let updated = setPathAt(child, path, depth + 1u, newVal)
+                    if updated == child { return value }
                     let out = arr.slice(0u, n)
                     out[idx] = updated
                     return JsonValue.Array(out)

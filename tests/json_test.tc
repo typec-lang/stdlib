@@ -62,6 +62,14 @@ fn navigation(mut t: TestUnit) {
     t.assertEq(count, 6u)
 }
 
+fn expectPathMiss(mut t: TestUnit, *value: JsonValue, path: PathSegment[]) {
+    let before = stringify(value)
+    t.assertTrue(getPath(value, path) == null)
+    let after = setPath(value, path, JsonValue.Null())
+    t.assertTrue(after == value)
+    t.assertEq(stringify(after), before)
+}
+
 fn edits(mut t: TestUnit) {
     let v = document("{\"x\":[1,2]}").toValue()
     let path: PathSegment[] = [PathSegment.Key("x"), PathSegment.Index(1u)]
@@ -69,9 +77,12 @@ fn edits(mut t: TestUnit) {
     let next = setPath(v, path, JsonValue.Bool(true))
     t.assertEq(stringify(next), "{\"x\":[1,true]}")
     t.assertEq(stringify(v), "{\"x\":[1,2]}")
-    let bad: PathSegment[] = [PathSegment.Key("x"), PathSegment.Index(3u)]
-    t.assertTrue(getPath(v, bad) == null)
-    t.assertEq(stringify(setPath(v, bad, JsonValue.Null())), stringify(v))
+    let sibling: PathSegment[] = [PathSegment.Key("x"), PathSegment.Index(0u)]
+    t.assertTrue(getPath(next, sibling)! == getPath(v, sibling)!)
+    t.assertTrue(setPath(v, path, getPath(v, path)!) == v)
+    let sameNumber = JsonValue.Uint(2u)
+    t.assertTrue(getPath(setPath(v, path, sameNumber), path)! == sameNumber)
+    expectPathMiss(t, v, [PathSegment.Key("x"), PathSegment.Index(9u)])
     let entry: JsonEntry = {key: "x", value: JsonValue.Int(-1)}
     let changed = setMany(v, [entry])
     t.assertEq(stringify(merge(v, changed)), "{\"x\":-1}")
@@ -81,6 +92,32 @@ fn edits(mut t: TestUnit) {
     let buf: byte[] = []
     t.assertEq(writeTo(v, buf, 0u), 11u)
     t.assertTrue(stringify(v, true).contains("\n"))
+}
+
+fn nestedPaths(mut t: TestUnit) {
+    let text = "[{\"items\":[{\"k\":1,\"k\":2},3],\"keep\":{}},[]]"
+    let v = document(text).toValue()
+    let first = PathSegment.Index(0u)
+    let second = PathSegment.Index(1u)
+    let items = PathSegment.Key("items")
+    let key = PathSegment.Key("k")
+    let missing = PathSegment.Key("new")
+    expectPathMiss(t, v, [first, items, first, missing, key])
+    expectPathMiss(t, v, [first, items, PathSegment.Index(2u), key])
+    expectPathMiss(t, v, [first, items, second, key])
+    expectPathMiss(t, v, [first, items, first, key, first])
+
+    let path: PathSegment[] = [first, items, first, key]
+    let replacement = JsonValue.Uint(9u)
+    let next = setPath(v, path, replacement)
+    t.assertEq(stringify(next), "[{\"items\":[{\"k\":9,\"k\":2},3],\"keep\":{}},[]]")
+    t.assertTrue(getPath(next, path)! == replacement)
+    let inserted = setPath(next, [first, items, first, missing], JsonValue.Null())
+    t.assertEq(stringify(inserted), "[{\"items\":[{\"k\":9,\"k\":2,\"new\":null},3],\"keep\":{}},[]]")
+    t.assertTrue(getPath(inserted, [second])! == getPath(v, [second])!)
+    let keep: PathSegment[] = [first, PathSegment.Key("keep")]
+    t.assertTrue(getPath(inserted, keep)! == getPath(v, keep)!)
+    t.assertEq(stringify(v), text)
 }
 
 fn streaming(mut t: TestUnit) {
@@ -167,7 +204,7 @@ fn nullAndDuplicates(mut t: TestUnit) {
     t.assertEq(stringify(removeKey(v, "a")), "{\"z\":null}")
     t.assertEq(stringify(setPath(v, gone, JsonValue.Null())), "{\"z\":null,\"a\":1,\"a\":2,\"absent\":null}")
     let deep: PathSegment[] = [PathSegment.Key("absent"), PathSegment.Key("x")]
-    t.assertEq(stringify(setPath(v, deep, JsonValue.Null())), before)
+    expectPathMiss(t, v, deep)
     let arr = document("[1,2,3]").toValue()
     t.assertEq(stringify(removeAt(arr, 1u)), "[1,3]")
     t.assertEq(stringify(removeAt(arr, 2u)), "[1,2]")
@@ -264,6 +301,7 @@ fn main() -> uint {
     let unit5 = new TestUnit("extremes", "Integer extremes, escaped Unicode and non-finite floats", extremes)
     let unit6 = new TestUnit("writerOrder", "Every out-of-order writer call throws", writerOrder)
     let unit7 = new TestUnit("writerReuse", "Prefix offsets, growth, reset and tree-equivalent output", writerReuse)
-    let suite = new UnitSet("std.json", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6, unit7])
+    let unit8 = new TestUnit("nestedPaths", "Misses keep the root and edits share siblings", nestedPaths)
+    let suite = new UnitSet("std.json", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6, unit7, unit8])
     return suite.run()
 }

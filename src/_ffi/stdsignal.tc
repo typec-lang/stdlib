@@ -30,7 +30,9 @@ extern signal from "stdsignal" = {
      * @brief Start trapping a signal: install the host handler that enqueues a message when this
      * signal fires.
      *
-     * @details Idempotent per signal id; also undoes signal_ignore.
+     * @details Repeated calls leave one registration. This also undoes @ref signal_ignore.
+     * On Windows a failed console handler change returns -EIO and preserves the
+     * previous disposition.
      *
      * @param sig The portable signal ID.
      * @return 0 on success, -ENOTSUP if unsupported on this platform, negative errno on other error.
@@ -49,7 +51,7 @@ extern signal from "stdsignal" = {
     fn signal_reset(sig: int) -> int
 
     /**
-     * @brief Ignore a signal entirely (SIG_IGN). Returns 0 on success, negative errno.
+     * @brief Discard this signal until its disposition changes.
      *
      * @param sig The signal to configure.
      * @return Zero on success or a negative error code.
@@ -78,8 +80,9 @@ extern signal from "stdsignal" = {
     /**
      * @brief Raise a signal in the current process (for testing/self-signaling).
      *
-     * @details A signal that is neither trapped nor ignored gets its default action, which on
-     * POSIX usually ends the process. On Windows an untrapped hangup or user signal is dropped.
+     * @details A trapped signal is queued and an ignored signal is discarded. With the
+     * default disposition, a signal can end the process. On Windows, interrupt and
+     * termination use the C runtime default, while hangup and user signals are dropped.
      *
      * @param sig The signal to configure.
      * @return 0 on success, negative errno on error.

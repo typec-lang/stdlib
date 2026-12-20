@@ -4,35 +4,94 @@
 
 /**
  * @file network_test.tc
- * @brief IPv4 parsing and local TCP and UDP transfers.
+ * @brief IPv4 endpoints, TCP streams with half-close and bulk writes, UDP datagrams.
  */
 from std.testing.test import TestUnit, UnitSet
-from std.net.net import ANY_ADDR, parseIPv4, ipv4ToString, endpoint, listenPort, listenTcp, connectTcp, connectHost, bindUdp, bindUdpPort
-from std.common import unwrapOpt, unwrap, isNone, isErr, expectDone
+from std.net.net import ANY_ADDR, Endpoint, Shutdown, TcpConn, parseIPv4, ipv4ToString, endpoint, listenPort, listenTcp, connectTcp, connectHost, bindUdp, bindUdpPort
+from std.common import unwrapOpt, unwrap, isNone, isErr, isFailed, expectDone, Result
+from std._ffi.stdsocket import socket
+from std.concurrent.primitives import ProcessStatus
+from std.time import time, fromMillis
+
+local type Pair = struct { client: TcpConn, server: TcpConn }
+
+fn loopback() -> Endpoint = unwrapOpt(endpoint("127.0.0.1", 0u))
+
+fn errOf<T>(r: Result<T, int>) -> int = match r {
+    Result.Ok(_) => 0,
+    Result.Err(e) => e
+}
+
+fn connected() -> Pair {
+    let listener = unwrap(listenTcp(loopback(), 2u))
+    let client = unwrap(connectTcp(unwrapOpt(listener.localAddr())))
+    let server = unwrap(listener.accept())
+    listener.close()
+    let p: Pair = {client: client, server: server}
+    return p
+}
+
+local fn checkPattern(fd: int, total: uint) -> uint {
+    let buf = new byte[](16384u, 0)
+    let pos = 0u
+    while pos < total {
+        let k = socket.socket_read(fd, buf, 16384u)
+        if k <= 0 { return pos }
+        foreach i in 0u, k as uint {
+            if (buf[i] as uint) != (pos + i) % 251u { return 0u }
+        }
+        pos = pos + (k as uint)
+    }
+    let extra = new byte[](1u, 0)
+    let tail = socket.socket_read(fd, extra, 1u)
+    return if tail == 0 => pos else 1u
+}
+
+local fn sendLater(port: uint) -> int {
+    time.sleep(fromMillis(50u))
+    let dest: Endpoint = {ip: unwrapOpt(parseIPv4("127.0.0.1")), port: port}
+    let s = unwrap(bindUdpPort(0u))
+    let r = s.sendTo("late".bytes(), 4u, dest)
+    s.close()
+    return errOf(r)
+}
 
 fn addresses(mut t: TestUnit) {
     t.assertEq(unwrapOpt(parseIPv4("0.0.0.0")), ANY_ADDR)
+    t.assertTrue(isNone(parseIPv4("")))
     t.assertEq(ipv4ToString(0x7f000001u), "127.0.0.1")
+    t.assertEq(ipv4ToString(0xFFFFFFFFu), "255.255.255.255")
     t.assertTrue(isNone(parseIPv4("999.0.0.0")))
     t.assertTrue(isNone(endpoint("127.0.0.1", 65536u)))
-    t.assertTrue(isErr(connectHost("invalid", 0u)))
+    t.assertEq(unwrapOpt(endpoint("10.0.0.1", 65535u)).port, 65535u)
+    t.assertEq(errOf(connectHost("invalid", 1u)), -22)
     t.assertTrue(isErr(connectHost("127.0.0.1", 65536u)))
     t.assertTrue(isErr(listenPort(65536u, 1u)))
     t.assertTrue(isErr(bindUdpPort(65536u)))
+    let wide: Endpoint = {ip: 0x17f000001u, port: 1u}
+    t.assertEq(errOf(connectTcp(wide)), -22)
+    t.assertEq(errOf(listenTcp(wide, 1u)), -22)
+    t.assertEq(errOf(bindUdp(wide)), -22)
+    let udp = unwrap(bindUdpPort(0u))
+    t.assertEq(errOf(udp.sendTo("x".bytes(), 1u, wide)), -22)
+    let bigPort: Endpoint = {ip: 0x7f000001u, port: 70000u}
+    t.assertEq(errOf(udp.sendTo("x".bytes(), 1u, bigPort)), -22)
+    udp.close()
+    t.assertThrows(fn () { let _ = ipv4ToString(0x100000000u) }, "ipv4ToString: the address does not fit in 32 bits")
 }
 
 fn tcp(mut t: TestUnit) {
-    let loopback = unwrapOpt(endpoint("127.0.0.1", 0u))
-    let listener = unwrap(listenTcp(loopback, 2u))
-    let addr = listener.localAddr()
+    let listener = unwrap(listenTcp(loopback(), 100000u))
+    let addr = unwrapOpt(listener.localAddr())
     t.assertTrue(addr.port != 0u)
     let client = unwrap(connectTcp(addr))
     let server = unwrap(listener.accept())
-    t.assertEq(client.peer().port, addr.port)
-    t.assertEq(server.peer().port, client.localAddr().port)
+    t.assertEq(unwrapOpt(client.peer()).port, addr.port)
+    t.assertEq(unwrapOpt(server.peer()).port, unwrapOpt(client.localAddr()).port)
     expectDone(client.setNoDelay(true))
     expectDone(client.setKeepAlive(true))
     expectDone(client.writeAll("a".bytes()))
+    expectDone(client.writeAll([]))
     client.flush()
     let buf = new byte[](1u, 0)
     t.assertEq(unwrap(server.read(buf, 1u)), 1u)
@@ -40,11 +99,10 @@ fn tcp(mut t: TestUnit) {
     t.assertEq(unwrap(server.write("b".bytes(), 1u)), 1u)
     t.assertEq(unwrap(client.read(buf, 1u)), 1u)
     t.assertEq(string(buf), "b")
-    expectDone(client.shutdown(1u))
-    t.assertEq(unwrap(server.read(buf, 1u)), 0u)
+    t.assertEq(unwrap(client.read(buf, 0u)), 0u)
+    let empty: byte[] = []
+    t.assertEq(unwrap(client.read(empty, 5u)), 0u)
     client.close()
-    client.close()
-    t.assertTrue(isErr(client.write("a".bytes(), 1u)))
     server.close()
     let second = unwrap(connectHost("127.0.0.1", addr.port))
     let accepted = unwrap(listener.accept())
@@ -52,27 +110,111 @@ fn tcp(mut t: TestUnit) {
     accepted.close()
     listener.close()
     let wildcard = unwrap(listenPort(0u, 1u))
-    t.assertTrue(wildcard.localAddr().port > 0u)
+    let bound = unwrapOpt(wildcard.localAddr())
+    t.assertTrue(bound.port > 0u)
+    t.assertEq(bound.ip, ANY_ADDR)
     wildcard.close()
 }
 
+fn halfClose(mut t: TestUnit) {
+    let p = connected()
+    let buf = new byte[](8u, 0)
+    expectDone(p.client.writeAll("up".bytes()))
+    expectDone(p.client.shutdown(Shutdown.Write))
+    t.assertEq(unwrap(p.server.read(buf, 8u)), 2u)
+    t.assertEq(unwrap(p.server.read(buf, 8u)), 0u)
+    expectDone(p.server.writeAll("down".bytes()))
+    t.assertEq(unwrap(p.client.read(buf, 8u)), 4u)
+    t.assertEq(string(buf.slice(0u, 4u)), "down")
+    t.assertTrue(isErr(p.client.write("x".bytes(), 1u)))
+    p.client.close()
+    p.server.close()
+    let q = connected()
+    expectDone(q.server.shutdown(Shutdown.Read))
+    t.assertEq(unwrap(q.server.read(buf, 8u)), 0u)
+    expectDone(q.server.writeAll("still".bytes()))
+    t.assertEq(unwrap(q.client.read(buf, 8u)), 5u)
+    expectDone(q.client.shutdown(Shutdown.Both))
+    t.assertEq(unwrap(q.client.read(buf, 8u)), 0u)
+    t.assertTrue(isErr(q.client.write("x".bytes(), 1u)))
+    q.client.close()
+    q.server.close()
+}
+
+fn afterClose(mut t: TestUnit) {
+    let p = connected()
+    p.client.close()
+    p.client.close()
+    t.assertTrue(isNone(p.client.peer()))
+    t.assertTrue(isNone(p.client.localAddr()))
+    let buf = new byte[](4u, 0)
+    t.assertTrue(isErr(p.client.read(buf, 4u)))
+    t.assertTrue(isErr(p.client.write("a".bytes(), 1u)))
+    t.assertTrue(isFailed(p.client.writeAll("a".bytes())))
+    t.assertTrue(isFailed(p.client.shutdown(Shutdown.Both)))
+    t.assertTrue(isFailed(p.client.setNoDelay(true)))
+    t.assertEq(unwrap(p.server.read(buf, 4u)), 0u)
+    p.server.close()
+    let listener = unwrap(listenTcp(loopback(), 1u))
+    listener.close()
+    t.assertTrue(isNone(listener.localAddr()))
+    t.assertTrue(isErr(listener.accept()))
+    let udp = unwrap(bindUdpPort(0u))
+    let dest = unwrapOpt(udp.localAddr())
+    udp.close()
+    t.assertTrue(isNone(udp.localAddr()))
+    t.assertTrue(isErr(udp.sendTo("a".bytes(), 1u, dest)))
+    t.assertTrue(isErr(udp.recvFrom(buf, 4u)))
+}
+
+fn bulk(mut t: TestUnit) {
+    let p = connected()
+    let total = 8388608u
+    let data = new byte[](total, 0)
+    foreach i in 0u, total { data[i] = (i % 251u) as byte }
+    let reader = spawn checkPattern(p.server.fd, total)
+    expectDone(p.client.writeAll(data))
+    p.client.close()
+    let (got, st) = reader.await()
+    if st != ProcessStatus.Ok { throw "reader failed" }
+    t.assertEq(got, total)
+    p.server.close()
+}
+
 fn udp(mut t: TestUnit) {
-    let dest = unwrap(bindUdp(unwrapOpt(endpoint("127.0.0.1", 0u))))
+    let dest = unwrap(bindUdp(loopback()))
     let source = unwrap(bindUdpPort(0u))
-    t.assertEq(unwrap(source.sendTo("abc".bytes(), 3u, dest.localAddr())), 3u)
-    let buf = new byte[](3u, 0)
-    let packet = unwrap(dest.recvFrom(buf, 3u))
+    let to = unwrapOpt(dest.localAddr())
+    t.assertEq(unwrap(source.sendTo("abc".bytes(), 3u, to)), 3u)
+    let buf = new byte[](8u, 0)
+    let packet = unwrap(dest.recvFrom(buf, 8u))
     t.assertEq(packet.len, 3u)
-    t.assertEq(packet.source.port, source.localAddr().port)
-    t.assertEq(string(buf), "abc")
+    t.assertEq(packet.source.port, unwrapOpt(source.localAddr()).port)
+    t.assertEq(string(buf.slice(0u, 3u)), "abc")
+    t.assertEq(unwrap(source.sendTo(buf, 0u, to)), 0u)
+    let empty = unwrap(dest.recvFrom(buf, 8u))
+    t.assertEq(empty.len, 0u)
+    t.assertEq(empty.source.port, unwrapOpt(source.localAddr()).port)
+    t.assertEq(unwrap(source.sendTo("abcdef".bytes(), 6u, to)), 6u)
+    t.assertEq(unwrap(dest.recvFrom(buf, 2u)).len, 2u)
+    let task = spawn sendLater(to.port)
+    let late = unwrap(dest.recvFrom(buf, 8u))
+    t.assertEq(late.len, 4u)
+    t.assertEq(string(buf.slice(0u, 4u)), "late")
+    let (sent, st) = task.await()
+    if st != ProcessStatus.Ok { throw "sender failed" }
+    t.assertEq(sent, 0)
     dest.close()
     source.close()
 }
 
 fn main() -> uint {
-    let unit0 = new TestUnit("addresses", "IPv4 boundaries", addresses)
-    let unit1 = new TestUnit("tcp", "Local stream and shutdown", tcp)
-    let unit2 = new TestUnit("udp", "Datagram source and payload", udp)
-    let suite = new UnitSet("std.network", "", [unit0, unit1, unit2])
+    let unit0 = new TestUnit("addresses", "IPv4 text, port and 32-bit IP checks on every entry point, formatting", addresses)
+    let unit2 = new TestUnit("tcp", "Local stream, addresses, zero-length reads, clamped backlog", tcp)
+    let unit3 = new TestUnit("halfClose", "Write, read and both-direction shutdown", halfClose)
+    let unit4 = new TestUnit("afterClose", "Queries, reads, writes and options after close", afterClose)
+    let unit5 = new TestUnit("bulk", "8 MiB writeAll against a slow reader arrives once and in order", bulk)
+    let unit6 = new TestUnit("udp", "Payload, sender, empty and cut datagrams, receive before the sender is ready", udp)
+    let suite = new UnitSet("std.network", "", [unit0, unit2, unit3, unit4, unit5, unit6])
     return suite.run()
 }

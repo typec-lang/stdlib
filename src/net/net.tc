@@ -6,8 +6,13 @@
  * @file net.tc
  * @brief IPv4 endpoints, TCP connections and UDP datagrams.
  *
- * @details Ports range from 0 to 65535. Binding port zero requests a port from the OS.
- * Out-of-range ports return an error before a socket operation starts.
+ * @details An Endpoint's ip must fit in 32 bits and its port in 0 to 65535. Every call that
+ * takes an Endpoint returns Err(-22) for values out of range before any socket operation,
+ * since the natives would read only the low bits and reach another address. Binding port
+ * zero requests a port from the OS. Errors are negative errno values.
+ *
+ * TCP sockets enable SO_REUSEADDR and SO_REUSEPORT (std._ffi.stdsocket), so listening on a
+ * port another listener already holds can succeed and share its connections.
  */
 
 from std.common import Result, Option, Status
@@ -34,13 +39,45 @@ type Endpoint = struct {
 let const ANY_ADDR: uint = 0u
 
 /**
+ * @brief Which direction TcpConn.shutdown closes.
+ */
+type Shutdown = enum {
+    /**
+     * @brief Stop receiving: later reads return end of stream.
+     */
+    Read,
+
+    /**
+     * @brief Stop sending: the peer reads end of stream after the bytes already sent.
+     */
+    Write,
+
+    /**
+     * @brief Stop both directions.
+     */
+    Both
+}
+
+local fn checkEndpoint(addr: Endpoint) -> int {
+    if addr.ip > 0xFFFFFFFFu || addr.port > 65535u { return -22 }
+    return 0
+}
+
+local fn endpointOf(ip: uint, port: uint) -> Option<Endpoint> {
+    if port == 0u { return Option.None() }
+    return Option.Some<Endpoint>({ip: ip, port: port} as Endpoint)
+}
+
+/**
  * @brief Parse a dotted IPv4 address.
+ *
+ * @details The native parser answers 0 for invalid text, so "0.0.0.0" is the only accepted
+ * spelling of the any-address.
  *
  * @param s The input string.
  * @return The numeric address or `None()` if parsing fails.
  */
 fn parseIPv4(s: string) -> Option<uint> {
-    // The native parser also returns zero for invalid input.
     if s == "0.0.0.0" { return Option.Some(ANY_ADDR) }
     let raw = socket.parse_ipv4(s)
     return if raw == 0u => Option.None() else Option.Some(raw)
@@ -51,8 +88,10 @@ fn parseIPv4(s: string) -> Option<uint> {
  *
  * @param ip The IPv4 address in host byte order.
  * @return The address in dotted decimal notation.
+ * @throws When @p ip does not fit in 32 bits.
  */
 fn ipv4ToString(ip: uint) -> string {
+    if ip > 0xFFFFFFFFu { throw "ipv4ToString: the address does not fit in 32 bits" }
     let a = (ip >> 24u) & 0xFFu
     let b = (ip >> 16u) & 0xFFu
     let c = (ip >> 8u) & 0xFFu
@@ -97,11 +136,15 @@ type TcpConn = class {
     /**
      * @brief Read bytes from the connection.
      *
+     * @details Suspends until data arrives. When @p len or buf.length is zero it returns
+     * Ok(0) at once without reading; otherwise Ok(0) means the peer closed its side.
+     *
      * @param buf The byte buffer.
-     * @param len The number of bytes to process.
+     * @param len The most bytes to read (clamped to buf.length).
      * @return The byte count, zero on peer closure, or an error code.
      */
     fn read(mut buf: byte[], len: uint) -> Result<uint, int> {
+        if len == 0u || buf.length == 0u { return Result.Ok(0u) }
         let n = socket.socket_read(this.fd, buf, len)
         return if n < 0 => Result.Err(n) else Result.Ok(n as uint)
     }
@@ -123,25 +166,20 @@ type TcpConn = class {
     /**
      * @brief Send the entire buffer, retrying partial writes.
      *
+     * @details Each retry continues from the first unsent byte without copying the rest.
+     * On failure some prefix of the buffer may already have been sent.
+     *
      * @param buf The byte buffer.
-     * @return `Done()` on success or `Failed` with the error code.
+     * @return `Done()` on success or `Failed` with the error code; -32 (EPIPE) when a write
+     *         makes no progress.
      */
     fn writeAll(buf: byte[]) -> Status<int> {
         let total = buf.length
         let written = 0u
         while written < total {
-            let remaining = total - written
-            // socket_write writes from the front of the buffer; slice off the
-            // already-written prefix so the next write starts where we left off.
-            let chunk = if written == 0u => buf else buf.slice(written, total)
-            let n = socket.socket_write(this.fd, chunk, remaining)
-            if n < 0 {
-                return Status.Failed(n)
-            }
-            if n == 0 {
-                // No progress and no error — treat as a closed peer.
-                return Status.Failed(0)
-            }
+            let n = socket.socket_write_from(this.fd, buf, written, total - written)
+            if n < 0 { return Status.Failed(n) }
+            if n == 0 || (n as uint) > total - written { return Status.Failed(-32) }
             written = written + (n as uint)
         }
         return Status.Done()
@@ -167,31 +205,40 @@ type TcpConn = class {
     /**
      * @brief Query the remote end of the connection.
      *
-     * @return The peer address and port.
+     * @return The peer address and port, or `None()` once the connection is closed or the
+     *         query fails.
      */
-    fn peer() -> Endpoint {
+    fn peer() -> Option<Endpoint> {
         let (ip, port) = socket.socket_getpeername(this.fd)
-        return {ip: ip, port: port}
+        return endpointOf(ip, port)
     }
 
     /**
      * @brief Query the socket's local binding.
      *
-     * @return The local address and port.
+     * @return The local address and port, or `None()` once the socket is closed or the query
+     *         fails.
      */
-    fn localAddr() -> Endpoint {
+    fn localAddr() -> Option<Endpoint> {
         let (ip, port) = socket.socket_getsockname(this.fd)
-        return {ip: ip, port: port}
+        return endpointOf(ip, port)
     }
 
     /**
      * @brief Disable sending, receiving or both on this connection.
      *
+     * @details The descriptor stays open; call close() to release it.
+     *
      * @param how The direction to shut down.
      * @return `Done()` on success or `Failed` with the error code.
      */
-    fn shutdown(how: uint) -> Status<int> {
-        let r = socket.socket_shutdown(this.fd, how as int)
+    fn shutdown(how: Shutdown) -> Status<int> {
+        let code = match how {
+            Shutdown.Read => 0,
+            Shutdown.Write => 1,
+            Shutdown.Both => 2
+        }
+        let r = socket.socket_shutdown(this.fd, code)
         return if r < 0 => Status.Failed(r) else Status.Done()
     }
 
@@ -252,11 +299,12 @@ type TcpListener = class {
     /**
      * @brief Query the socket's local binding.
      *
-     * @return The local address and port.
+     * @return The local address and port, or `None()` once the socket is closed or the query
+     *         fails.
      */
-    fn localAddr() -> Endpoint {
+    fn localAddr() -> Option<Endpoint> {
         let (ip, port) = socket.socket_getsockname(this.fd)
-        return {ip: ip, port: port}
+        return endpointOf(ip, port)
     }
 
     /**
@@ -277,7 +325,8 @@ type TcpListener = class {
  * @return A connected socket or an error code.
  */
 fn connectTcp(addr: Endpoint) -> Result<TcpConn, int> {
-    if addr.port > 65535u { return Result.Err(-22) }
+    let bad = checkEndpoint(addr)
+    if bad != 0 { return Result.Err(bad) }
     let fd = socket.socket_tcp()
     if fd < 0 {
         return Result.Err(fd)
@@ -295,13 +344,14 @@ fn connectTcp(addr: Endpoint) -> Result<TcpConn, int> {
  *
  * @param host The IPv4 address text.
  * @param port The port number.
- * @return A connected socket or an error code.
+ * @return A connected socket, or Err: -22 for text that is not an IPv4 address or a port
+ *         above 65535, or the connect error.
  */
 fn connectHost(host: string, port: uint) -> Result<TcpConn, int> {
     let parsed = parseIPv4(host)
     return match parsed {
         Option.Some(ip) => connectTcp({ip: ip, port: port}),
-        Option.None() => Result.Err(-1)
+        Option.None() => Result.Err(-22)
     }
 }
 
@@ -309,11 +359,13 @@ fn connectHost(host: string, port: uint) -> Result<TcpConn, int> {
  * @brief Bind a TCP socket and start listening.
  *
  * @param addr The socket address.
- * @param backlog The pending connection queue limit.
+ * @param backlog The pending connection queue limit (values above 65535 use 65535; the
+ *        system may lower it further).
  * @return The listener or an error code.
  */
 fn listenTcp(addr: Endpoint, backlog: uint) -> Result<TcpListener, int> {
-    if addr.port > 65535u { return Result.Err(-22) }
+    let bad = checkEndpoint(addr)
+    if bad != 0 { return Result.Err(bad) }
     let fd = socket.socket_tcp()
     if fd < 0 {
         return Result.Err(fd)
@@ -323,7 +375,7 @@ fn listenTcp(addr: Endpoint, backlog: uint) -> Result<TcpListener, int> {
         socket.socket_close(fd)
         return Result.Err(b)
     }
-    let l = socket.socket_listen(fd, backlog as int)
+    let l = socket.socket_listen(fd, if backlog > 65535u => 65535 else backlog as int)
     if l < 0 {
         socket.socket_close(fd)
         return Result.Err(l)
@@ -378,13 +430,16 @@ type UdpSocket = class {
     /**
      * @brief Send one UDP datagram.
      *
+     * @details A @p len of zero sends an empty datagram.
+     *
      * @param buf The byte buffer.
-     * @param len The number of bytes to process.
+     * @param len The number of bytes to send (clamped to buf.length).
      * @param dest The destination.
      * @return The number of bytes sent or an error code.
      */
     fn sendTo(buf: byte[], len: uint, dest: Endpoint) -> Result<uint, int> {
-        if dest.port > 65535u { return Result.Err(-22) }
+        let bad = checkEndpoint(dest)
+        if bad != 0 { return Result.Err(bad) }
         let n = socket.socket_sendto(this.fd, buf, len, dest.ip, dest.port)
         return if n < 0 => Result.Err(n) else Result.Ok(n as uint)
     }
@@ -392,8 +447,11 @@ type UdpSocket = class {
     /**
      * @brief Receive a UDP datagram into the supplied buffer.
      *
+     * @details Suspends until a datagram arrives. A length of 0 is an empty datagram. A
+     * datagram longer than @p len (clamped to buf.length) is cut and the rest is lost.
+     *
      * @param buf The byte buffer.
-     * @param len The number of bytes to process.
+     * @param len The most bytes to receive.
      * @return The sender and byte count or an error code.
      */
     fn recvFrom(mut buf: byte[], len: uint) -> Result<Datagram, int> {
@@ -409,11 +467,12 @@ type UdpSocket = class {
     /**
      * @brief Query the socket's local binding.
      *
-     * @return The local address and port.
+     * @return The local address and port, or `None()` once the socket is closed or the query
+     *         fails.
      */
-    fn localAddr() -> Endpoint {
+    fn localAddr() -> Option<Endpoint> {
         let (ip, port) = socket.socket_getsockname(this.fd)
-        return {ip: ip, port: port}
+        return endpointOf(ip, port)
     }
 
     /**
@@ -434,7 +493,8 @@ type UdpSocket = class {
  * @return The bound socket or an error code.
  */
 fn bindUdp(addr: Endpoint) -> Result<UdpSocket, int> {
-    if addr.port > 65535u { return Result.Err(-22) }
+    let bad = checkEndpoint(addr)
+    if bad != 0 { return Result.Err(bad) }
     let fd = socket.socket_udp()
     if fd < 0 {
         return Result.Err(fd)

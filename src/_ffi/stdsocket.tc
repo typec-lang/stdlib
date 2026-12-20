@@ -14,7 +14,8 @@
  * connect, recvfrom) automatically suspend the process until ready —
  * from the caller's perspective they behave like blocking calls.
  *
- * IP addresses are represented as uint in host byte order.
+ * IP addresses are represented as uint in host byte order. The natives read an IP as 32 bits
+ * and a port as 16 bits, so larger values select another address; std.net checks them first.
  * Use parse_ipv4("127.0.0.1") to convert from string.
  * Use 0 for INADDR_ANY (bind to all interfaces).
  *
@@ -29,9 +30,10 @@ extern socket from "stdsocket" = {
     /**
      * @brief Create a TCP socket (IPv4, SOCK_STREAM).
      *
-     * @details SO_REUSEADDR is enabled by default.
+     * @details SO_REUSEADDR and, where the platform has it, SO_REUSEPORT are enabled, so a
+     * second listener can bind a port that another listener already uses.
      *
-     * @return The file descriptor, or -1 on error.
+     * @return The file descriptor, or a negative errno.
      */
     fn socket_tcp() -> int
 
@@ -41,7 +43,7 @@ extern socket from "stdsocket" = {
      * @param fd Socket file descriptor.
      * @param ip IPv4 address in host byte order (0 = INADDR_ANY = all interfaces).
      * @param port Port number.
-     * @return 0 on success, -1 on error.
+     * @return 0 on success, or a negative errno.
      */
     fn socket_bind(fd: int, ip: uint, port: uint) -> int
 
@@ -50,7 +52,7 @@ extern socket from "stdsocket" = {
      *
      * @param fd Bound socket file descriptor.
      * @param backlog Maximum pending connection queue length.
-     * @return 0 on success, -1 on error.
+     * @return 0 on success, or a negative errno.
      */
     fn socket_listen(fd: int, backlog: int) -> int
 
@@ -67,8 +69,9 @@ extern socket from "stdsocket" = {
      *
      * @param fd Connected socket file descriptor.
      * @param buf Buffer to read into.
-     * @param len Maximum bytes to read (clamped to buf.length).
-     * @return Bytes read (> 0), 0 if connection closed, or < 0 on error.
+     * @param len Maximum bytes to read (clamped to buf.length and to 2^31 - 1).
+     * @return Bytes read (> 0), 0 if connection closed or nothing was asked for, or < 0 on
+     *         error.
      */
     fn socket_read(fd: int, mut buf: byte[], len: uint) -> int
 
@@ -77,7 +80,7 @@ extern socket from "stdsocket" = {
      *
      * @param fd Connected socket file descriptor.
      * @param buf Buffer to write from.
-     * @param len Bytes to write (clamped to buf.length).
+     * @param len Bytes to write (clamped to buf.length and to 2^31 - 1).
      * @return Bytes written (may be less than len), or < 0 on error.
      */
     fn socket_write(fd: int, buf: byte[], len: uint) -> int
@@ -86,7 +89,7 @@ extern socket from "stdsocket" = {
      * @brief Close a socket. Also works for UDP and Unix sockets.
      *
      * @param fd Socket file descriptor.
-     * @return 0 on success, -1 on error.
+     * @return 0 on success, or a negative errno.
      */
     fn socket_close(fd: int) -> int
 
@@ -99,7 +102,8 @@ extern socket from "stdsocket" = {
      * @param fd Socket file descriptor.
      * @param opt Socket option identifier.
      * @param val Option value (typically 0=disable, 1=enable).
-     * @return 0 on success, -1 on error or on an option this platform lacks.
+     * @return 0 on success, -ENOTSUP for an option this platform lacks or an unknown one, or
+     *         another negative errno.
      */
     fn socket_setopt(fd: int, opt: int, val: int) -> int
 
@@ -128,7 +132,7 @@ extern socket from "stdsocket" = {
      *
      * @param fd Connected socket file descriptor.
      * @param how 0=stop reading, 1=stop writing, 2=stop both.
-     * @return 0 on success, negative errno on error.
+     * @return 0 on success, -EINVAL for another value, or a negative errno.
      */
     fn socket_shutdown(fd: int, how: int) -> int
 
@@ -136,7 +140,8 @@ extern socket from "stdsocket" = {
      * @brief Get the remote address of a connected socket.
      *
      * @param fd Connected socket file descriptor.
-     * @return (ip, port) of the remote peer, or (0, 0) on error.
+     * @return (ip, port) of the remote peer, or (0, 0) on error (no peer, closed descriptor);
+     *         a connected peer never has port 0.
      */
     fn socket_getpeername(fd: int) -> (uint, uint)
 
@@ -146,14 +151,15 @@ extern socket from "stdsocket" = {
      * @details Useful after binding to port 0 (OS-assigned port).
      *
      * @param fd Bound socket file descriptor.
-     * @return (ip, port) of the local side, or (0, 0) on error.
+     * @return (ip, port) of the local side, or (0, 0) on error; after a bind, listen or
+     *         connect the port is never 0.
      */
     fn socket_getsockname(fd: int) -> (uint, uint)
 
     /**
      * @brief Create a UDP socket (IPv4, SOCK_DGRAM).
      *
-     * @return The file descriptor, or -1 on error.
+     * @return The file descriptor, or a negative errno.
      */
     fn socket_udp() -> int
 
@@ -192,7 +198,7 @@ extern socket from "stdsocket" = {
      *
      * @details Use socket_has_unix() to check availability before calling.
      *
-     * @return The file descriptor, or -1 if Unix sockets are not available.
+     * @return The file descriptor, a negative errno, or -1 if Unix sockets are not available.
      */
     fn socket_unix() -> int
 
@@ -386,4 +392,18 @@ extern socket from "stdsocket" = {
      * @return The offset past the terminator or zero if decoding cannot complete.
      */
     fn http_chunked_decode(buf: byte[], start: uint, end: uint, mut dst: byte[], mut out: uint[]) -> uint
+
+    /**
+     * @brief Write buf[start, start + len) to a connected socket without copying the range.
+     *
+     * @details Same waiting and result as socket_write; std.net uses it to resume after a
+     * short write.
+     *
+     * @param fd Connected socket file descriptor.
+     * @param buf Buffer to write from.
+     * @param start First byte to send (a start at or past buf.length sends nothing).
+     * @param len Bytes to send (clamped to what follows start and to 2^31 - 1).
+     * @return Bytes written (may be less than len), or < 0 on error.
+     */
+    fn socket_write_from(fd: int, buf: byte[], start: uint, len: uint) -> int
 }

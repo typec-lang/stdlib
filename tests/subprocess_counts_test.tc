@@ -1,0 +1,84 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+from std._ffi.stdproc import proc
+from std.common import unwrap, unwrapOr, expectDone
+from std.subprocess.subprocess import Command, PIPE_STDIN, PIPE_STDOUT, PIPE_STDERR
+from std.sys import sys
+from std.testing.test import TestUnit, UnitSet
+
+local fn echoInput() -> Command {
+    if sys.platform() == "windows" {
+        return new Command("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command",
+            "[Console]::Out.Write([Console]::In.ReadToEnd()); [Console]::Error.Write('abcdefgh')"])
+    }
+    return new Command("/bin/sh").args(["-c", "data=$(cat); printf %s \"$data\"; printf abcdefgh >&2"])
+}
+
+fn transfers(mut t: TestUnit) {
+    let cmd = echoInput()
+    cmd.pipeFlags = PIPE_STDIN | PIPE_STDOUT | PIPE_STDERR
+    let child = unwrap(cmd.start())
+    let limits = [1u, 2u, 4294967296u, 18446744073709551615u]
+    let input = "ABCD".bytes()
+    let empty: byte[] = []
+    t.assertEq(proc.proc_write_stdin(child.handle, input, 0u), 0)
+    t.assertEq(proc.proc_write_stdin(child.handle, empty, 4294967296u), 0)
+    t.assertEq(unwrapOr(child.writeStdin(empty), 1u), 0u)
+    foreach i, count in limits {
+        t.assertEq(proc.proc_write_stdin(child.handle, input.slice(i, i + 1u), count), 1)
+    }
+    t.assertEq(proc.proc_write_stdin(child.handle, "EFG".bytes(), 4294967297u), 3)
+    t.assertEq(proc.proc_write_stdin(child.handle, "HI".bytes(), 1u), 1)
+    expectDone(child.closeStdin())
+    t.assertEq(unwrap(child.wait()).code, 0)
+    t.assertEq(proc.proc_write_stdin(child.handle, input, 4294967296u), -9)
+
+    let out = "-".bytes()
+    let err = "-".bytes()
+    t.assertEq(unwrap(child.readStdout(out, 0u)), 0u)
+    t.assertEq(unwrap(child.readStderr(err, 0u)), 0u)
+    t.assertEq(unwrapOr(child.readStdout(empty, 4294967296u), 1u), 0u)
+    t.assertEq(unwrapOr(child.readStderr(empty, 4294967296u), 1u), 0u)
+    t.assertEq(string(out), "-")
+    t.assertEq(string(err), "-")
+    let errors = "abcd".bytes()
+    foreach i, count in limits {
+        t.assertEq(unwrap(child.readStdout(out, count)), 1u)
+        t.assertEq(unwrap(child.readStderr(err, count)), 1u)
+        t.assertEq(out[0u], input[i])
+        t.assertEq(err[0u], errors[i])
+    }
+    let buf = "---".bytes()
+    t.assertEq(unwrap(child.readStdout(buf, 4294967297u)), 3u)
+    t.assertEq(string(buf), "EFG")
+    t.assertEq(unwrap(child.readStderr(buf, 4294967297u)), 3u)
+    t.assertEq(string(buf), "efg")
+    t.assertEq(unwrap(child.readStdout(buf, 3u)), 1u)
+    t.assertEq(string(buf), "Hfg")
+    t.assertEq(unwrap(child.readStderr(buf, 3u)), 1u)
+    t.assertEq(string(buf), "hfg")
+    t.assertEq(unwrap(child.readStdout(buf, 3u)), 0u)
+    t.assertEq(unwrap(child.readStderr(buf, 3u)), 0u)
+}
+
+fn unpiped(mut t: TestUnit) {
+    let cmd = if sys.platform() == "windows" => new Command("cmd.exe").args(["/d", "/c", "exit", "0"])
+              else new Command("/bin/sh").args(["-c", "exit 0"])
+    let child = unwrap(cmd.start())
+    t.assertEq(unwrap(child.wait()).code, 0)
+    let buf = "x".bytes()
+    foreach count in [0u, 4294967296u, 18446744073709551615u] {
+        t.assertEq(proc.proc_write_stdin(child.handle, buf, count), -9)
+        t.assertEq(proc.proc_read_stdout(child.handle, buf, count), -9)
+        t.assertEq(proc.proc_read_stderr(child.handle, buf, count), -9)
+    }
+}
+
+fn main() -> uint {
+    let io = new TestUnit("transfers", "Full-width pipe counts, short reads and EOF", transfers)
+    let errors = new TestUnit("unpiped", "Unpiped streams reject zero and wide requests", unpiped)
+    let suite = new UnitSet("std.subprocess.counts", "", [io, errors])
+    return suite.run()
+}

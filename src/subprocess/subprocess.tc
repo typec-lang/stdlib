@@ -164,7 +164,8 @@ type Child = class {
      * @brief Write up to `data.length` bytes to the child's stdin pipe (requires the child was
      * spawned with PIPE_STDIN).
      *
-     * @details Ok(n) = bytes written, Err(errno).
+     * @details Each call writes at most 2147483647 bytes and can return a short count.
+     * An empty input returns zero on an open pipe.
      *
      * @param data The input data.
      * @return The byte count or an error code.
@@ -180,11 +181,12 @@ type Child = class {
     /**
      * @brief Read up to `len` bytes from the child's stdout into `buf`.
      *
-     * @details Ok(n): n bytes read (0 = EOF). Err(errno) on failure.
+     * @details An empty buffer or zero count returns zero without consuming data
+     * on an open pipe. With a positive count and room in the buffer, zero means EOF.
      *
      * @param buf The byte buffer.
-     * @param len The number of bytes to process.
-     * @return The byte count, zero at end of stream, or an error code.
+     * @param len Maximum bytes, limited to buf.length and 2147483647 per call.
+     * @return The number of bytes read or an error code.
      */
     fn *readStdout(mut buf: byte[], len: uint) -> Result<uint, int> {
         let n = proc.proc_read_stdout(this.handle, buf, len)
@@ -197,11 +199,12 @@ type Child = class {
     /**
      * @brief Read up to `len` bytes from the child's stderr into `buf`.
      *
-     * @details Ok(n): n bytes read (0 = EOF). Err(errno) on failure.
+     * @details An empty buffer or zero count returns zero without consuming data
+     * on an open pipe. With a positive count and room in the buffer, zero means EOF.
      *
      * @param buf The byte buffer.
-     * @param len The number of bytes to process.
-     * @return The byte count, zero at end of stream, or an error code.
+     * @param len Maximum bytes, limited to buf.length and 2147483647 per call.
+     * @return The number of bytes read or an error code.
      */
     fn *readStderr(mut buf: byte[], len: uint) -> Result<uint, int> {
         let n = proc.proc_read_stderr(this.handle, buf, len)

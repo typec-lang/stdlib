@@ -52,11 +52,12 @@ extern proc from "stdproc" = {
     /**
      * @brief Write to the child's stdin pipe.
      *
-     * @details Requires PIPE_STDIN at spawn. Suspends if the pipe buffer is full.
+     * @details Requires PIPE_STDIN at spawn. An empty buffer or zero count writes
+     * nothing and returns zero. A positive transfer can suspend if the pipe is full.
      *
      * @param child The child process.
      * @param buf The byte buffer.
-     * @param len The number of bytes to process.
+     * @param len Maximum bytes, limited to buf.length and 2147483647 per call.
      * @return Bytes written (may be < len), or negative errno: -9 without PIPE_STDIN, -32
      *         (EPIPE) when the child closed its end.
      */
@@ -65,13 +66,13 @@ extern proc from "stdproc" = {
     /**
      * @brief Read from the child's stdout pipe.
      *
-     * @details Requires PIPE_STDOUT at spawn. Suspends until data is available. Without the
-     * pipe it returns -9 at once.
+     * @details Requires PIPE_STDOUT at spawn. A positive transfer waits for data or
+     * end of stream. Without the pipe it returns -9 at once.
      *
      * @param child The child process.
      * @param buf The byte buffer.
-     * @param len The number of bytes to process.
-     * @return Bytes read (> 0), 0 on EOF, or negative errno.
+     * @param len Maximum bytes, limited to buf.length and 2147483647 per call.
+     * @return Bytes read, zero on EOF or for an empty buffer or zero count, or negative errno.
      */
     fn proc_read_stdout(child: ChildHandle, mut buf: byte[], len: uint) -> int
 
@@ -83,8 +84,8 @@ extern proc from "stdproc" = {
      *
      * @param child The child process.
      * @param buf The byte buffer.
-     * @param len The number of bytes to process.
-     * @return Bytes read (> 0), 0 on EOF, or negative errno.
+     * @param len Maximum bytes, limited to buf.length and 2147483647 per call.
+     * @return Bytes read, zero on EOF or for an empty buffer or zero count, or negative errno.
      */
     fn proc_read_stderr(child: ChildHandle, mut buf: byte[], len: uint) -> int
 

@@ -10,8 +10,10 @@
 from std.common import Option, Result, unwrap, unwrapOpt
 from std.net.net import Endpoint, UdpSocket, bindUdp
 from std.testing.test import TestUnit, UnitSet
-from std.time import fromSecs
+from std.time import time, fromSecs, fromMillis
 from std.timer import timeout
+from std._ffi.stdsocket import socket
+from std.concurrent.primitives import ProcessStatus
 
 local type Packet = struct { len: uint, ip: uint, port: uint, data: string }
 
@@ -62,6 +64,32 @@ fn oversized(mut t: TestUnit) {
     exchange(t, 18446744073709551615u, 18446744073709551615u, 3u, "abc")
 }
 
+local fn sendAfter(fd: int, ip: uint, port: uint) -> int {
+    time.sleep(fromMillis(50u))
+    return socket.socket_sendto(fd, "abc".bytes(), 3u, ip, port)
+}
+
+fn zeroLength(mut t: TestUnit) {
+    let loopback: Endpoint = {ip: 0x7f000001u, port: 0u}
+    let src = unwrap(bindUdp(loopback))
+    let dest = unwrap(bindUdp(loopback))
+    let srcAddr = unwrapOpt(src.localAddr())
+    let to = unwrapOpt(dest.localAddr())
+    t.assertEq(unwrap(src.sendTo("abc".bytes(), 0u, to)), 0u)
+    t.assertEq(unwrap(src.sendTo("abc".bytes(), 3u, to)), 3u)
+    checkPacket(t, dest, srcAddr, 0u, 0u, "---")
+    checkPacket(t, dest, srcAddr, 0u, 0u, "---")
+    let task = spawn sendAfter(src.fd, to.ip, to.port)
+    checkPacket(t, dest, srcAddr, 0u, 0u, "---")
+    let (sent, st) = task.await()
+    if st != ProcessStatus.Ok { throw "delayed sender failed" }
+    t.assertEq(sent, 3)
+    t.assertEq(unwrap(src.sendTo("xyz".bytes(), 3u, to)), 3u)
+    checkPacket(t, dest, srcAddr, 3u, 3u, "xyz")
+    src.close()
+    dest.close()
+}
+
 local fn errorCode<T>(r: Result<T, int>) -> int = match r {
     Result.Err(code) => code,
     Result.Ok(_) => 0
@@ -95,6 +123,7 @@ fn main() -> uint {
     let normal = new TestUnit("ordinary", "Full, partial and empty datagrams keep their sender", ordinary)
     let wide = new TestUnit("oversized", "Both byte counts clamp before narrowing", oversized)
     let errors = new TestUnit("sendErrors", "Closed socket and oversized datagram keep distinct errors", sendErrors)
-    let suite = new UnitSet("std.net.udpCounts", "", [normal, wide, errors])
+    let waits = new TestUnit("zeroLength", "A zero-length receive consumes one queued datagram or waits for the next", zeroLength)
+    let suite = new UnitSet("std.net.udpCounts", "", [normal, wide, errors, waits])
     return suite.run()
 }

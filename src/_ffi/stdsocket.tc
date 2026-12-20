@@ -181,7 +181,8 @@ extern socket from "stdsocket" = {
      *
      * @details On error: bytes_received < 0 (negative errno), ip=0, port=0. A count of 0 is
      * an empty datagram, not a closed connection. A datagram longer than @p len is cut to it
-     * and the rest is lost.
+     * and the rest is lost. A receive with a length of 0 also waits for a datagram and
+     * consumes it whole.
      *
      * On io_uring (the Linux default) and the Windows completion port the call waits for a
      * datagram and then returns -4 (EINTR) with ip=0, port=0: call it again to receive the

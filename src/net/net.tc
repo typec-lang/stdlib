@@ -448,8 +448,9 @@ type UdpSocket = class {
     /**
      * @brief Receive a UDP datagram into the supplied buffer.
      *
-     * @details Suspends until a datagram arrives. Empty datagrams retain the sender's
-     * address. Any bytes beyond the receive limit are discarded.
+     * @details Suspends until a datagram arrives, also when the receive limit is 0: that
+     * call consumes one whole datagram and reports its sender. Empty datagrams retain the
+     * sender's address. Any bytes beyond the receive limit are discarded.
      *
      * @param buf The byte buffer.
      * @param len The most bytes to receive (clamped to buf.length and to 2^31 - 1).

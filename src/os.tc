@@ -84,6 +84,19 @@ namespace os {
 namespace env {
 
     /**
+     * @brief Check whether an environment variable is present.
+     *
+     * @details Both `"0"` and an empty string count as present. If you also
+     * need the value, use @ref get directly to avoid a race between lookups.
+     *
+     * @param name The name to look up.
+     * @return `true` if the variable exists at the time of the lookup.
+     */
+    fn has(name: string) -> bool {
+        return envFFI.env_has(name) != 0
+    }
+
+    /**
      * @brief Get an environment variable's value, or None if it is not set.
      *
      * @details A present empty value is returned as `Some("")`.

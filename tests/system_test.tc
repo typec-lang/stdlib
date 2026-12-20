@@ -37,13 +37,20 @@ fn host(mut t: TestUnit) {
 fn environment(mut t: TestUnit) {
     let name = "TYPEC_TEST_VAR_" + sys.pid()
     expectDone(env.unset(name))
+    t.assertFalse(env.has(name))
     t.assertTrue(isNone(env.get(name)))
     t.assertEq(env.getOr(name, "absent"), "absent")
+    expectDone(env.set(name, "0"))
+    t.assertTrue(env.has(name))
+    t.assertEq(unwrapOpt(env.get(name)), "0")
+    t.assertEq(env.getOr(name, "absent"), "0")
     expectDone(env.set(name, ""))
     if sys.platform() == "windows" {
+        t.assertFalse(env.has(name))
         t.assertTrue(isNone(env.get(name)))
         t.assertEq(env.getOr(name, "absent"), "absent")
     } else {
+        t.assertTrue(env.has(name))
         t.assertEq(unwrapOpt(env.get(name)), "")
         t.assertEq(env.getOr(name, "absent"), "")
     }
@@ -52,6 +59,7 @@ fn environment(mut t: TestUnit) {
     t.assertEq(env.getOr(name, ""), "a=b")
     let snapshot = env.all()
     expectDone(env.unset(name))
+    t.assertFalse(env.has(name))
     let found = false
     foreach entry in snapshot {
         if entry.key == name {

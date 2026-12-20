@@ -8,7 +8,7 @@
  */
 from std.testing.test import TestUnit, UnitSet
 from std.supervisor import Supervisor, ChildSpec, RestartStrategy, RestartPolicy, superviseLoop, superviseAll
-from std.common import unwrapOpt
+from std.common import unwrapOpt, unwrapOptOr
 from std.concurrent.primitives import ProcessStatus, ChannelStatus, exitOf
 from std.timer import timeout
 from std.time import time, fromMillis, fromSecs
@@ -295,6 +295,135 @@ fn overlappingExits(mut t: TestUnit) {
     restartOrder(t, RestartStrategy.OneForAll, [2u], "ABCD", "")
 }
 
+fn guardedWorker(ready: channel<int>, release: channel<int>, late: channel<uint>) {
+    ready.send(1)
+    let (_, st) = release.recv()
+    if st == ChannelStatus.Ok { late.send(1u) }
+}
+
+fn watchedWorker(*ready: channel<int>, *release: channel<int>, *late: channel<uint>,
+                 stopped: channel<uint>) -> process<void> {
+    let p = spawn guardedWorker(ready, release, late)
+    let _ = p.notify(stopped)
+    return p
+}
+
+type FactoryEvent = struct { name: string, pid: uint }
+
+fn factoryCase(mut t: TestUnit, strategy: RestartStrategy, failOn: uint,
+               expectedOrder: string, expectedStops: uint) {
+    let ready = channel<int>(2u)
+    let release = channel<int>(2u)
+    let late = channel<uint>(2u)
+    let stopped = channel<uint>(2u)
+    let tries = channel<uint>(1u)
+    let events = channel<FactoryEvent>(8u)
+    let replacing = channel<int>(1u)
+    let resume = channel<int>(1u)
+    let a: ChildSpec = {name: "A", policy: RestartPolicy.Permanent, start: fn() -> process<void> {
+        events.send({name: "A", pid: process.pid()})
+        return watchedWorker(ready, release, late, stopped)
+    }}
+    let b: ChildSpec = {name: "B", policy: RestartPolicy.Transient, start: fn() -> process<void> {
+        events.send({name: "B", pid: process.pid()})
+        let run = attempt(tries) + 1u
+        if run == 1u || strategy == RestartStrategy.OneForAll { let (_, _) = ready.recv() }
+        if run == failOn { throw "B start failed" }
+        if run == 1u { return spawn crashAlways() }
+        let replacement = watchedWorker(ready, release, late, stopped)
+        let (_, _) = ready.recv()
+        replacing.send(1)
+        let (_, _) = resume.recv()
+        return replacement
+    }}
+    let sup = new Supervisor(strategy, 3u, 60u)
+    sup.addChild(a)
+    sup.addChild(b)
+    let loop = sup.start()
+    if failOn == 0u {
+        let pending = timeout(fromSecs(3u), fn() -> int { let (_, _) = replacing.recv() return 1 })
+        t.assertFalse(isNone(pending))
+        sup.shutdown()
+        let (_, st) = loop.tryAwait()
+        t.assertTrue(st == ProcessStatus.Running)
+        resume.send(1)
+    }
+    if !ends(loop) {
+        ready.close()
+        release.close()
+        resume.close()
+        loop.kill(1u)
+        t.fail("supervisor did not finish")
+        return
+    }
+    let (_, status) = loop.tryAwait()
+    if failOn == 0u {
+        t.assertTrue(status == ProcessStatus.Ok)
+    } else {
+        t.assertTrue(status == ProcessStatus.Crashed)
+        let (code, message) = loop.getError()
+        t.assertEq(code, 255u)
+        t.assertTrue(message == "B start failed")
+    }
+    let order = ""
+    let seen = [loop.pid()]
+    while true {
+        let (event, st) = events.tryRecv()
+        if st != ChannelStatus.Ok { break }
+        order = order + event.name
+        t.assertFalse(seen.contains(event.pid))
+        seen.push(event.pid)
+    }
+    t.assertEq(order, expectedOrder)
+
+    // A surviving worker reports itself and exits normally when released.
+    foreach _ in 0u, expectedStops { release.send(1) }
+    release.close()
+    let ended = timeout(fromSecs(3u), fn() -> uint {
+        let killed = 0u
+        foreach _ in 0u, expectedStops {
+            let (v, s) = stopped.recv()
+            if s == ChannelStatus.Ok {
+                let e = exitOf(v)
+                if e.crashed && e.code == 1u { killed += 1u }
+            }
+        }
+        return killed
+    })
+    t.assertEq(unwrapOptOr(ended, 0u), expectedStops)
+    t.assertEq(countOf(late), 0u)
+}
+
+fn factoryError(mut t: TestUnit, *start: fn() -> process<void>, expected: string) {
+    let failed: ChildSpec = {name: "B", policy: RestartPolicy.Temporary, start: start}
+    let ctrl = channel<uint>(1u)
+    let loop = spawn superviseLoop([failed], RestartStrategy.OneForOne, 0u, 60u, ctrl)
+    if !ends(loop) {
+        loop.kill(1u)
+        t.fail("supervisor did not report the failed launch")
+        return
+    }
+    let (code, message) = loop.getError()
+    t.assertEq(code, 255u)
+    t.assertTrue(message == expected)
+}
+
+fn factories(mut t: TestUnit) {
+    factoryCase(t, RestartStrategy.OneForOne, 0u, "ABB", 2u)
+    factoryCase(t, RestartStrategy.OneForOne, 1u, "AB", 1u)
+    factoryCase(t, RestartStrategy.OneForOne, 2u, "ABB", 1u)
+    factoryCase(t, RestartStrategy.RestForOne, 2u, "ABB", 1u)
+    factoryCase(t, RestartStrategy.OneForAll, 2u, "ABAB", 2u)
+
+    factoryError(t, fn() -> process<void> { throw "" }, "")
+    factoryError(t, fn() -> process<void> { os.exit(23u) }, "failed to start B (code 23)")
+    factoryError(t, fn() -> process<void> {
+        let empty: int[] = []
+        let _ = empty.pop()
+        return spawn finish()
+    }, "failed to start B (code 16) pop from an empty array")
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("shutdown", "Shutdown requests are idempotent", shutdown)
     let unit1 = new TestUnit("budget", "Stop after exhausting the restart budget", budget)
@@ -306,5 +435,6 @@ fn main() -> uint {
     let suite = new UnitSet("std.supervisor", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6])
     suite.addUnit(new TestUnit("overlappingExits", "Restart order and live siblings during overlapping exits", overlappingExits))
     suite.addUnit(new TestUnit("restartWindows", "Wide restart windows retain both failures", restartWindows))
+    suite.addUnit(new TestUnit("factories", "Factory failures clean up siblings and replacements", factories))
     return suite.run()
 }

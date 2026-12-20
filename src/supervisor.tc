@@ -11,7 +11,7 @@
 
 from std.time import time, NANOS_PER_SEC
 from std.common import Option
-from std.concurrent.primitives import ChannelStatus, Exit, exitOf
+from std.concurrent.primitives import ChannelStatus, ProcessStatus, Exit, exitOf
 
 /**
  * @brief Which children to restart after a failure.
@@ -65,6 +65,10 @@ type ChildSpec = struct {
 
     /**
      * @brief The function that spawns a new instance.
+     *
+     * @details Each call runs in its own process. Messages sent before a failure
+     * remain visible. Complete any setup that can fail before spawning the worker.
+     * The supervisor owns only the handle returned here.
      */
     start: fn() -> process<void>,
 
@@ -90,25 +94,11 @@ local type ChildState = class {
     }
 }
 
-local fn startChild(spec: ChildSpec, exitChan: channel<uint>) -> process<void> {
-    let const startThunk: fn() -> process<void> = spec.start
-    let h: process<void> = startThunk()
-    let _: uint = h.notify(exitChan)
-    return h
-}
-
 local fn slotForPid(state: ChildState, pid: uint) -> Option<uint> {
     foreach i in 0u, state.pids.length {
         if state.pids[i] == pid && state.alive[i] {
             return Option.Some(i)
         }
-    }
-    return Option.None()
-}
-
-local fn indexIn(values: uint[], v: uint) -> Option<uint> {
-    foreach i in 0u, values.length {
-        if values[i] == v { return Option.Some(i) }
     }
     return Option.None()
 }
@@ -140,38 +130,46 @@ local fn withinRestartBudget(mut state: ChildState, maxRestarts: uint, withinSec
     return true
 }
 
-local fn respawnSlot(mut state: ChildState, i: uint, exitChan: channel<uint>) -> void {
-    let h: process<void> = startChild(state.specs[i], exitChan)
-    state.handles[i] = h
-    state.pids[i] = h.pid()
-    state.alive[i] = true
+local fn childEnded(mut state: ChildState, slot: uint) -> void {
+    // Exit notifications can arrive before the corresponding handles are complete.
+    let (_, _) = state.handles[slot].await()
+    state.alive[slot] = false
 }
 
-local fn stopAll(mut state: ChildState, exitChan: channel<uint>) -> void {
-    let pending: uint[] = []
+local fn stopAll(mut state: ChildState) -> void {
     let k: uint = state.handles.length
     while k > 0u {
         k = k - 1u
         if state.alive[k] {
             state.handles[k].kill(1u)
-            pending.push(state.pids[k])
         }
     }
-    while pending.length > 0u {
-        let (v, st) = exitChan.recv()
-        if st != ChannelStatus.Ok { break }
-        match indexIn(pending, exitOf(v).pid) {
-            Option.Some(at) { let _ = pending.remove(at) }
-            Option.None() { }
-        }
+    foreach slot in 0u, state.handles.length {
+        if state.alive[slot] { childEnded(state, slot) }
     }
-    foreach i in 0u, state.alive.length { state.alive[i] = false }
 }
 
-local fn childEnded(mut state: ChildState, slot: uint) -> void {
-    // Exit notifications can arrive before the corresponding handles are complete.
-    let (_, _) = state.handles[slot].await()
-    state.alive[slot] = false
+local fn startSlot(mut *state: ChildState, i: uint, exitChan: channel<uint>) -> void {
+    let const startThunk: fn() -> process<void> = state.specs[i].start
+    let factory = spawn startThunk()
+    let (h, status) = factory.await()
+    if status != ProcessStatus.Ok {
+        stopAll(state)
+        let (code, message) = factory.getError()
+        if code == 255u && message != null { throw message }
+        let reason = "failed to start " + state.specs[i].name + " (code " + code + ")"
+        throw if message == null => reason else reason + " " + message
+    }
+    let _ = h.notify(exitChan)
+    if i == state.handles.length {
+        state.handles.push(h)
+        state.pids.push(h.pid())
+        state.alive.push(true)
+    } else {
+        state.handles[i] = h
+        state.pids[i] = h.pid()
+        state.alive[i] = true
+    }
 }
 
 local fn stopRange(state: ChildState, first: uint, limit: uint) -> uint {
@@ -191,7 +189,7 @@ local fn nextRestartExit(exitChan: channel<uint>, pending: uint) -> (uint, Chann
 }
 
 local fn restartSet(
-    mut state: ChildState,
+    mut *state: ChildState,
     strategy: RestartStrategy,
     failed: uint,
     maxRestarts: uint,
@@ -222,7 +220,7 @@ local fn restartSet(
     }
     foreach slot in first, limit {
         if state.specs[slot].policy != RestartPolicy.Temporary {
-            respawnSlot(state, slot, exitChan)
+            startSlot(state, slot, exitChan)
         }
     }
     return true
@@ -231,8 +229,13 @@ local fn restartSet(
 /**
  * @brief Monitor exits and apply the restart strategy until shutdown.
  *
- * @details Starts each child in declaration order. An exit that calls for a restart
- * counts against the budget. With RestForOne, if an earlier child also needs a restart
+ * @details Starts each child in declaration order, awaiting each factory before the next.
+ * If a factory fails during startup or restart, the supervisor stops and awaits all
+ * children it owns, including any replacements, then rethrows the original message.
+ * For other failures it throws the child's name, exit code and any diagnostic.
+ *
+ * A child returned by its factory follows its restart policy. Each exit requiring a
+ * restart counts against the budget. With RestForOne, if an earlier child also needs a restart
  * while siblings are stopping, the restart includes that child and all children after it.
  * The loop waits for every affected child to stop, then starts each replacement once
  * in declaration order. Temporary children stop without restarting. On shutdown or
@@ -245,9 +248,10 @@ local fn restartSet(
  * @param withinSecs Inclusive window in seconds. A window longer than the elapsed
  *        time covers all previous restarts.
  * @param ctrlChan The supervisor control channel.
+ * @throws If a start callback fails, after all workers it owns have stopped.
  */
 fn superviseLoop(
-    specs: ChildSpec[],
+    *specs: ChildSpec[],
     strategy: RestartStrategy,
     maxRestarts: uint,
     withinSecs: uint,
@@ -256,12 +260,7 @@ fn superviseLoop(
     let state: ChildState = new ChildState(specs)
     let count: uint = specs.length
     let exitChan = channel<uint>(if count == 0u => 1u else count)
-    foreach i in 0u, count {
-        let h: process<void> = startChild(specs[i], exitChan)
-        state.handles.push(h)
-        state.pids.push(h.pid())
-        state.alive.push(true)
-    }
+    foreach i in 0u, count { startSlot(state, i, exitChan) }
     let running: bool = true
     while running {
         select {
@@ -274,7 +273,7 @@ fn superviseLoop(
                             let ok = withinRestartBudget(state, maxRestarts, withinSecs) &&
                                      restartSet(state, strategy, i, maxRestarts, withinSecs, exitChan)
                             if !ok {
-                                stopAll(state, exitChan)
+                                stopAll(state)
                                 running = false
                             }
                         }
@@ -283,7 +282,7 @@ fn superviseLoop(
                 }
             }
             c << ctrlChan {
-                stopAll(state, exitChan)
+                stopAll(state)
                 running = false
             }
         }
@@ -354,7 +353,8 @@ type Supervisor = class {
      * @details A supervisor starts once: a later call returns the same process, so the
      * control channel and the children stay with the first loop.
      *
-     * @return The process running the supervisor.
+     * @return The process running the supervisor. If a factory fails, awaiting this
+     * process gives Crashed after cleanup. Use getError() for the message.
      */
     mut fn *start() -> process<void> {
         match this.loopProc {
@@ -376,6 +376,9 @@ type Supervisor = class {
 
     /**
      * @brief Request shutdown of the supervisor and its children. Repeated requests do not block.
+     *
+     * @details This call returns immediately. The loop handles shutdown after any
+     * ongoing startup or restart sequence. Each factory must return or fail.
      */
     mut fn shutdown() -> void {
         match this.ctrl {

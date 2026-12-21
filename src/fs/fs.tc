@@ -27,7 +27,8 @@ type Reader = interface {
     mut fn read(mut buf: byte[], len: uint) -> Result<uint, int>
 
     /**
-     * @brief Release the input resource.
+     * @brief Release the input resource without reporting cleanup errors.
+     * @see File.closeChecked
      */
     mut fn close() -> void
 }
@@ -51,7 +52,8 @@ type Writer = interface {
     mut fn flush() -> void
 
     /**
-     * @brief Release the output resource.
+     * @brief Release the output resource without reporting cleanup errors.
+     * @see File.closeChecked
      */
     mut fn close() -> void
 }
@@ -285,19 +287,38 @@ type File = class Reader, Writer {
         file.file_fsync(this.fd)
     }
 
+    local mut fn closeOnce() -> int {
+        if this.closed { return 0 }
+        this.finalOffset = this.tell()
+        let fd = this.fd
+        this.fd = -1
+        this.closed = true
+        return file.file_close(fd)
+    }
+
     /**
-     * @brief Close the owned descriptor once. Repeated calls have no effect.
+     * @brief Close the owned descriptor once and report a native close error.
      *
-     * @details Closing through Reader or Writer closes this same handle.
-     * The void close contract does not report native close errors.
+     * @details The first call consumes the handle even on failure. Later calls
+     * return Done without touching the old descriptor. Keep any earlier read
+     * or write error when reporting the cause of a failed transfer.
+     *
+     * @return Done on success or if already closed, or Failed with the close error.
+     * @see close
+     */
+    mut fn closeChecked() -> Status<int> {
+        let code = this.closeOnce()
+        return if code < 0 => Status.Failed(code) else Status.Done()
+    }
+
+    /**
+     * @brief Release the descriptor once, ignoring native close errors.
+     *
+     * @details Closing through Reader or Writer consumes this same handle.
+     * Use @ref closeChecked first when the result matters.
      */
     mut fn close() -> void {
-        if !this.closed {
-            this.finalOffset = this.tell()
-            file.file_close(this.fd)
-            this.fd = -1
-            this.closed = true
-        }
+        this.closeOnce()
     }
 }
 

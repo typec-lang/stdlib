@@ -8,25 +8,12 @@
  */
 
 /**
- * @brief Low-level random ID generation API (nanoid-backed).
+ * @brief Native operations behind the NanoID helpers in `std.random`.
  *
- * @details FFI floor for the nanoid functions in `std.random`.
- * User code never imports this — it goes through the `std.random` wrappers.
- *
- * All generators are CRYPTOGRAPHICALLY SECURE:
- *   arc4random_buf (macOS/BSD) -> getrandom/dev/urandom (Linux)
- *   -> BCryptGenRandom (Windows).
- * Generation can fail if the platform random source is unavailable.
- *
- * The fast non-cryptographic generators (rand()-based) are NOT exposed —
- * use `rngNewSeeded` from `std.random` for deterministic generation.
- *
- * Default alphabet (64 symbols, URL-safe):
- *   - _ 0-9 a-z A-Z
- *
- * Each symbol comes from one random byte, with bytes beyond the largest multiple of the
- * alphabet size discarded, so every symbol is equally likely. A rejected size or alphabet
- * returns `null`; the std.random wrappers turn `null` into an empty string.
+ * @details These functions return null for invalid input, allocation failure or
+ * an unavailable platform generator. The public helpers return a `Result` and
+ * distinguish invalid sizes and alphabets from generation failures. No operation
+ * substitutes a seeded source.
  */
 extern rng from "stdrandom" = {
 
@@ -35,7 +22,7 @@ extern rng from "stdrandom" = {
      *
      * @details Uses the default alphabet. 21 chars = ~126 bits of randomness.
      *
-     * @return Null only on platform RNG failure (treat as fatal).
+     * @return The identifier or `null` if generation or allocation fails.
      */
     fn nanoid_simple() -> string?
 

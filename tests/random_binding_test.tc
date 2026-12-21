@@ -9,7 +9,8 @@
 from std.testing.test import TestUnit, UnitSet
 from std._ffi.stdrandom import rng
 from std._ffi.string import __str
-from std.random import nanoid, nanoidSize, nanoidCustom
+from std.random import nanoid, nanoidSize, nanoidCustom, RandomError
+from std.common import Result, unwrap
 
 let const DEFAULT = "-_0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
@@ -41,6 +42,17 @@ fn generators(mut t: TestUnit) {
     let big = rng.nanoid_custom(widest, 300u) ?? ""
     t.assertEq(big.length(), 300u)
     t.assertTrue(within(big, widest))
+    let publicId = unwrap(nanoidCustom(widest, 128u))
+    t.assertEq(publicId.length(), 128u)
+    t.assertTrue(within(publicId, widest))
+    expectError(t, nanoidCustom(widest + "!", 1u), RandomError.InvalidAlphabet)
+}
+
+fn expectError(mut t: TestUnit, r: Result<string, RandomError>, expected: RandomError) {
+    match r {
+        Result.Err(e) { t.assertTrue(e == expected) }
+        Result.Ok(_) { t.assertTrue(false) }
+    }
 }
 
 fn rejected(mut t: TestUnit) {
@@ -53,27 +65,30 @@ fn rejected(mut t: TestUnit) {
     t.assertNull(rng.nanoid_custom("aba", 4u))
     t.assertNull(rng.nanoid_custom("aé", 4u))
     t.assertNull(rng.nanoid_custom("a\u{0}b", 4u))
-    t.assertEq(nanoidSize(0u), "")
-    t.assertEq(nanoidSize(4294967297u), "")
-    t.assertEq(nanoidCustom("aa", 5u), "")
-    t.assertEq(nanoidCustom("é", 5u), "")
-    t.assertEq(nanoidCustom("", 5u), "")
+    foreach size in [0u, 2147483648u, 4294967297u, 18446744073709551615u] {
+        expectError(t, nanoidSize(size), RandomError.InvalidSize)
+        expectError(t, nanoidCustom("ab", size), RandomError.InvalidSize)
+        expectError(t, nanoidCustom("", size), RandomError.InvalidSize)
+    }
+    foreach alphabet in ["", "aa", "aé", "a\u{0}b", "??", "@@", "\u{7f}\u{7f}"] {
+        expectError(t, nanoidCustom(alphabet, 5u), RandomError.InvalidAlphabet)
+    }
 }
 
 fn publicCalls(mut t: TestUnit) {
-    let id = nanoid()
+    let id = unwrap(nanoid())
     t.assertEq(id.length(), 21u)
     t.assertTrue(within(id, DEFAULT))
-    t.assertEq(nanoidSize(9u).length(), 9u)
-    t.assertEq(nanoidCustom("z", 3u), "zzz")
-    let hexId = nanoidCustom("0123456789abcdef", 32u)
+    t.assertEq(unwrap(nanoidSize(9u)).length(), 9u)
+    t.assertEq(unwrap(nanoidCustom("z", 3u)), "zzz")
+    let hexId = unwrap(nanoidCustom("0123456789abcdef", 32u))
     t.assertEq(hexId.length(), 32u)
     t.assertTrue(within(hexId, "0123456789abcdef"))
 }
 
 fn main() -> uint {
     let unit0 = new TestUnit("generators", "Lengths and membership for all three generators", generators)
-    let unit1 = new TestUnit("rejected", "Rejected sizes and alphabets give null and empty strings", rejected)
+    let unit1 = new TestUnit("rejected", "Invalid inputs give native null and distinct public errors", rejected)
     let unit2 = new TestUnit("publicCalls", "std.random NanoID wrappers", publicCalls)
     let suite = new UnitSet("std._ffi.stdrandom", "", [unit0, unit1, unit2])
     return suite.run()

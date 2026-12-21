@@ -4,10 +4,13 @@
 
 /**
  * @file random.tc
- * @brief Pseudorandom sequences, sampling, UUIDs and NanoIDs.
+ * @brief Pseudorandom sequences, sampling, random bytes, UUIDs and NanoIDs.
+ *
+ * @details Random bytes and identifiers return a `Result` with @ref RandomError.
+ * They never fall back to a seeded generator. The name-based @ref uuid5 is deterministic.
  */
 
-from std.common import Option
+from std.common import Option, Result
 from std._ffi.stdsys import sys
 from std._ffi.stdcrypto import crypto
 from std._ffi.stdrandom import rng as _nanoid
@@ -47,8 +50,8 @@ local fn makeRng(seed: uint) -> Random {
 /**
  * @brief Create a pseudorandom generator with an automatic seed.
  *
- * @details A xorshift64 generator seeded from the monotonic clock and the process id. Not
- * cryptographic: use uuid4, nanoid or std._ffi.stdcrypto for secrets.
+ * @details Uses the monotonic clock and process ID to seed xorshift64. For bytes
+ * from the operating system, use @ref randomBytes.
  *
  * @return A Random to pass straight to the sampling helpers.
  *
@@ -155,13 +158,45 @@ fn choice<T>(mut rng: Random, *arr: T[]) -> Option<T> {
     return Option.Some(arr[nextRange(rng, 0u, n)])
 }
 
-local fn randomBlock(what: string) -> byte[] {
-    let b = crypto.crypto_random_bytes(16u)
-    if b == null { throw what + ": the platform random generator failed" }
-    return b
+/**
+ * @brief Why a request for random bytes or an identifier failed.
+ */
+type RandomError = enum {
+    /**
+     * @brief The requested length is outside the operation's range.
+     */
+    InvalidSize,
+
+    /**
+     * @brief A custom NanoID alphabet is empty or contains NUL, non-ASCII or repeated symbols.
+     */
+    InvalidAlphabet,
+
+    /**
+     * @brief The platform generator or its buffer allocation failed.
+     */
+    GenerationFailed
 }
 
-local fn formatUUID(b: byte[]) -> string {
+let local const MAX_SIZE: uint = 2147483647u
+
+/**
+ * @brief Request bytes from the operating system's random generator.
+ *
+ * @param size Number of bytes, from 0 to 2147483647.
+ * @return Exactly @p size bytes, including an empty array for zero. Errors are
+ *         `InvalidSize` and `GenerationFailed`.
+ */
+fn randomBytes(size: uint) -> Result<byte[], RandomError> {
+    if size > MAX_SIZE { return Result.Err(RandomError.InvalidSize) }
+    let bytes = crypto.crypto_random_bytes(size)
+    if bytes == null { return Result.Err(RandomError.GenerationFailed) }
+    return Result.Ok(bytes)
+}
+
+local fn formatUUID(mut b: byte[], version: uint) -> string {
+    b[6u] = (((b[6u] as uint) & 0x0Fu) | (version << 4u)) as byte
+    b[8u] = (((b[8u] as uint) & 0x3Fu) | 0x80u) as byte
     let h = hex.encode(b)
     return h.substring(0u, 8u) + "-" +
          h.substring(8u, 12u) + "-" +
@@ -175,16 +210,12 @@ local fn formatUUID(b: byte[]) -> string {
  *
  * @details 122 bits from the platform's cryptographic generator, lowercase hex.
  *
- * @return The UUID in hyphenated notation.
- * @throws "uuid4: the platform random generator failed" when no random bytes are available.
+ * @return The hyphenated UUID or `RandomError.GenerationFailed`.
  */
-fn uuid4() -> string {
-    let b = randomBlock("uuid4")
-    // version 4: high nibble of byte 6 = 0100
-    b[6u] = (((b[6u] as uint) & 0x0Fu) | 0x40u) as byte
-    // variant 10xx: high two bits of byte 8
-    b[8u] = (((b[8u] as uint) & 0x3Fu) | 0x80u) as byte
-    return formatUUID(b)
+fn uuid4() -> Result<string, RandomError> {
+    let b = crypto.crypto_random_bytes(16u)
+    if b == null { return Result.Err(RandomError.GenerationFailed) }
+    return Result.Ok(formatUUID(b, 4u))
 }
 
 /**
@@ -202,11 +233,7 @@ fn uuid5(ns: byte[], name: string) -> string {
     if ns.length != 16u { throw "uuid5: the namespace must be 16 bytes" }
     let hash = crypto.crypto_sha1(ns.concat(name.bytes()))
     let b = hash.slice(0u, 16u)
-    // version 5: high nibble of byte 6 = 0101
-    b[6u] = (((b[6u] as uint) & 0x0Fu) | 0x50u) as byte
-    // variant 10xx
-    b[8u] = (((b[8u] as uint) & 0x3Fu) | 0x80u) as byte
-    return formatUUID(b)
+    return formatUUID(b, 5u)
 }
 
 /**
@@ -217,13 +244,12 @@ fn uuid5(ns: byte[], name: string) -> string {
  * within one millisecond their order is random, and a wall clock set backwards is not
  * corrected.
  *
- * @return The UUID in hyphenated notation.
- * @throws "uuid7: the platform random generator failed" when no random bytes are available.
+ * @return The hyphenated UUID or `RandomError.GenerationFailed`.
  */
-fn uuid7() -> string {
-    let b = randomBlock("uuid7")
+fn uuid7() -> Result<string, RandomError> {
+    let b = crypto.crypto_random_bytes(16u)
+    if b == null { return Result.Err(RandomError.GenerationFailed) }
 
-    // Wall-clock in milliseconds
     let nanos = sys.sys_wallclock_nanos()
     let ms = nanos / 1000000u
 
@@ -235,12 +261,8 @@ fn uuid7() -> string {
     b[4u] = ((ms >> 8u)  & 0xFFu) as byte
     b[5u] = (ms          & 0xFFu) as byte
 
-    // version 7: high nibble of byte 6 = 0111
-    b[6u] = (((b[6u] as uint) & 0x0Fu) | 0x70u) as byte
-    // variant 10xx
-    b[8u] = (((b[8u] as uint) & 0x3Fu) | 0x80u) as byte
 
-    return formatUUID(b)
+    return Result.Ok(formatUUID(b, 7u))
 }
 
 /**
@@ -267,44 +289,60 @@ let const UUID_NAMESPACE_OID: byte[] = [
     0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8
 ]
 
-/**
- * @brief Generate a URL-safe NanoID.
- *
- * @details 21 symbols from the 64-symbol alphabet `-_0-9a-zA-Z`, from the platform's
- * cryptographic generator (about 126 bits).
- *
- * @return The identifier, or an empty string when the generator fails.
- */
-fn nanoid() -> string {
-    let id = _nanoid.nanoid_simple()
-    return if id != null => id else ""
+local fn nanoResult(id: string?) -> Result<string, RandomError> {
+    if id == null { return Result.Err(RandomError.GenerationFailed) }
+    return Result.Ok(id)
 }
+
+/**
+ * @brief Generate a 21-symbol NanoID using the URL-safe alphabet `-_0-9a-zA-Z`.
+ *
+ * @return The identifier or `RandomError.GenerationFailed`.
+ */
+fn nanoid() -> Result<string, RandomError> = nanoResult(_nanoid.nanoid_simple())
 
 /**
  * @brief Generate a URL-safe NanoID of the requested length.
  *
- * @param size The requested identifier length, from 1 to 2147483647.
- * @return The identifier, or an empty string for a size outside that range or a failed
- *         generator.
+ * @param size Number of symbols, from 1 to 2147483647.
+ * @return The identifier on success. Errors are `InvalidSize` and `GenerationFailed`.
  */
-fn nanoidSize(size: uint) -> string {
-    let id = _nanoid.nanoid_generate(size)
-    return if id != null => id else ""
+fn nanoidSize(size: uint) -> Result<string, RandomError> {
+    if size == 0u || size > MAX_SIZE { return Result.Err(RandomError.InvalidSize) }
+    return nanoResult(_nanoid.nanoid_generate(size))
+}
+
+local fn validAlphabet(alphabet: string) -> bool {
+    let n = alphabet.bytesLength()
+    if n == 0u || n > 127u { return false }
+    let low = 0u
+    let high = 0u
+    foreach i: uint in 0u, n {
+        let c = alphabet.byteAt(i)
+        if c == 0u || c > 127u { return false }
+        let bit = 1u << (c & 63u)
+        if c < 64u {
+            if (low & bit) != 0u { return false }
+            low = low | bit
+        } else {
+            if (high & bit) != 0u { return false }
+            high = high | bit
+        }
+    }
+    return true
 }
 
 /**
- * @brief Generate a NanoID with a custom alphabet.
+ * @brief Generate a NanoID from distinct ASCII symbols.
  *
- * @details Every symbol is equally likely, which is why the alphabet must hold 1 to 127
- * distinct ASCII characters other than U+0000: a repeated symbol would be drawn more
- * often, and a multi-byte character would be split.
- *
- * @param alphabet The characters available for the identifier.
- * @param size The requested identifier length, from 1 to 2147483647.
- * @return The identifier, or an empty string for a rejected alphabet or size or a failed
- *         generator.
+ * @param alphabet From 1 to 127 distinct ASCII characters, excluding U+0000.
+ * @param size Number of symbols, from 1 to 2147483647.
+ * @return The identifier on success. Errors are `InvalidSize`, `InvalidAlphabet` and `GenerationFailed`.
+ *         Invalid size takes precedence over an invalid alphabet.
  */
-fn nanoidCustom(alphabet: string, size: uint) -> string {
+fn nanoidCustom(alphabet: string, size: uint) -> Result<string, RandomError> {
+    if size == 0u || size > MAX_SIZE { return Result.Err(RandomError.InvalidSize) }
     let id = _nanoid.nanoid_custom(alphabet, size)
-    return if id != null => id else ""
+    if id == null && !validAlphabet(alphabet) { return Result.Err(RandomError.InvalidAlphabet) }
+    return nanoResult(id)
 }

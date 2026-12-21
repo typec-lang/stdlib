@@ -50,6 +50,7 @@ extern crypto from "stdcrypto" = {
      * @param n The number of bytes; 0 gives an empty array.
      * @return `n` random bytes, or `null` when the array cannot be allocated or the
      *         platform generator fails.
+     * @see randomBytes
      */
     fn crypto_random_bytes(n: uint) -> byte[]?
 

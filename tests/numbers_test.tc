@@ -8,8 +8,8 @@
  */
 from std.testing.test import TestUnit, UnitSet
 from std.math import PI, E, TAU, inf, nan, isNaN, isInf, isFinite, absI, absF, minI, minF, maxI, maxF, clampI, clampF, floor, ceil, round, trunc, sqrt, pow, exp, log, log2, log10, sin, cos, tan, atan2, hypot
-from std.random import rngNew, rngNewSeeded, nextRange, nextFloat, nextBool, shuffle, choice, uuid4, uuid5, uuid7, nanoid, nanoidSize, nanoidCustom, UUID_NAMESPACE_DNS, UUID_NAMESPACE_OID, UUID_NAMESPACE_URL
-from std.common import unwrapOpt, isNone
+from std.random import rngNew, rngNewSeeded, nextRange, nextFloat, nextBool, shuffle, choice, randomBytes, RandomError, uuid4, uuid5, uuid7, nanoid, nanoidSize, nanoidCustom, UUID_NAMESPACE_DNS, UUID_NAMESPACE_OID, UUID_NAMESPACE_URL
+from std.common import unwrapOpt, unwrap, isNone, Result
 from std.time import time, fromMillis
 from std.sort import sort
 from std._ffi.stdmath import MathAPI
@@ -70,19 +70,35 @@ fn draws(mut t: TestUnit) {
     t.assertEq(items[2u], 3)
 }
 
+fn osBytes(mut t: TestUnit) {
+    let source = rngNewSeeded(42u)
+    t.assertEq(source(), 45454805674u)
+    foreach n in [0u, 1u, 16u, 257u, 4096u] {
+        let data = unwrap(randomBytes(n))
+        t.assertEq(data.length, n)
+    }
+    foreach size in [2147483648u, 18446744073709551615u] {
+        match randomBytes(size) {
+            Result.Err(e) { t.assertTrue(e == RandomError.InvalidSize) }
+            Result.Ok(_) { t.assertTrue(false) }
+        }
+    }
+    t.assertEq(source(), 11532217803599905471u)
+}
+
 fn ids(mut t: TestUnit) {
     t.assertEq(UUID_NAMESPACE_URL.length, 16u)
     t.assertEq(UUID_NAMESPACE_OID.length, 16u)
     t.assertEq(uuid5(UUID_NAMESPACE_DNS, "www.example.com"), "2ed6657d-e927-568b-95e1-2665a8aea6a2")
-    let v4 = uuid4()
-    let v7 = uuid7()
+    let v4 = unwrap(uuid4())
+    let v7 = unwrap(uuid7())
     t.assertEq(v4.length(), 36u)
     t.assertEq(v4.substring(14u, 15u), "4")
     t.assertEq(v7.length(), 36u)
     t.assertEq(v7.substring(14u, 15u), "7")
-    t.assertEq(nanoid().length(), 21u)
-    t.assertEq(nanoidSize(9u).length(), 9u)
-    t.assertEq(nanoidCustom("x", 4u), "xxxx")
+    t.assertEq(unwrap(nanoid()).length(), 21u)
+    t.assertEq(unwrap(nanoidSize(9u)).length(), 9u)
+    t.assertEq(unwrap(nanoidCustom("x", 4u)), "xxxx")
 }
 
 fn scripted(*values: uint[]) -> fn() -> uint {
@@ -155,9 +171,9 @@ fn uuidShape(mut t: TestUnit, id: string, version: string) {
 }
 
 fn uuids(mut t: TestUnit) {
-    uuidShape(t, uuid4(), "4")
+    uuidShape(t, unwrap(uuid4()), "4")
     uuidShape(t, uuid5(UUID_NAMESPACE_URL, "https://example.com"), "5")
-    uuidShape(t, uuid7(), "7")
+    uuidShape(t, unwrap(uuid7()), "7")
     t.assertEq(uuid5(UUID_NAMESPACE_DNS, "www.example.com"), "2ed6657d-e927-568b-95e1-2665a8aea6a2")
     t.assertEq(uuid5(UUID_NAMESPACE_DNS, ""), uuid5(UUID_NAMESPACE_DNS, ""))
     t.assertThrows(fn () { if uuid5([1 as byte, 2 as byte], "x").isEmpty() { } }, "uuid5: the namespace must be 16 bytes")
@@ -166,12 +182,10 @@ fn uuids(mut t: TestUnit) {
         long.resize(17u, 0 as byte)
         if uuid5(long, "x").isEmpty() { }
     }, "uuid5: the namespace must be 16 bytes")
-    let first = uuid7()
+    let first = unwrap(uuid7())
     time.sleep(fromMillis(3u))
-    let second = uuid7()
+    let second = unwrap(uuid7())
     t.assertTrue(first.compareTo(second) < 0)
-    t.assertEq(nanoidSize(0u), "")
-    t.assertEq(nanoidCustom("aa", 4u), "")
 }
 
 fn negZero(x: f64) -> bool = x == 0.0 && 1.0 / x < 0.0
@@ -221,6 +235,7 @@ fn main() -> uint {
     let unit4 = new TestUnit("sources", "Factories passed straight to every helper, fixed seeded draws", sources)
     let unit5 = new TestUnit("sampling", "Rejection and retry, empty intervals without drawing, fraction bounds", sampling)
     let unit6 = new TestUnit("uuids", "UUID version, variant, v5 vector, namespace length and v7 order", uuids)
-    let suite = new UnitSet("std.numbers", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6])
+    let unit7 = new TestUnit("osBytes", "Byte counts, size bounds and independent seeded draws", osBytes)
+    let suite = new UnitSet("std.numbers", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6, unit7])
     return suite.run()
 }

@@ -12,6 +12,7 @@
 from std.common import Result, Status
 from std._ffi.stdfile import file
 from std._ffi.stdfs import fs as fsFFI
+from std._ffi.stdrandom import rng
 
 /**
  * @brief A byte source that can be closed.
@@ -419,15 +420,18 @@ local fn readFile(path: string) -> Result<byte[], int> {
     return result
 }
 
+local fn writeAndClose(fd: int, data: byte[], append: bool) -> int {
+    let written = writeAll(fd, data, append)
+    let closed = file.file_close(fd)
+    return if written < 0 => written else closed
+}
+
 local fn writeFile(path: string, data: byte[], append: bool) -> Status<int> {
     let flags = if append => WRONLY | CREATE | APPEND else WRONLY | CREATE | TRUNCATE
     let fd = file.file_open(path, flags, DEFAULT_MODE)
     if fd < 0 { return Status.Failed(fd) }
-    let written = writeAll(fd, data, append)
-    let closed = file.file_close(fd)
-    if written < 0 { return Status.Failed(written) }
-    if closed < 0 { return Status.Failed(closed) }
-    return Status.Done()
+    let err = writeAndClose(fd, data, append)
+    return if err < 0 => Status.Failed(err) else Status.Done()
 }
 
 /**
@@ -475,7 +479,8 @@ fn readText(path: string) -> Result<string, int> {
  * @brief Write a UTF-8 string to a file, creating or truncating it.
  *
  * @details Writes every byte, continuing after short writes, and reports an error from
- * closing the file.
+ * closing the file. A failure can leave a partial write. Use @ref replaceText
+ * to keep the previous version until the entire write succeeds.
  *
  * @param path The filesystem path.
  * @param content The text to write.
@@ -498,13 +503,62 @@ fn readBytes(path: string) -> Result<byte[], int> = readFile(path)
 /**
  * @brief Write bytes to a file, creating or truncating it.
  *
- * @details Same transfer rules as writeText.
+ * @details Same transfer rules as @ref writeText. Use @ref replaceBytes
+ * to publish the complete file in one rename.
  *
  * @param path The filesystem path.
  * @param data The input data.
  * @return `Done()` on success or `Failed` with the error code.
  */
 fn writeBytes(path: string, data: byte[]) -> Status<int> = writeFile(path, data, false)
+
+/**
+ * @brief Publish a complete file in one rename after writing and closing a sibling.
+ *
+ * @details Creates a fresh file with mode 0o600 subject to the POSIX umask.
+ * Replaces the directory entry, including a symlink. Other hard links retain
+ * their old contents. Metadata is not copied. Use a trusted directory, leave
+ * temporary names alone and keep the working directory stable for relative paths.
+ *
+ * @warning Requires room for a temporary suffix and permission to rename.
+ * A failure before publication leaves the original in place. Cleanup is
+ * best effort. A successful rename does not guarantee power-loss durability.
+ * @param path The destination file.
+ * @param data The new contents, which may be empty.
+ * @return `Done()` once published or `Failed` with the first error code.
+ * Failure to generate a temporary name returns -EIO.
+ * @see writeBytes
+ */
+fn replaceBytes(path: string, data: byte[]) -> Status<int> {
+    if path.isEmpty() { return Status.Failed(-22) }
+    let token = rng.nanoid_generate(12u)
+    if token == null { return Status.Failed(-5) }
+    let prefix = path + ".typec-" + token + "-"
+    foreach i: uint in 0u, 8u {
+        let stage = prefix + i
+        let fd = file.file_open(stage, WRONLY | CREATE | EXCL, 0o600)
+        if fd == -17 { continue }
+        if fd < 0 { return Status.Failed(fd) }
+        let err = writeAndClose(fd, data, false)
+        if err == 0 { err = fsFFI.fs_rename(stage, path) }
+        if err == 0 { return Status.Done() }
+        fsFFI.fs_unlink(stage)
+        return Status.Failed(err)
+    }
+    return Status.Failed(-17)
+}
+
+/**
+ * @brief Publish UTF-8 text with the same replacement semantics as @ref replaceBytes.
+ *
+ * @details Writes and closes a fresh sibling before replacing the destination.
+ * The new file has its own identity and permissions. No storage sync is implied.
+ * @param path The destination file.
+ * @param content The new text, which may be empty.
+ * @return `Done()` once published or `Failed` with the first error code.
+ * @see writeText
+ */
+fn replaceText(path: string, content: string) -> Status<int> = replaceBytes(path, content.bytes())
 
 /**
  * @brief Append a UTF-8 string to a file, creating it if needed.

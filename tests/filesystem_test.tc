@@ -8,6 +8,7 @@
  */
 from std.testing.test import TestUnit, UnitSet
 from std.fs.path import path
+from std.fs.fs import replaceBytes, replaceText
 from std.fs.fs import Reader, Writer, File, FileInfo, fs, open, readText, writeText, appendText, appendBytes, readBytes, writeBytes, EXCL, RDONLY, WRONLY, RDWR, CREATE, TRUNCATE, APPEND, DEFAULT_MODE, SEEK_SET, SEEK_CUR, SEEK_END
 from std.common import unwrap, isDone, isFailed, isErr, expectDone, Result, Status
 from std._ffi.stdfs import fs as fsFFI
@@ -333,6 +334,35 @@ fn unwrapErrCode<T>(r: Result<T, int>) -> int = match r {
     Result.Ok(_) => 0
 }
 
+fn replacement(mut t: TestUnit) {
+    let root = sys.tempDir() + "/typec-replace-" + sys.pid()
+    let p = root + "/config"
+    let taken = p + ".typec-0"
+    expectDone(fs.mkdir(root))
+    expectDone(writeText(taken, "unrelated"))
+    t.assertTrue(isDone(replaceText(p, "東京")))
+    t.assertEq(unwrap(readText(p)), "東京")
+    t.assertTrue(isDone(replaceBytes(p, [0x00 as byte, 0xFF as byte])))
+    let bytes = unwrap(readBytes(p))
+    t.assertEq(bytes.length, 2u)
+    t.assertEq(bytes[0u], 0 as byte)
+    t.assertEq(bytes[1u], 255 as byte)
+    t.assertTrue(isDone(replaceText(p, "")))
+    t.assertEq(unwrap(readBytes(p)).length, 0u)
+    expectDone(fs.remove(p))
+    t.assertTrue(isDone(replaceBytes(p, [1 as byte])))
+    t.assertTrue(isDone(replaceBytes(p, [])))
+    t.assertEq(unwrap(readBytes(p)).length, 0u)
+    t.assertTrue(isFailed(replaceText("", "empty path")))
+    t.assertTrue(isFailed(replaceBytes(root + "/missing/name", [])))
+    t.assertTrue(isFailed(replaceText(p + "/child", "invalid parent")))
+    t.assertEq(unwrap(readText(taken)), "unrelated")
+    t.assertEq(unwrap(fs.listDir(root)).length, 2u)
+    expectDone(fs.remove(p))
+    expectDone(fs.remove(taken))
+    expectDone(fs.remove(root))
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("paths", "Slash-separated paths", paths)
     let unit1 = new TestUnit("files", "Text, bytes, metadata and seeking", files)
@@ -340,6 +370,7 @@ fn main() -> uint {
     let unit3 = new TestUnit("wholeFile", "Whole-file helpers, EXCL, handles, seek modes, metadata and removal", wholeFile)
     let unit4 = new TestUnit("appendHandles", "Append at the current end across seeks and successive writers", appendHandles)
     let unit5 = new TestUnit("timestamps", "FileInfo preserves signed Unix seconds", timestamps)
-    let suite = new UnitSet("std.filesystem", "", [unit0, unit1, unit2, unit3, unit4, unit5])
+    let unit6 = new TestUnit("replacement", "Publish complete files and leave occupied siblings alone", replacement)
+    let suite = new UnitSet("std.filesystem", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6])
     return suite.run()
 }

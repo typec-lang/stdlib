@@ -47,7 +47,11 @@ type Writer = interface {
     mut fn write(buf: byte[], len: uint) -> Result<uint, int>
 
     /**
-     * @brief Send buffered data to the underlying destination.
+     * @brief Send buffered bytes to the underlying destination.
+     *
+     * @details Unbuffered writers do nothing. Flushing does not request durable
+     * storage or wait for a network peer to consume the bytes.
+     * @see File.sync
      */
     mut fn flush() -> void
 
@@ -279,12 +283,22 @@ type File = class Reader, Writer {
     }
 
     /**
-     * @brief Flush buffered data to disk (fsync).
-     *
-     * @details Errors are swallowed to satisfy the Writer contract's void return.
+     * @brief Do nothing because File sends writes directly to the OS.
+     * @see sync
      */
-    mut fn flush() -> void {
-        file.file_fsync(this.fd)
+    mut fn flush() -> void {}
+
+    /**
+     * @brief Ask the OS to synchronize this file with storage.
+     *
+     * @details Call after the final write and before @ref closeChecked when
+     * durability matters. This does not synchronize the parent directory.
+     *
+     * @return Done on success or Failed with the native error code.
+     */
+    mut fn sync() -> Status<int> {
+        let code = file.file_fsync(this.fd)
+        return if code < 0 => Status.Failed(code) else Status.Done()
     }
 
     local mut fn closeOnce() -> int {

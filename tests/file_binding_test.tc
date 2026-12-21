@@ -62,6 +62,7 @@ fn errors(mut t: TestUnit) {
     let ro = file.file_open(p, 0x00, 0)
     t.assertTrue(ro >= 0)
     t.assertEq(file.file_write(ro, "x".bytes(), 1u, 0u), -9)
+    t.assertEq(file.file_write_next(ro, "x".bytes(), 0u, 1u, false), -9)
     t.assertEq(file.file_close(ro), 0)
     let buf: byte[] = []
     buf.resize(2u, 0 as byte)
@@ -73,14 +74,51 @@ fn errors(mut t: TestUnit) {
     if isFailed(fs.remove(p)) { t.fail("cannot remove " + p) }
 }
 
+fn positions(mut t: TestUnit) {
+    let p = scratch("positions")
+    let fd = file.file_open(p, RDWR | CREATE | EXCL, 420)
+    t.assertTrue(fd >= 0)
+    let data: byte[] = [1, 0, 255, 13, 10, 2]
+    let buf = new byte[](6u, 42)
+    t.assertEq(file.file_write_next(fd, data, 1u, 3u, false), 3)
+    t.assertEq(file.file_write_next(fd, data, 4u, 999u, false), 2)
+    t.assertEq(file.file_seek(fd, 0, 1u), 5)
+    t.assertEq(file.file_seek(fd, -5, 2u), 0)
+    t.assertEq(file.file_read_next(fd, buf, 1u, 2u), 2)
+    t.assertEq(file.file_read_next(fd, buf, 3u, 999u), 3)
+    t.assertEq(buf[0u], 42 as byte)
+    foreach i: uint in 1u, 6u { t.assertEq(buf[i], data[i]) }
+    t.assertEq(file.file_read_next(fd, buf, 0u, 1u), 0)
+    t.assertEq(file.file_seek(fd, 2, 0u), 2)
+    t.assertEq(file.file_write_next(fd, data, 6u, 1u, false), 0)
+    t.assertEq(file.file_read_next(fd, buf, 6u, 1u), 0)
+    t.assertEq(file.file_read_next(fd, buf, 7u, 0u), -22)
+    t.assertEq(file.file_write_next(fd, data, 7u, 1u, false), -22)
+    t.assertEq(file.file_write(fd, data, 1u, 0xffffffffffffffffu), -22)
+    t.assertEq(file.file_read(fd, buf, 1u, 0xffffffffffffffffu), -22)
+    t.assertEq(file.file_seek(fd, 0, 4294967296u), -22)
+    t.assertEq(file.file_seek(fd, -3, 1u), -22)
+    t.assertEq(file.file_seek(fd, 0, 1u), 2)
+    let invalid = fd + 4294967296
+    t.assertEq(file.file_seek(invalid, 0, 0u), -9)
+    t.assertEq(file.file_read_next(invalid, buf, 0u, 1u), -9)
+    t.assertEq(file.file_write_next(invalid, data, 0u, 1u, false), -9)
+    t.assertEq(file.file_close(invalid), -9)
+    t.assertEq(file.file_seek(fd, 0, 1u), 2)
+    t.assertEq(file.file_close(fd), 0)
+    t.assertEq(file.file_seek(fd, 0, 1u), -9)
+    t.assertEq(file.file_read_next(fd, buf, 0u, 1u), -9)
+    t.assertEq(file.file_write_next(fd, data, 0u, 1u, false), -9)
+    if isFailed(fs.remove(p)) { t.fail("cannot remove " + p) }
+}
+
 fn appending(mut t: TestUnit) {
     let p = scratch("a")
     let fd = file.file_open(p, WRONLY | CREATE | TRUNCATE, 420)
     t.assertEq(file.file_write(fd, "abc".bytes(), 3u, 0u), 3)
     t.assertEq(file.file_close(fd), 0)
     let ap = file.file_open(p, WRONLY | APPEND, 0)
-    let (before, _) = file.file_stat(ap)
-    t.assertEq(file.file_write(ap, "de".bytes(), 2u, before), 2)
+    t.assertEq(file.file_write_next(ap, "de".bytes(), 0u, 2u, true), 2)
     let (after, _) = file.file_stat(ap)
     t.assertEq(after, 5u)
     t.assertEq(file.file_write(ap, "Z".bytes(), 1u, 0u), 1)
@@ -95,7 +133,8 @@ fn appending(mut t: TestUnit) {
 fn main() -> uint {
     let unit0 = new TestUnit("transfers", "Offsets, gaps, clamping, short buffers, EOF and empty transfers", transfers)
     let unit1 = new TestUnit("errors", "Missing files, exclusive create and closed or read-only descriptors", errors)
-    let unit2 = new TestUnit("appending", "Appending at the stat size, and the platform rule for APPEND offsets", appending)
-    let suite = new UnitSet("std._ffi.stdfile", "", [unit0, unit1, unit2])
+    let unit2 = new TestUnit("appending", "Sequential append and the platform rule for explicit offsets", appending)
+    let unit3 = new TestUnit("positions", "Sequential buffer ranges, seek and invalid descriptors", positions)
+    let suite = new UnitSet("std._ffi.stdfile", "", [unit0, unit1, unit2, unit3])
     return suite.run()
 }

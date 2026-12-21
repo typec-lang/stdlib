@@ -8,7 +8,7 @@
  */
 from std.testing.test import TestUnit, UnitSet
 from std.fs.path import path
-from std.fs.fs import Reader, Writer, FileInfo, fs, open, readText, writeText, appendText, appendBytes, readBytes, writeBytes, EXCL, RDONLY, WRONLY, RDWR, CREATE, TRUNCATE, APPEND, DEFAULT_MODE, SEEK_SET, SEEK_CUR, SEEK_END
+from std.fs.fs import Reader, Writer, File, FileInfo, fs, open, readText, writeText, appendText, appendBytes, readBytes, writeBytes, EXCL, RDONLY, WRONLY, RDWR, CREATE, TRUNCATE, APPEND, DEFAULT_MODE, SEEK_SET, SEEK_CUR, SEEK_END
 from std.common import unwrap, isDone, isFailed, isErr, expectDone, Result, Status
 from std._ffi.stdfs import fs as fsFFI
 from std.sys import sys
@@ -29,6 +29,12 @@ fn paths(mut t: TestUnit) {
 }
 
 fn files(mut t: TestUnit) {
+    foreach fd in [-1, 4294967296] {
+        let invalid = new File(fd)
+        t.assertEq(unwrapErrCode(invalid.writeText("")), -9)
+        t.assertEq(unwrapErrCode(invalid.writeText("a")), -9)
+        invalid.close()
+    }
     let root = ".typec-stdlib-test-" + sys.pid()
     expectDone(fs.mkdir(root))
     let empty = fs.mkdirAll("")

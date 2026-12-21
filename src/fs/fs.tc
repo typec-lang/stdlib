@@ -84,12 +84,13 @@ let const TRUNCATE: int = 0x20
 /**
  * @brief Start each write or writeText at the current end of the file, even after seek.
  *
- * @details The cursor starts at zero and still controls reads. After a successful
- * nonempty write, tell() reports the size observed before the write plus the number
- * of bytes written. Empty writes and errors leave the cursor unchanged.
+ * @details The OS places each native write at EOF. Seeking still moves the read
+ * position. After writing, tell() reports this descriptor's position, which
+ * another writer may already have passed.
  *
- * @warning Serialize writers to the same file. Checking its size and writing are
- * separate operations, so concurrent writers can overwrite each other's data.
+ * @warning Independent writers have no guaranteed order. Short-write retries
+ * and multi-write records can interleave. Coordinate writers for whole records.
+ * Network filesystems may provide weaker append guarantees.
  */
 let const APPEND:   int = 0x40
 
@@ -142,82 +143,71 @@ type FileInfo = struct {
 }
 
 /**
- * @brief An open file with a byte cursor.
+ * @brief A file or stream that owns an open descriptor.
+ *
+ * @details Reads and writes share the OS position with other users of the same
+ * open file description. Separate calls to @ref open have independent positions.
+ * Only seekable descriptors have a byte position.
  */
 type File = class Reader, Writer {
     /**
-     * @brief The native file descriptor.
+     * @brief The native file descriptor, or -1 after close.
      */
     let fd: int
 
     /**
-     * @brief The current position in bytes.
-     */
-    let cursor: uint
-
-    /**
-     * @brief Whether the descriptor has been closed.
+     * @brief Whether this handle has been closed.
      */
     let closed: bool
 
+    let local finalOffset: uint
     let local const append: bool
 
     /**
-     * @brief Wrap an open file descriptor at offset zero.
+     * @brief Take ownership of a descriptor at its current position.
      *
-     * @param fd The open file descriptor.
-     * @param append Set this for a descriptor opened with APPEND.
+     * @details Retains the descriptor's native append mode. Closing this File
+     * closes the supplied descriptor, including a redirected standard stream.
+     *
+     * @param fd The open file or pipe descriptor.
+     * @param append Set this for a descriptor opened with APPEND. On Windows this
+     *        requests EOF placement on each write. POSIX uses the descriptor flags.
      */
     mut fn init(fd: int, append: bool = false) {
         this.fd = fd
         this.append = append
-        this.cursor = 0u
         this.closed = false
+        this.finalOffset = 0u
     }
 
     /**
-     * @brief Read up to len bytes into buf at the current cursor, advancing it.
+     * @brief Read from the current position, waiting for data on a blocking pipe.
      *
-     * @details Ok(n): n bytes read (0 = EOF). Err(errno) on failure.
-     *
-     * @param buf The byte buffer.
-     * @param len The number of bytes to process.
-     * @return The byte count, zero at end of file, or an error code.
+     * @param buf Destination buffer.
+     * @param len Maximum bytes to read, clamped to the buffer length.
+     * @return Bytes read, zero for an empty request or EOF, or an error code.
      */
     mut fn read(mut buf: byte[], len: uint) -> Result<uint, int> {
-        let n = file.file_read(this.fd, buf, len, this.cursor)
-        if n < 0 {
-            return Result.Err(n)
-        }
-        this.cursor = this.cursor + (n as uint)
+        let n = file.file_read_next(this.fd, buf, 0u, len)
+        if n < 0 { return Result.Err(n) }
         return Result.Ok(n as uint)
     }
 
     /**
-     * @brief Write up to len bytes from buf at the cursor or, with APPEND, at the end.
+     * @brief Write once at the current position or, in append mode, at EOF.
      *
-     * @details The cursor advances from the write position by the actual byte count.
-     * A closed handle returns -9 even for a zero-byte write.
-     *
-     * @param buf The byte buffer.
-     * @param len The number of bytes to process.
-     * @return The number of bytes written or an error code.
-     *
-     * @note Check the returned byte count before advancing to the next block.
+     * @param buf Source buffer.
+     * @param len Maximum bytes to write, clamped to the buffer length.
+     * @return Bytes written, possibly fewer than requested, or an error code.
      */
     mut fn write(buf: byte[], len: uint) -> Result<uint, int> {
-        let (offset, err) = writeOffset(this.fd, this.cursor, this.append)
-        if err != 0 { return Result.Err(err) }
-        let n = file.file_write(this.fd, buf, len, offset)
-        if n < 0 {
-            return Result.Err(n)
-        }
-        if n > 0 { this.cursor = offset + (n as uint) }
+        let n = file.file_write_next(this.fd, buf, 0u, len, this.append)
+        if n < 0 { return Result.Err(n) }
         return Result.Ok(n as uint)
     }
 
     /**
-     * @brief Read the entire file (from offset 0) as a UTF-8 string.
+     * @brief Read the entire file from the beginning as UTF-8.
      *
      * @details Subsequent reads start at the end of the bytes read.
      *
@@ -226,7 +216,8 @@ type File = class Reader, Writer {
     mut fn readText() -> Result<string, int> {
         return match readAll(this.fd) {
             Result.Ok(bytes) => do {
-                this.cursor = bytes.length
+                let pos = file.file_seek(this.fd, bytes.length as int, SEEK_SET)
+                if pos < 0 { return Result.Err(pos) }
                 return Result.Ok(string(bytes))
             },
             Result.Err(e) => Result.Err(e)
@@ -234,66 +225,46 @@ type File = class Reader, Writer {
     }
 
     /**
-     * @brief Write a UTF-8 string at the cursor or, with APPEND, at the end.
+     * @brief Write UTF-8 text at the current position or, in append mode, at EOF.
      *
-     * @details Continues after short writes from the next byte. An error leaves the
-     * cursor unchanged even if part of the text reached the file. A closed handle
-     * returns -9 even for empty text.
+     * @details Retries short writes. If a later write fails, the prefix already
+     * written and the corresponding position change remain visible.
      *
      * @param content The text to write.
      * @return The byte count or an error code.
      */
     mut fn writeText(content: string) -> Result<uint, int> {
-        let (offset, err) = writeOffset(this.fd, this.cursor, this.append)
-        if err != 0 { return Result.Err(err) }
+        if this.closed { return Result.Err(-9) }
         let data = content.bytes()
-        let written = writeAll(this.fd, data, data.length, offset)
-        if written < 0 {
-            return Result.Err(written)
-        }
-        if data.length > 0u { this.cursor = offset + data.length }
+        let written = writeAll(this.fd, data, this.append)
+        if written < 0 { return Result.Err(written) }
         return Result.Ok(data.length)
     }
 
     /**
-     * @brief Move the cursor. whence is SEEK_SET / SEEK_CUR / SEEK_END.
+     * @brief Move the shared descriptor position or query it with seek(0, SEEK_CUR).
      *
-     * @details The file tracks its own byte offset. SEEK_END queries the current file size.
-     *
-     * @param offset The displacement in bytes.
-     * @param whence The origin for the offset.
-     * @return The updated byte position or an error code.
+     * @param offset Signed displacement in bytes.
+     * @param whence SEEK_SET, SEEK_CUR or SEEK_END.
+     * @return The new position or an error code. Pipes cannot seek.
      */
     mut fn seek(offset: int, whence: uint) -> Result<uint, int> {
-        if this.closed { return Result.Err(-9) }
-        let base: int = 0
-        if whence == SEEK_CUR {
-            base = this.cursor as int
-        }
-        else if whence == SEEK_END {
-            let (size, statErr) = file.file_stat(this.fd)
-            if statErr != 0 {
-                return Result.Err(statErr)
-            }
-            base = size as int
-        }
-        else if whence != SEEK_SET {
-            return Result.Err(-22)
-        }
-        let target = base + offset
-        if target < 0 {
-            return Result.Err(-22)   // -EINVAL: cursor before start of file
-        }
-        this.cursor = target as uint
-        return Result.Ok(this.cursor)
+        let pos = file.file_seek(this.fd, offset, whence)
+        if pos < 0 { return Result.Err(pos) }
+        return Result.Ok(pos as uint)
     }
 
     /**
-     * @brief Read the current byte position without performing I/O.
+     * @brief Query the current position, or the final position after close.
      *
-     * @return The offset for the next read or ordinary write. APPEND writes ignore it.
+     * @return The byte offset, or zero if the position is unavailable.
+     * @see seek
      */
-    fn tell() -> uint = this.cursor
+    fn tell() -> uint {
+        if this.closed { return this.finalOffset }
+        let pos = file.file_seek(this.fd, 0, SEEK_CUR)
+        return if pos < 0 => 0u else pos as uint
+    }
 
     /**
      * @brief Current size of the open file in bytes.
@@ -318,10 +289,14 @@ type File = class Reader, Writer {
     }
 
     /**
-     * @brief Close the descriptor. Idempotent.
+     * @brief Close the owned descriptor once. Repeated calls have no effect.
+     *
+     * @details Closing through Reader or Writer closes this same handle.
+     * The void close contract does not report native close errors.
      */
     mut fn close() -> void {
         if !this.closed {
+            this.finalOffset = this.tell()
             file.file_close(this.fd)
             this.fd = -1
             this.closed = true
@@ -329,17 +304,11 @@ type File = class Reader, Writer {
     }
 }
 
-local fn writeOffset(fd: int, cursor: uint, append: bool) -> (uint, int) {
-    if fd < 0 { return (0u, -9) }
-    if !append { return (cursor, 0) }
-    return file.file_stat(fd)
-}
-
-local fn writeAll(fd: int, data: byte[], len: uint, offset: uint) -> int {
+local fn writeAll(fd: int, data: byte[], append: bool) -> int {
+    if data.length == 0u { return file.file_write_next(fd, data, 0u, 0u, append) }
     let done = 0u
-    while done < len {
-        let chunk = if done == 0u => data else data.slice(done, len)
-        let n = file.file_write(fd, chunk, len - done, offset + done)
+    while done < data.length {
+        let n = file.file_write_next(fd, data, done, data.length - done, append)
         if n < 0 { return n }
         if n == 0 { return -5 }
         done = done + (n as uint)
@@ -381,12 +350,7 @@ local fn writeFile(path: string, data: byte[], append: bool) -> Status<int> {
     let flags = if append => WRONLY | CREATE | APPEND else WRONLY | CREATE | TRUNCATE
     let fd = file.file_open(path, flags, DEFAULT_MODE)
     if fd < 0 { return Status.Failed(fd) }
-    let (offset, statErr) = writeOffset(fd, 0u, append)
-    if statErr != 0 {
-        file.file_close(fd)
-        return Status.Failed(statErr)
-    }
-    let written = writeAll(fd, data, data.length, offset)
+    let written = writeAll(fd, data, append)
     let closed = file.file_close(fd)
     if written < 0 { return Status.Failed(written) }
     if closed < 0 { return Status.Failed(closed) }
@@ -399,7 +363,7 @@ local fn writeFile(path: string, data: byte[], append: bool) -> Status<int> {
  * @details When CREATE is set, the file is created with mode 0o644. CREATE with EXCL fails
  * with -EEXIST (-17) when the file already exists, leaving it untouched: use it to create
  * a file only if no one else has. With APPEND, each write starts at the current end
- * even if the cursor has moved. Serialize writes from different handles.
+ * even after a seek. See @ref APPEND for concurrent writer guarantees.
  *
  * @param path The filesystem path.
  * @param flags The combined file opening flags.
@@ -466,8 +430,8 @@ fn writeBytes(path: string, data: byte[]) -> Status<int> = writeFile(path, data,
 /**
  * @brief Append a UTF-8 string to a file, creating it if needed.
  *
- * @details Writes at the size the file has when opened, which appends on every platform.
- * Two processes appending to one file at the same moment can still overwrite each other.
+ * @details Each native write uses append mode. See @ref APPEND for the limits
+ * on ordering and interleaving between writers.
  *
  * @param path The filesystem path.
  * @param content The text to write.

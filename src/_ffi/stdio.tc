@@ -65,8 +65,18 @@ extern io from "stdio" = {
      * cross the boundary. An adjacent LF or CRLF is consumed once. Waiting for
      * input parks only the calling process.
      *
-     * @return The line, `""` for a blank line, or `null` when input ends (or a read
-     *         fails) before any byte.
+     * @return The line, `""` for a blank line, or `null` on EOF or a read error.
+     * A failed read discards the partial fragment.
+     * @see read_line_checked
      */
     fn read_line() -> string?
+
+    /**
+     * @brief Read a line and report failures separately from end of input.
+     *
+     * @return The line and zero, `(null, 0)` at EOF, or `(null, -errno)`
+     * on failure. A partial fragment from a failed read is discarded.
+     * @see read_line
+     */
+    fn read_line_checked() -> (string?, int)
 }

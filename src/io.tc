@@ -10,6 +10,7 @@
  */
 
 from std._ffi.stdio import io
+from std.common import Result
 
 /**
  * @brief Print a string to stdout (no newline).
@@ -57,7 +58,10 @@ fn eprintln(s: string) -> void {
  * A final unterminated line is returned before `null`. Only the caller waits.
  * Use `readLine() ?? ""` where end of input should read as an empty line.
  *
- * @return The line, or `null` at end of input.
+ * @return The line, or `null` at end of input or on a read error. A failed
+ * read discards any partial fragment. Use `readLineChecked()` to tell
+ * these cases apart.
+ * @see readLineChecked
  *
  * @code
  * let line = readLine()
@@ -69,6 +73,23 @@ fn eprintln(s: string) -> void {
  */
 fn readLine() -> string? {
     return io.read_line()
+}
+
+/**
+ * @brief Read one line and distinguish end of input from a read failure.
+ *
+ * @details Uses the same line endings, UTF-8 repair and 64 MiB fragments as
+ * `readLine()`. A failed read consumes and discards any partial fragment.
+ * The next call can retry the stream.
+ *
+ * @return `Ok(line)`, `Ok(null)` at end of input, or `Err(code)` with the
+ * negative system error code. A blank line is `Ok("")`.
+ * @see readLine
+ */
+fn readLineChecked() -> Result<string?, int> {
+    let (line, code) = io.read_line_checked()
+    if code != 0 { return Result.Err(code) }
+    return Result.Ok(line)
 }
 
 /**

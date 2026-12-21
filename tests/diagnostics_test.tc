@@ -7,7 +7,8 @@
  * @brief Severity filtering, console streams and isolated diagnostic failures.
  */
 from std.testing.test import TestUnit, UnitSet
-from std.io import print, println, eprint, eprintln, flush, flushErr, readLine
+from std.io import print, println, eprint, eprintln, flush, flushErr, readLine, readLineChecked
+from std.common import Result
 from std.log import LogSink, ConsoleSink, Logger, LogLevel
 from std.debug import assert, assertEq, panic, todo, unreachableMsg, debugPrint
 from std._ffi.term import __term
@@ -99,6 +100,10 @@ fn console(mut t: TestUnit) {
     // The package runner supplies EOF on stdin.
     t.assertNull(readLine())
     t.assertNull(readLine())
+    match readLineChecked() {
+        Result.Ok(line) { t.assertNull(line) }
+        Result.Err(_) { t.assertTrue(false) }
+    }
     let sink = new ConsoleSink()
     sink.write(LogLevel.Info, "console test")
     sink.flush()

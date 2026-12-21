@@ -120,10 +120,9 @@ extern socket from "stdsocket" = {
     /**
      * @brief Parse an IPv4 address string to a uint in host byte order.
      *
-     * @details Example: parse_ipv4("127.0.0.1") -> 0x7F000001
-     *
-     * @param s The input string.
-     * @return 0 on invalid input.
+     * @param s Four decimal octets without leading zeros or embedded NUL.
+     * @return The numeric address. Both `0.0.0.0` and invalid text yield zero.
+     * @see parseIPv4
      */
     fn parse_ipv4(s: string) -> uint
 

@@ -7,7 +7,7 @@
  * @brief IPv4 endpoints, TCP streams with half-close and bulk writes, UDP datagrams.
  */
 from std.testing.test import TestUnit, UnitSet
-from std.net.net import ANY_ADDR, Endpoint, Shutdown, TcpConn, parseIPv4, ipv4ToString, endpoint, listenPort, listenTcp, connectTcp, connectHost, bindUdp, bindUdpPort
+from std.net.net import ANY_ADDR, Endpoint, Shutdown, TcpConn, parseIPv4, ipv4ToString, endpoint, listenPort, listenTcp, connectTcp, connectTcpIPv4, bindUdp, bindUdpPort
 from std.common import unwrapOpt, unwrap, isNone, isErr, isFailed, expectDone, Result
 from std._ffi.stdsocket import socket
 from std.concurrent.primitives import ProcessStatus
@@ -64,8 +64,14 @@ fn addresses(mut t: TestUnit) {
     t.assertTrue(isNone(parseIPv4("999.0.0.0")))
     t.assertTrue(isNone(endpoint("127.0.0.1", 65536u)))
     t.assertEq(unwrapOpt(endpoint("10.0.0.1", 65535u)).port, 65535u)
-    t.assertEq(errOf(connectHost("invalid", 1u)), -22)
-    t.assertTrue(isErr(connectHost("127.0.0.1", 65536u)))
+    t.assertEq(unwrapOpt(parseIPv4("255.255.255.255")), 0xFFFFFFFFu)
+    foreach text in ["invalid", "localhost", "::1", "127.1", "127.0.0.01", "127.0.0.1 ", "127.0.0.1\u{0}x"] {
+        t.assertTrue(isNone(parseIPv4(text)))
+        t.assertEq(errOf(connectTcpIPv4(text, 1u)), -22)
+    }
+    t.assertEq(errOf(connectTcpIPv4("127.0.0.1", 0u)), -22)
+    t.assertEq(errOf(connectTcpIPv4("127.0.0.1", 65536u)), -22)
+    t.assertEq(errOf(connectTcp({ip: 0x7f000001u, port: 0u})), -22)
     t.assertTrue(isErr(listenPort(65536u, 1u)))
     t.assertTrue(isErr(bindUdpPort(65536u)))
     let wide: Endpoint = {ip: 0x17f000001u, port: 1u}
@@ -104,8 +110,11 @@ fn tcp(mut t: TestUnit) {
     t.assertEq(unwrap(client.read(empty, 5u)), 0u)
     client.close()
     server.close()
-    let second = unwrap(connectHost("127.0.0.1", addr.port))
+    let second = unwrap(connectTcpIPv4("127.0.0.1", addr.port))
     let accepted = unwrap(listener.accept())
+    let peer = unwrapOpt(second.peer())
+    t.assertEq(peer.ip, 0x7f000001u)
+    t.assertEq(peer.port, addr.port)
     second.close()
     accepted.close()
     listener.close()

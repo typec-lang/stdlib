@@ -9,7 +9,8 @@
  * @details An Endpoint's ip must fit in 32 bits and its port in 0 to 65535. Every call that
  * takes an Endpoint returns Err(-22) for values out of range before any socket operation,
  * since the natives would read only the low bits and reach another address. Binding port
- * zero requests a port from the OS. Errors are negative errno values.
+ * zero requests a port from the OS. TCP connections require a nonzero destination port.
+ * These functions use numeric addresses and never perform a hostname lookup.
  *
  * TCP sockets enable SO_REUSEADDR and SO_REUSEPORT (std._ffi.stdsocket), so listening on a
  * port another listener already holds can succeed and share its connections.
@@ -71,14 +72,16 @@ local fn endpointOf(ip: uint, port: uint) -> Option<Endpoint> {
 /**
  * @brief Parse a dotted IPv4 address.
  *
- * @details The native parser answers 0 for invalid text, so "0.0.0.0" is the only accepted
- * spelling of the any-address.
+ * @details Supply four decimal octets without leading zeros. The address `0.0.0.0`
+ * represents the wildcard address. Hostnames and IPv6 addresses return `None()`.
  *
  * @param s The input string.
  * @return The numeric address or `None()` if parsing fails.
  */
 fn parseIPv4(s: string) -> Option<uint> {
     if s == "0.0.0.0" { return Option.Some(ANY_ADDR) }
+    let n = s.bytesLength()
+    if n < 7u || n > 15u || s.contains("\u{0}") { return Option.None() }
     let raw = socket.parse_ipv4(s)
     return if raw == 0u => Option.None() else Option.Some(raw)
 }
@@ -321,12 +324,12 @@ type TcpListener = class {
 /**
  * @brief Open a TCP connection to an endpoint.
  *
- * @param addr The socket address.
- * @return A connected socket or an error code.
+ * @param addr An IPv4 address with a destination port from 1 to 65535.
+ * @return The connection, `Err(-22)` for an invalid endpoint, or the native socket error.
+ * @see connectTcpIPv4
  */
 fn connectTcp(addr: Endpoint) -> Result<TcpConn, int> {
-    let bad = checkEndpoint(addr)
-    if bad != 0 { return Result.Err(bad) }
+    if addr.port == 0u || checkEndpoint(addr) != 0 { return Result.Err(-22) }
     let fd = socket.socket_tcp()
     if fd < 0 {
         return Result.Err(fd)
@@ -340,15 +343,17 @@ fn connectTcp(addr: Endpoint) -> Result<TcpConn, int> {
 }
 
 /**
- * @brief Open a TCP connection using an IPv4 address string.
+ * @brief Connect to a dotted decimal IPv4 address without a DNS lookup.
  *
- * @param host The IPv4 address text.
- * @param port The port number.
- * @return A connected socket, or Err: -22 for text that is not an IPv4 address or a port
- *         above 65535, or the connect error.
+ * @details Invalid input returns before opening a socket. To distinguish parsing
+ * from a native error with the same code, call @ref parseIPv4 before @ref connectTcp.
+ *
+ * @param address Four decimal octets such as `127.0.0.1`.
+ * @param port A destination port from 1 to 65535.
+ * @return The connection, `Err(-22)` for invalid input, or the native socket error.
  */
-fn connectHost(host: string, port: uint) -> Result<TcpConn, int> {
-    let parsed = parseIPv4(host)
+fn connectTcpIPv4(address: string, port: uint) -> Result<TcpConn, int> {
+    let parsed = parseIPv4(address)
     return match parsed {
         Option.Some(ip) => connectTcp({ip: ip, port: port}),
         Option.None() => Result.Err(-22)

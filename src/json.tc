@@ -855,16 +855,8 @@ fn writeTo(value: JsonValue, mut buf: byte[], off: uint, pretty: bool = false) -
  * @endcode
  */
 type JsonWriter = class {
-    /**
-     * @brief The destination byte array.
-     */
-    let buf: byte[]
-
-    /**
-     * @brief The next byte position to write.
-     */
-    let off: uint
-
+    let local buf: byte[]
+    let local off: uint
     let local comma: bool
     let local open: byte[]
     let local depth: uint
@@ -918,9 +910,12 @@ type JsonWriter = class {
     fn offset() -> uint = this.off
 
     /**
-     * @brief The buffer the writer appends to (it may have been grown).
+     * @brief Access the caller's destination buffer without copying it.
      *
-     * @return The writer's current backing array.
+     * @details Writes can grow this array. Keep its length at least @ref offset
+     * while a document is in progress. Use @ref reset to start another document.
+     *
+     * @return The same mutable array supplied to the constructor.
      */
     fn *buffer() -> byte[] = this.buf
 

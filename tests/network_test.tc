@@ -152,8 +152,10 @@ fn halfClose(mut t: TestUnit) {
 
 fn afterClose(mut t: TestUnit) {
     let p = connected()
+    t.assertTrue(p.client.descriptor() >= 0)
     p.client.close()
     p.client.close()
+    t.assertEq(p.client.descriptor(), -1)
     t.assertTrue(isNone(p.client.peer()))
     t.assertTrue(isNone(p.client.localAddr()))
     let buf = new byte[](4u, 0)
@@ -165,12 +167,16 @@ fn afterClose(mut t: TestUnit) {
     t.assertEq(unwrap(p.server.read(buf, 4u)), 0u)
     p.server.close()
     let listener = unwrap(listenTcp(loopback(), 1u))
+    t.assertTrue(listener.descriptor() >= 0)
     listener.close()
+    t.assertEq(listener.descriptor(), -1)
     t.assertTrue(isNone(listener.localAddr()))
     t.assertTrue(isErr(listener.accept()))
     let udp = unwrap(bindUdpPort(0u))
     let dest = unwrapOpt(udp.localAddr())
+    t.assertTrue(udp.descriptor() >= 0)
     udp.close()
+    t.assertEq(udp.descriptor(), -1)
     t.assertTrue(isNone(udp.localAddr()))
     t.assertTrue(isErr(udp.sendTo("a".bytes(), 1u, dest)))
     t.assertTrue(isErr(udp.recvFrom(buf, 4u)))
@@ -181,7 +187,7 @@ fn bulk(mut t: TestUnit) {
     let total = 8388608u
     let data = new byte[](total, 0)
     foreach i in 0u, total { data[i] = (i % 251u) as byte }
-    let reader = spawn checkPattern(p.server.fd, total)
+    let reader = spawn checkPattern(p.server.descriptor(), total)
     expectDone(p.client.writeAll(data))
     p.client.close()
     let (got, st) = reader.await()

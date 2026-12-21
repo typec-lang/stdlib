@@ -124,10 +124,7 @@ type OutputError = struct {
  * carry a negative system error code.
  */
 type Child = class {
-    /**
-     * @brief The native child process handle.
-     */
-    let handle: ChildHandle
+    let local handle: ChildHandle
 
     /**
      * @brief Wrap a native child process handle.
@@ -137,6 +134,16 @@ type Child = class {
     mut fn init(*handle: ChildHandle) {
         this.handle = handle
     }
+
+    /**
+     * @brief Borrow the native handle for a low-level subprocess operation.
+     *
+     * @details Calls through this handle share the child's pipes and wait state.
+     * Coordinate reads and closure with the owning Child.
+     *
+     * @return The same handle used by this child, without duplicating any pipes.
+     */
+    fn *nativeHandle() -> ChildHandle = this.handle
 
     /**
      * @brief OS pid of the child.
@@ -296,9 +303,11 @@ type Child = class {
 }
 
 /**
- * @brief Builder for an OS subprocess: program + argv + env + cwd + stdio mode.
+ * @brief Configure and launch an operating system process.
  *
- * @details Chain settings before calling `start()`, `run()` or `output()`.
+ * @details Use the builder methods or edit the launch settings directly before
+ * calling @ref start, @ref run or @ref output. Reusing the command keeps these
+ * settings. Use @ref envVar for validated environment updates.
  *
  * @code
  * let out = new Command("echo").arg("hi").output()
@@ -306,9 +315,9 @@ type Child = class {
  */
 type Command = class {
     /**
-     * @brief The executable name followed by its arguments.
+     * @brief The executable at index zero followed by its arguments.
      */
-    let argv: string[]      // argv[0] is the program name
+    let argv: string[]
 
     /**
      * @brief The child's explicit `KEY=VALUE` entries. An empty list inherits the parent environment.
@@ -318,14 +327,14 @@ type Command = class {
     let envp: string[]
 
     /**
-     * @brief The child's working directory.
+     * @brief The child's working directory, or an empty string to inherit the current directory.
      */
-    let workdir: string     // empty = inherit parent cwd
+    let workdir: string
 
     /**
-     * @brief The standard streams to connect to pipes.
+     * @brief The streams @ref start connects to pipes, selected by combining the `PIPE_*` flags.
      */
-    let pipeFlags: int      // stdio PIPE_* bitmask
+    let pipeFlags: int
     let local envError: int
 
     /**
@@ -509,6 +518,7 @@ type Command = class {
         match this.launch(PIPE_STDOUT | PIPE_STDERR) {
             Result.Err(e) { return outputError(OutputStage.Spawn, e) }
             Result.Ok(child) {
+                let handle = child.nativeHandle()
                 let out: byte[] = []
                 let err: byte[] = []
                 let outLen = 0u
@@ -518,7 +528,7 @@ type Command = class {
                 let outBuf = new byte[](8192u, 0)
                 let errBuf = new byte[](8192u, 0)
                 while true {
-                    let (n, m) = proc.proc_read_output(child.handle, outBuf, errBuf)
+                    let (n, m) = proc.proc_read_output(handle, outBuf, errBuf)
                     if n < 0 {
                         child.close()
                         let _ = child.wait()

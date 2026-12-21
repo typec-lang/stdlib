@@ -119,11 +119,7 @@ type Reporter = interface {
  * noise high.
  */
 type ConsoleReporter = class Reporter {
-    // Failure lines accumulated across onUnitResult calls, flushed in onSuiteEnd.
-    /**
-     * @brief Failure messages awaiting display.
-     */
-    let pendingFailures: string[]
+    let local pendingFailures: string[]
 
     /**
      * @brief Prepare an empty console report.
@@ -277,15 +273,8 @@ type TestUnit = class {
      */
     let const runner: fn (mut TestUnit) -> void
 
-    /**
-     * @brief The recorded assertion outcomes.
-     */
-    let results: AssertionResult[]
-
-    /**
-     * @brief The last computed unit outcome.
-     */
-    let state: UnitState
+    let local results: AssertionResult[]
+    let local state: UnitState
 
     /**
      * @brief Create a named test and register its body.
@@ -372,7 +361,22 @@ type TestUnit = class {
         return failures
     }
 
-    local mut fn summarize() -> string[] {
+    /**
+     * @brief Inspect recorded assertions in execution order.
+     *
+     * @return A read-only view of this run's outcomes without copying them.
+     *         The next @ref run starts a new list.
+     */
+    fn *assertions() -> const (AssertionResult[]) = this.results
+
+    /**
+     * @brief Update the unit state and collect its failure messages in one pass.
+     *
+     * @return A new list of failure messages in assertion order.
+     * @see collectFailures
+     * @see getState
+     */
+    mut fn summarize() -> string[] {
         let failures = this.collectFailures()
         this.state = if failures.length > 0u => UnitState.Failed else UnitState.Passed
         return failures
@@ -592,10 +596,7 @@ type TestUnit = class {
  * ends the whole run; use @ref TestUnit.assertThrows for code that is meant to throw.
  */
 type UnitSet = class {
-    /**
-     * @brief The test units in execution order.
-     */
-    let units: TestUnit[]
+    let local units: TestUnit[]
 
     /**
      * @brief The name shown in test reports.
@@ -607,10 +608,7 @@ type UnitSet = class {
      */
     let const description: string
 
-    /**
-     * @brief The listener for suite and unit outcomes.
-     */
-    let reporter: Reporter
+    let local reporter: Reporter
 
     /**
      * @brief Group test units for a single run.
@@ -665,10 +663,9 @@ type UnitSet = class {
 
         foreach _, unit in this.units {
             unit.run()
-            let failures = unit.collectFailures()
+            let failures = unit.summarize()
             let failedForUnit = failures.length
-            unit.state = if failedForUnit > 0u => UnitState.Failed else UnitState.Passed
-            let passedForUnit = unit.results.length - failedForUnit
+            let passedForUnit = unit.assertions().length - failedForUnit
             failedAssertions += failedForUnit
             passedAssertions += passedForUnit
             if failedForUnit > 0u {

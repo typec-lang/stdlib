@@ -79,7 +79,7 @@ fn zeroLength(mut t: TestUnit) {
     t.assertEq(unwrap(src.sendTo("abc".bytes(), 3u, to)), 3u)
     checkPacket(t, dest, srcAddr, 0u, 0u, "---")
     checkPacket(t, dest, srcAddr, 0u, 0u, "---")
-    let task = spawn sendAfter(src.fd, to.ip, to.port)
+    let task = spawn sendAfter(src.descriptor(), to.ip, to.port)
     checkPacket(t, dest, srcAddr, 0u, 0u, "---")
     let (sent, st) = task.await()
     if st != ProcessStatus.Ok { throw "delayed sender failed" }

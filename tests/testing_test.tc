@@ -6,7 +6,7 @@
  * @file testing_test.tc
  * @brief The test framework checked through a recording reporter and nested suites.
  */
-from std.testing.test import TestUnit, UnitSet, Reporter, ConsoleReporter, AssertionResult, UnitState
+from std.testing.test import TestUnit, UnitSet, Reporter, AssertionResult, UnitState
 from std.core import Equatable, ToString
 from std.math import inf, nan
 
@@ -96,7 +96,7 @@ fn checkAssertions(mut t: TestUnit) {
     t.assertEq(good.countPassedAssertions(), 14u)
     t.assertEq(good.countFailedAssertions(), 0u)
     t.assertEq(good.collectFailures().length, 0u)
-    t.assertTrue(good.results[0u] is AssertionResult.Ok)
+    t.assertTrue(good.assertions()[0u] is AssertionResult.Ok)
 
     let bad = new TestUnit("bad", "", failingAssertions)
     bad.run()
@@ -119,8 +119,10 @@ fn checkAssertions(mut t: TestUnit) {
     t.assertEq(failures[14u], "Assertion 14: Expected the throw \"exact\" but got \"other\"")
     t.assertEq(failures[15u], "Assertion 15: Unreachable code reached")
     t.assertEq(failures[16u], "Assertion 16: custom")
-    let first = bad.results[0u] as? AssertionResult.Failed
-    t.assertTrue(first != null && first.message == "Expected 2 but got 1")
+    match bad.assertions()[0u] {
+        AssertionResult.Failed(message) { t.assertEq(message, "Expected 2 but got 1") }
+        AssertionResult.Ok() { t.fail("expected the first assertion to fail") }
+    }
 }
 
 fn nestedBody(mut u: TestUnit) {
@@ -153,7 +155,7 @@ fn checkSuite(mut t: TestUnit) {
     foreach i, line in want {
         t.assertEq(rec.events[want.length + i], line)
     }
-    t.assertEq(fail.results.length, 3u)
+    t.assertEq(fail.assertions().length, 3u)
 
     let quiet = new Recorder()
     let ok = new UnitSet("ok", "", [new TestUnit("p", "", passingBody)], quiet)
@@ -171,23 +173,32 @@ fn checkSilent(mut t: TestUnit) {
     t.assertTrue(later.getState() == UnitState.Passed)
     t.assertEq(rec.events.length, 0u)
     t.assertEq(set.runSilent(), 1u)
-    t.assertEq(first.results.length, 3u)
+    t.assertEq(first.assertions().length, 3u)
     let clean = new UnitSet("clean", "", [new TestUnit("p", "", passingBody)])
     t.assertEq(clean.runSilent(), 0u)
 }
 
-fn checkConsoleRerun(mut t: TestUnit) {
-    let console = new ConsoleReporter()
-    console.pendingFailures.push("left from an earlier run")
-    console.onSuiteStart("std.testing rerun")
-    t.assertEq(console.pendingFailures.length, 0u)
+fn resultViews(mut t: TestUnit) {
+    let unit = new TestUnit("f", "", failingBody)
+    unit.run()
+    let before = unit.assertions()
+    t.assertTrue(before == unit.assertions())
+    let failures = unit.summarize()
+    t.assertEq(failures.length, 2u)
+    t.assertTrue(unit.getState() == UnitState.Failed)
+    failures.resize(0u, "")
+    t.assertEq(unit.countFailedAssertions(), 2u)
+    unit.run()
+    t.assertTrue(unit.getState() == UnitState.NotProcessed)
+    t.assertTrue(before != unit.assertions())
+    t.assertEq(before.length, 3u)
 }
 
 fn main() -> uint {
     let unit0 = new TestUnit("checkAssertions", "Every assertion on passing and failing input", checkAssertions)
     let unit1 = new TestUnit("checkSuite", "Ordered callbacks, totals, nesting and reruns", checkSuite)
     let unit2 = new TestUnit("checkSilent", "Silent runs check every unit", checkSilent)
-    let unit3 = new TestUnit("checkConsoleRerun", "The console drops an earlier run's failures", checkConsoleRerun)
+    let unit3 = new TestUnit("resultViews", "Read-only assertions stay with their run", resultViews)
     let suite = new UnitSet("std.testing", "", [unit0, unit1, unit2, unit3])
     return suite.run()
 }

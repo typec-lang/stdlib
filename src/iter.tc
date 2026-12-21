@@ -325,25 +325,18 @@ fn fromArray<T>(*values: T[]) -> new Iterator<uint, T> {
  * @tparam W The transformed value type.
  */
 type MapIterator<U, V, W> = class Iterator<U, W> {
-    /**
-     * @brief The underlying iterator.
-     */
-    let source: Iterator<U, V>
-
-    /**
-     * @brief The function applied to each value.
-     */
-    let fn_: fn(*v: V) -> W
+    let local source: Iterator<U, V>
+    let local transform: fn(*v: V) -> W
 
     /**
      * @brief Wrap a source iterator with a transformation.
      *
      * @param source The underlying iterator.
-     * @param fn_ The value transformation.
+     * @param transform The value transformation.
      */
-    mut fn init(*source: Iterator<U, V>, *fn_: fn(*v: V) -> W) {
+    mut fn init(*source: Iterator<U, V>, *transform: fn(*v: V) -> W) {
         this.source = source
-        this.fn_ = fn_
+        this.transform = transform
     }
 
     /**
@@ -360,7 +353,7 @@ type MapIterator<U, V, W> = class Iterator<U, W> {
      */
     mut fn *next() -> (U, W) {
         let (key, value) = this.source.next()
-        return (key, this.fn_(value))
+        return (key, this.transform(value))
     }
 }
 

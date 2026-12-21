@@ -20,28 +20,30 @@ fn transfers(mut t: TestUnit) {
     let cmd = echoInput()
     cmd.pipeFlags = PIPE_STDIN | PIPE_STDOUT | PIPE_STDERR
     let child = unwrap(cmd.start())
+    let handle = child.nativeHandle()
     let pid = child.pid()
+    t.assertEq(proc.proc_pid(handle), pid as int)
     t.assertTrue(pid > 0u)
     t.assertNull(child.tryWait())
     t.assertEq(child.pid(), pid)
     let limits = [1u, 2u, 4294967296u, 18446744073709551615u]
     let input = "ABCD".bytes()
     let empty: byte[] = []
-    t.assertEq(proc.proc_write_stdin(child.handle, input, 0u), 0)
-    t.assertEq(proc.proc_write_stdin(child.handle, empty, 4294967296u), 0)
+    t.assertEq(proc.proc_write_stdin(handle, input, 0u), 0)
+    t.assertEq(proc.proc_write_stdin(handle, empty, 4294967296u), 0)
     t.assertEq(unwrapOr(child.writeStdin(empty), 1u), 0u)
     foreach i, count in limits {
-        t.assertEq(proc.proc_write_stdin(child.handle, input.slice(i, i + 1u), count), 1)
+        t.assertEq(proc.proc_write_stdin(handle, input.slice(i, i + 1u), count), 1)
     }
-    t.assertEq(proc.proc_write_stdin(child.handle, "EFG".bytes(), 4294967297u), 3)
-    t.assertEq(proc.proc_write_stdin(child.handle, "HI".bytes(), 1u), 1)
+    t.assertEq(proc.proc_write_stdin(handle, "EFG".bytes(), 4294967297u), 3)
+    t.assertEq(proc.proc_write_stdin(handle, "HI".bytes(), 1u), 1)
     expectDone(child.closeStdin())
     t.assertEq(unwrap(child.wait()).code, 0)
     t.assertEq(child.pid(), 0u)
-    t.assertEq(proc.proc_pid(child.handle), 0)
+    t.assertEq(proc.proc_pid(handle), 0)
     t.assertEq(unwrap(child.wait()).code, 0)
     t.assertEq(child.pid(), 0u)
-    t.assertEq(proc.proc_write_stdin(child.handle, input, 4294967296u), -9)
+    t.assertEq(proc.proc_write_stdin(handle, input, 4294967296u), -9)
 
     let out = "-".bytes()
     let err = "-".bytes()
@@ -75,12 +77,13 @@ fn unpiped(mut t: TestUnit) {
     let cmd = if sys.platform() == "windows" => new Command("cmd.exe").args(["/d", "/c", "exit", "0"])
               else new Command("/bin/sh").args(["-c", "exit 0"])
     let child = unwrap(cmd.start())
+    let handle = child.nativeHandle()
     t.assertEq(unwrap(child.wait()).code, 0)
     let buf = "x".bytes()
     foreach count in [0u, 4294967296u, 18446744073709551615u] {
-        t.assertEq(proc.proc_write_stdin(child.handle, buf, count), -9)
-        t.assertEq(proc.proc_read_stdout(child.handle, buf, count), -9)
-        t.assertEq(proc.proc_read_stderr(child.handle, buf, count), -9)
+        t.assertEq(proc.proc_write_stdin(handle, buf, count), -9)
+        t.assertEq(proc.proc_read_stdout(handle, buf, count), -9)
+        t.assertEq(proc.proc_read_stderr(handle, buf, count), -9)
     }
 }
 

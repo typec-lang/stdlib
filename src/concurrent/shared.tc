@@ -40,15 +40,15 @@
  * @tparam T The value managed by the owner.
  */
 type Shared<T> = class {
-    let local mb: sender<fn(mut T) -> void>   /* only a `when` posts here: a body's captures are checked */
+    let local mb: sender<fn(mut T) -> void>
 
     /**
-     * @brief The process that owns the value.
+     * @brief The fixed process handle for the owner of the shared value.
      *
      * @details After close(), await gives the final value, frozen, or Crashed when a body
      * failed. Await without closing waits until the last handle is collected.
      */
-    let p: process<T>
+    let const p: process<T>
 
     local mut fn init(*mb: sender<fn(mut T) -> void>, *p: process<T>) {
         this.mb = mb

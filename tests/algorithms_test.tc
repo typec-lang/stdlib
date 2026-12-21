@@ -9,7 +9,7 @@
 from std.testing.test import TestUnit, UnitSet
 from std.cmp import natural, reversed, byKey, thenBy, minOf, maxOf, minBy, maxBy
 from std.sort import sort, sorted, sortBy, sortedBy, binarySearch, lowerBound, isSorted
-from std.iter import map, filter, reduce, forEach, any, all, find, count, flatten, flatMap, zip, take, drop, reverse, fromArray, iterMap, iterFilter, collect, FilterIterator
+from std.iter import map, filter, reduce, forEach, any, all, find, count, flatten, flatMap, zip, take, drop, reverse, fromArray, iterMap, iterFilter, collect, MapIterator, FilterIterator
 from std.common import isNone, unwrapOpt
 from std.concurrent.primitives import ChannelStatus
 from std.math import inf, nan, isNaN
@@ -304,6 +304,17 @@ fn transforms(mut t: TestUnit) {
 }
 
 fn lazyValues(mut t: TestUnit) {
+    let source = fromArray([7, 9])
+    let mapped = new MapIterator<uint, int, int>(source, twice)
+    t.assertTrue(mapped.hasNext())
+    let (firstKey, firstValue) = mapped.next()
+    t.assertEq(firstKey, 0u)
+    t.assertEq(firstValue, 14)
+    let (nextKey, nextValue) = source.next()
+    t.assertEq(nextKey, 1u)
+    t.assertEq(nextValue, 9)
+    t.assertFalse(mapped.hasNext())
+
     let a = new ArrayList<int>([1, 2, 3, 4])
     let it = new FilterIterator<uint, int>(a.getIterator(), even)
     it.fill()

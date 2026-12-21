@@ -32,23 +32,9 @@ type Endian = enum {
  * @brief A growable byte sequence with a separate read position.
  */
 type ByteBuffer = class {
-    /**
-     * @brief The allocated byte storage.
-     *
-     * @note This array includes unused capacity. Use @ref toBytes for a copy
-     * of just the written bytes.
-     */
-    let store: byte[]
-
-    /**
-     * @brief The number of bytes written.
-     */
-    let len: uint
-
-    /**
-     * @brief The next byte to read.
-     */
-    let readPos: uint
+    let local store: byte[]
+    let local len: uint
+    let local readPos: uint
 
     /**
      * @brief Create an empty buffer with space for 16 bytes.
@@ -85,9 +71,22 @@ type ByteBuffer = class {
     /**
      * @brief Measure the written portion of the buffer.
      *
-     * @return The byte count including bytes already read.
+     * @return The byte count including bytes already read. Subtract @ref remaining
+     * to find the current read position.
      */
     fn length() -> uint = this.len
+
+    /**
+     * @brief Borrow the backing array without copying it.
+     *
+     * @details Only the first @ref length bytes belong to the current contents.
+     * The array includes spare capacity. Later writes can change the bytes visible
+     * through this view, even after @ref clear. Borrow once before a loop that
+     * reads many bytes. Use @ref toBytes for an independent snapshot.
+     *
+     * @return A read-only view of the entire storage array.
+     */
+    fn *buffer() -> const (byte[]) = this.store
 
     /**
      * @brief Copy the written portion of the buffer.

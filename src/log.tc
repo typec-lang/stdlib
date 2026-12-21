@@ -122,18 +122,14 @@ type ConsoleSink = class LogSink {
  * @endcode
  */
 type Logger = class {
-    /**
-     * @brief The destination for accepted messages.
-     */
-    let sink: LogSink
-
-    /**
-     * @brief The lowest severity to emit.
-     */
-    let minLevel: LogLevel
+    let local sink: LogSink
+    let local minLevel: LogLevel
 
     /**
      * @brief Set the output destination and minimum severity.
+     *
+     * @details The logger sends messages to this sink for its lifetime.
+     * Use @ref enabled to check the threshold and @ref setLevel to change it.
      *
      * @param sink The destination for log messages.
      * @param minLevel The lowest severity to emit.

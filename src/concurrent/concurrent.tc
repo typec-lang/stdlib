@@ -86,13 +86,10 @@ type WaitGroup = class {
  * @brief A one-shot signal that releases all waiters.
  */
 type Latch = class {
-    /**
-     * @brief Closing this channel releases the waiters.
-     */
-    let gate: channel<uint>
+    let local gate: channel<uint>
 
     /**
-     * @brief Create a latch with a closed gate.
+     * @brief Create a latch whose waiters block until the first signal.
      */
     mut fn init() {
         this.gate = channel<uint>(1u)
@@ -117,10 +114,7 @@ type Latch = class {
  * @brief Guard a callback against repeated execution.
  */
 type Once = class {
-    /**
-     * @brief Whether the callback has already been selected.
-     */
-    let fired: bool
+    let local fired: bool
 
     /**
      * @brief Prepare a fresh guard for a single call.
@@ -131,6 +125,8 @@ type Once = class {
 
     /**
      * @brief Run the callback on the first invocation.
+     *
+     * @details Later calls do nothing. Use a new guard for an independent operation.
      *
      * @param f The operation to run once.
      */

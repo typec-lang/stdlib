@@ -157,16 +157,8 @@ type FileInfo = struct {
  * Only seekable descriptors have a byte position.
  */
 type File = class Reader, Writer {
-    /**
-     * @brief The native file descriptor, or -1 after close.
-     */
-    let fd: int
-
-    /**
-     * @brief Whether this handle has been closed.
-     */
-    let closed: bool
-
+    let local fd: int
+    let local closed: bool
     let local finalOffset: uint
     let local const append: bool
 
@@ -186,6 +178,23 @@ type File = class Reader, Writer {
         this.closed = false
         this.finalOffset = 0u
     }
+
+    /**
+     * @brief Borrow the native descriptor for a low-level operation.
+     *
+     * @details The file retains ownership. A native read or write can change the
+     * shared position. Do not close the descriptor or keep it past @ref close.
+     *
+     * @return The supplied descriptor, or -1 after the first close attempt.
+     */
+    fn descriptor() -> int = this.fd
+
+    /**
+     * @brief Check whether the file has consumed its descriptor.
+     *
+     * @return True after @ref close or @ref closeChecked, even if closing failed.
+     */
+    fn isClosed() -> bool = this.closed
 
     /**
      * @brief Read from the current position, waiting for data on a blocking pipe.

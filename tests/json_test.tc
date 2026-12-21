@@ -129,9 +129,14 @@ fn streaming(mut t: TestUnit) {
     t.assertEq(w.toString(), expected)
     t.assertEq(w.offset(), expected.bytesLength())
     t.assertTrue(w.buffer().length >= w.offset())
+    t.assertTrue(w.buffer() == buf)
     w.reset(0u)
     w.value(JsonValue.Float(2.5))
     t.assertEq(w.toString(), "2.5")
+    w.reset(w.offset())
+    w.bool(false)
+    t.assertEq(w.offset(), 8u)
+    t.assertEq(string(buf.slice(0u, w.offset())), "2.5false")
 }
 
 fn writer() -> JsonWriter = new JsonWriter([], 0u)

@@ -40,7 +40,7 @@ local fn drain(conn: TcpConn) -> string {
 
 local fn vector(mut t: TestUnit, first: uint, second: uint, *expected: string) {
     let actual = overTcp(fn(client: TcpConn, server: TcpConn) -> string {
-        let n = socket.socket_writev(client.fd, "abc".bytes(), first, "DEF".bytes(), second)
+        let n = socket.socket_writev(client.descriptor(), "abc".bytes(), first, "DEF".bytes(), second)
         let bytes = expected.bytes()
         if n < 0 || (n as uint) > bytes.length || (n == 0 && bytes.length > 0u) {
             return "invalid write count " + n
@@ -57,7 +57,7 @@ local fn readSend(mut t: TestUnit, receive: uint, send: uint, expected: string) 
         expectDone(client.writeAll("request".bytes()))
         expectDone(client.shutdown(Shutdown.Write))
         let buf = "-------".bytes()
-        let n = socket.socket_read_send(server.fd, buf, receive, "xyz".bytes(), send)
+        let n = socket.socket_read_send(server.descriptor(), buf, receive, "xyz".bytes(), send)
         if n < 0 || n > 7 || (n as uint) > receive || (n == 0 && receive > 0u) {
             return "invalid receive count " + n
         }

@@ -8,7 +8,7 @@
  */
 from std.testing.test import TestUnit, UnitSet
 from std.supervisor import Supervisor, ChildSpec, RestartStrategy, RestartPolicy, superviseLoop, superviseAll
-from std.common import unwrapOpt, unwrapOptOr
+from std.common import unwrapOptOr
 from std.concurrent.primitives import ProcessStatus, ChannelStatus, exitOf
 from std.timer import timeout
 from std.time import time, fromMillis, fromSecs
@@ -34,8 +34,11 @@ fn shutdown(mut t: TestUnit) {
     sup.shutdown()
     let transient: ChildSpec = {name: "two", start: startChild, policy: RestartPolicy.Transient}
     let group = superviseAll(RestartStrategy.RestForOne, [transient])
+    t.assertTrue(group.strategy == RestartStrategy.RestForOne)
+    t.assertEq(group.maxRestarts, 3u)
+    t.assertEq(group.withinSecs, 5u)
     group.shutdown()
-    let (_, ended) = unwrapOpt(group.loopProc).await()
+    let (_, ended) = group.start().await()
     t.assertTrue(ended == ProcessStatus.Ok)
 }
 

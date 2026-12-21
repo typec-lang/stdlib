@@ -247,7 +247,8 @@ local fn restartSet(
  * @param maxRestarts The maximum restarts allowed in one window; 0 allows none.
  * @param withinSecs Inclusive window in seconds. A window longer than the elapsed
  *        time covers all previous restarts.
- * @param ctrlChan The supervisor control channel.
+ * @param ctrlChan Caller-owned shutdown channel. Sending a value requests
+ *        shutdown. Use @ref Supervisor for automatic channel management.
  * @throws If a start callback fails, after all workers it owns have stopped.
  */
 fn superviseLoop(
@@ -291,36 +292,32 @@ fn superviseLoop(
 
 /**
  * @brief Manage child processes and limit repeated restarts.
+ *
+ * @details Choose a fixed restart policy, register children with @ref addChild,
+ * then call @ref start. Keep its process handle to wait for completion. Call
+ * @ref shutdown to request a stop. For a caller-owned control channel, use
+ * @ref superviseLoop.
  */
 type Supervisor = class {
-    /**
-     * @brief The registered child specifications.
-     */
-    let children: ChildSpec[]
+    let local children: ChildSpec[]
 
     /**
      * @brief The restart strategy for the group.
      */
-    let strategy: RestartStrategy
+    let const strategy: RestartStrategy
 
     /**
      * @brief The restart budget for one window.
      */
-    let maxRestarts: uint
+    let const maxRestarts: uint
 
     /**
      * @brief Length of the restart window in seconds.
      */
-    let withinSecs: uint
-    /**
-     * @brief The running supervision process, when started.
-     */
-    let loopProc: Option<process<void>>
+    let const withinSecs: uint
 
-    /**
-     * @brief The control channel used to request shutdown.
-     */
-    let ctrl: Option<channel<uint>>
+    let local loopProc: Option<process<void>>
+    let local ctrl: Option<channel<uint>>
 
     /**
      * @brief Configure the restart strategy and budget.
@@ -385,9 +382,7 @@ type Supervisor = class {
             Option.Some(ch) {
                 let _: ChannelStatus = ch.trySend(1u)
             }
-            Option.None() {
-                // Never started — nothing to do.
-            }
+            Option.None() { }
         }
     }
 }
@@ -399,7 +394,8 @@ type Supervisor = class {
  *
  * @param strategy The restart strategy.
  * @param specs The child process specifications.
- * @return The running supervisor.
+ * @return The running supervisor. Call its @ref start method to retrieve the
+ *         same process for awaiting its exit.
  */
 fn superviseAll(strategy: RestartStrategy, *specs: ChildSpec[]) -> Supervisor {
     let sup: Supervisor = new Supervisor(strategy, 3u, 5u)

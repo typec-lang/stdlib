@@ -122,19 +122,26 @@ fn endpoint(host: string, port: uint) -> Option<Endpoint> {
  * @brief An established TCP byte stream.
  */
 type TcpConn = class {
-    /**
-     * @brief The socket descriptor.
-     */
-    let fd: int
+    let local fd: int
 
     /**
-     * @brief Wrap an existing socket descriptor.
+     * @brief Take ownership of an open socket descriptor.
      *
      * @param fd The open file descriptor.
      */
     mut fn init(fd: int) {
         this.fd = fd
     }
+
+    /**
+     * @brief Borrow the descriptor for a native socket operation.
+     *
+     * @details This object owns the socket. Do not close the borrowed descriptor
+     * or use it after @ref close.
+     *
+     * @return The native descriptor, or -1 after closing the socket.
+     */
+    fn descriptor() -> int = this.fd
 
     /**
      * @brief Read bytes from the connection.
@@ -274,19 +281,26 @@ type TcpConn = class {
  * @brief A listening TCP socket.
  */
 type TcpListener = class {
-    /**
-     * @brief The socket descriptor.
-     */
-    let fd: int
+    let local fd: int
 
     /**
-     * @brief Wrap an existing socket descriptor.
+     * @brief Take ownership of an open socket descriptor.
      *
      * @param fd The open file descriptor.
      */
     mut fn init(fd: int) {
         this.fd = fd
     }
+
+    /**
+     * @brief Borrow the descriptor for a native socket operation.
+     *
+     * @details This object owns the socket. Do not close the borrowed descriptor
+     * or use it after @ref close.
+     *
+     * @return The native descriptor, or -1 after closing the socket.
+     */
+    fn descriptor() -> int = this.fd
 
     /**
      * @brief Wait for an incoming TCP connection.
@@ -418,19 +432,26 @@ type Datagram = struct {
  * @brief A socket for sending and receiving UDP datagrams.
  */
 type UdpSocket = class {
-    /**
-     * @brief The socket descriptor.
-     */
-    let fd: int
+    let local fd: int
 
     /**
-     * @brief Wrap an existing socket descriptor.
+     * @brief Take ownership of an open socket descriptor.
      *
      * @param fd The open file descriptor.
      */
     mut fn init(fd: int) {
         this.fd = fd
     }
+
+    /**
+     * @brief Borrow the descriptor for a native socket operation.
+     *
+     * @details This object owns the socket. Do not close the borrowed descriptor
+     * or use it after @ref close.
+     *
+     * @return The native descriptor, or -1 after closing the socket.
+     */
+    fn descriptor() -> int = this.fd
 
     /**
      * @brief Send one UDP datagram.

@@ -97,9 +97,12 @@ local fn signalPoller(ids: int[], tx: sender<Signal>, stop: receiver<bool>) -> v
  */
 type Subscription = class {
     /**
-     * @brief The subscribed signals, in arrival order. Closed after stop().
+     * @brief Receive signals in arrival order from this subscription's fixed receiver.
+     *
+     * @details The poller closes the channel as it exits during @ref stop.
+     * Buffered signals remain available through this receiver.
      */
-    let events: receiver<Signal>
+    let const events: receiver<Signal>
     let local ids: int[]
     let local stopCh: channel<bool>
     let local poller: process<void>

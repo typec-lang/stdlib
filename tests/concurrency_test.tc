@@ -32,9 +32,13 @@ fn coordination(mut t: TestUnit) {
     latch.wait()
     latch.wait()
     let once = new Once()
-    once.doOnce(fn() {})
+    let runs = channel<int>(1u)
+    let report = runs.getSender()
+    once.doOnce(fn() { report.send(42) })
     once.doOnce(fn() { throw "ran twice" })
-    t.assertTrue(once.fired)
+    let (value, status) = runs.tryRecv()
+    if status != ChannelStatus.Ok { throw "Once skipped its first callback" }
+    t.assertEq(value, 42)
 }
 
 fn workers(mut t: TestUnit) {

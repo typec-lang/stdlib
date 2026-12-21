@@ -14,11 +14,14 @@ from std.fs.fs import Reader, Writer
 
 fn buffer(mut t: TestUnit) {
     let b = new ByteBuffer(0u)
+    let borrowed = b.buffer()
     b.ensureCapacity(2u)
     b.writeByte(65)
     b.writeBytes("BC".bytes())
     b.writeString("é")
     t.assertEq(b.length(), 5u)
+    t.assertTrue(borrowed == b.buffer())
+    t.assertEq(borrowed[0u] as uint, 65u)
     t.assertEq(unwrap(b.readByte()) as uint, 65u)
     t.assertTrue(isErr(b.readBytes(5u)))
     t.assertEq(b.remaining(), 4u)
@@ -29,6 +32,8 @@ fn buffer(mut t: TestUnit) {
     b.clear()
     t.assertEq(b.length(), 0u)
     b.write("go".bytes())
+    t.assertTrue(borrowed == b.buffer())
+    t.assertEq(borrowed[0u] as uint, 103u)
     b.flush()
     b.close()
     let data = b.toBytes()
@@ -41,7 +46,7 @@ fn buffer(mut t: TestUnit) {
 fn checkAppend(mut t: TestUnit, b: ByteBuffer, expected: string, pos: uint) {
     t.assertEq(hex.encode(b.toBytes()), expected)
     t.assertEq(b.length(), expected.bytesLength() / 2u)
-    t.assertEq(b.readPos, pos)
+    t.assertEq(b.length() - b.remaining(), pos)
 }
 
 fn appends(mut t: TestUnit) {
@@ -58,7 +63,7 @@ fn appends(mut t: TestUnit) {
         partial.writeByte(1)
         partial.writeByte(2)
         t.assertEq(unwrap(partial.readByte()) as uint, 1u)
-        let sources = [partial.store]
+        let sources = [partial.buffer()]
         t.assertEq(unwrap(partial.write(sources[0u], 0u)), 0u)
         checkAppend(t, partial, "0102", 1u)
         t.assertEq(unwrap(partial.write(sources[0u], count)), 4u)
@@ -68,19 +73,19 @@ fn appends(mut t: TestUnit) {
     let roomy = new ByteBuffer(8u)
     roomy.writeByte(1)
     roomy.writeByte(2)
-    let prefixes = [roomy.store]
+    let prefixes = [roomy.buffer()]
     t.assertEq(unwrap(roomy.write(prefixes[0u], 3u)), 3u)
     checkAppend(t, roomy, "0102010200", 0u)
 
     let full = new ByteBuffer(data)
     t.assertEq(unwrap(full.readByte()) as uint, 1u)
-    let blocks = [full.store]
+    let blocks = [full.buffer()]
     full.writeBytes(blocks[0u])
     checkAppend(t, full, "010203010203", 1u)
 
     let spare = new ByteBuffer(4u)
     spare.writeByte(7)
-    let storage = [spare.store]
+    let storage = [spare.buffer()]
     spare.write(storage[0u])
     checkAppend(t, spare, "0707000000", 0u)
 }

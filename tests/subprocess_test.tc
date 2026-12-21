@@ -96,6 +96,8 @@ fn outputStatus(mut t: TestUnit) {
     let r = unwrap(cmd.output())
     t.assertEq(r.status.code, 7)
     t.assertFalse(r.status.signaled)
+    t.assertFalse(r.stdoutTruncated)
+    t.assertFalse(r.stderrTruncated)
     t.assertEq(r.stdout.length, 3u)
     t.assertEq(r.stderr.length, 2u)
     if r.stdout.length == 3u && r.stderr.length == 2u {
@@ -104,6 +106,24 @@ fn outputStatus(mut t: TestUnit) {
         t.assertEq(r.stdout[2u], 1 as byte)
         t.assertEq(r.stderr[0u], 128 as byte)
         t.assertEq(r.stderr[1u], 0 as byte)
+    }
+    foreach limit in [0u, 1u, 2u, 3u, 4u] {
+        let part = unwrap(cmd.output(limit))
+        t.assertEq(part.status.code, r.status.code)
+        t.assertEq(part.status.signaled, r.status.signaled)
+        t.assertEq(part.stdoutTruncated, limit < r.stdout.length)
+        t.assertEq(part.stderrTruncated, limit < r.stderr.length)
+        t.assertEq(part.stdout.length, if limit < 3u => limit else 3u)
+        t.assertEq(part.stderr.length, if limit < 2u => limit else 2u)
+        foreach i in 0u, part.stdout.length { t.assertEq(part.stdout[i], r.stdout[i]) }
+        foreach i in 0u, part.stderr.length { t.assertEq(part.stderr[i], r.stderr[i]) }
+    }
+    match cmd.envVar("", "invalid").output(0u) {
+        Result.Err(e) {
+            t.assertTrue(e.stage == OutputStage.Configure)
+            t.assertEq(e.code, -22)
+        }
+        Result.Ok(_) { t.fail("zero limit skipped command validation") }
     }
 }
 

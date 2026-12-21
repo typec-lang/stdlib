@@ -60,7 +60,17 @@ type ProcOutput = struct {
     /**
      * @brief Captured standard error bytes.
      */
-    stderr: byte[]
+    stderr: byte[],
+
+    /**
+     * @brief Whether any bytes after the stdout prefix were discarded.
+     */
+    stdoutTruncated: bool,
+
+    /**
+     * @brief Whether any bytes after the stderr prefix were discarded.
+     */
+    stderrTruncated: bool
 }
 
 /**
@@ -474,10 +484,26 @@ type Command = class {
      * subprocess library codes. Capture preserves the negative platform errno
      * even if cleanup also fails.
      *
+     * This overload retains every byte. Pass a per-stream limit to bound memory.
+     *
      * @return The status and both byte streams, or the first @ref OutputError.
      * @see OutputStage
      */
-    mut fn output() -> Result<ProcOutput, OutputError> {
+    mut fn output() -> Result<ProcOutput, OutputError> = this.output(18446744073709551615u)
+
+    /**
+     * @brief Capture the first @p limit bytes of each stream and drain the rest.
+     *
+     * @details Stdout and stderr have independent limits. A stream's truncation
+     * flag is set only when at least one byte is discarded. Zero retains no bytes.
+     * The child continues to run and both pipes are drained before waiting. This
+     * bounds retained output, with no deadline on the child's running time.
+     *
+     * @param limit Maximum bytes to retain per stream. Storage grows on demand.
+     * @return The status, byte prefixes and truncation flags, or the first @ref OutputError.
+     * @see ProcOutput
+     */
+    mut fn output(limit: uint) -> Result<ProcOutput, OutputError> {
         let invalid = this.configurationError()
         if invalid != 0 { return outputError(OutputStage.Configure, invalid) }
         match this.launch(PIPE_STDOUT | PIPE_STDERR) {
@@ -485,6 +511,10 @@ type Command = class {
             Result.Ok(child) {
                 let out: byte[] = []
                 let err: byte[] = []
+                let outLen = 0u
+                let errLen = 0u
+                let outCut = false
+                let errCut = false
                 let outBuf = new byte[](8192u, 0)
                 let errBuf = new byte[](8192u, 0)
                 while true {
@@ -495,13 +525,26 @@ type Command = class {
                         return outputError(OutputStage.Capture, n)
                     }
                     if n == 0 && m == 0 { break }
-                    appendChunk(out, outBuf, n as uint)
-                    appendChunk(err, errBuf, m as uint)
+                    if n > 0 && !outCut {
+                        let (next, cut) = appendChunk(out, outBuf, n as uint, outLen, limit)
+                        outLen = next
+                        outCut = cut
+                    }
+                    if m > 0 && !errCut {
+                        let (next, cut) = appendChunk(err, errBuf, m as uint, errLen, limit)
+                        errLen = next
+                        errCut = cut
+                    }
                 }
                 match child.wait() {
                     Result.Err(e) { return outputError(OutputStage.Wait, e) }
                     Result.Ok(status) {
-                        let result: ProcOutput = {status: status, stdout: out, stderr: err}
+                        out.resize(outLen, 0)
+                        err.resize(errLen, 0)
+                        let result: ProcOutput = {
+                            status: status, stdout: out, stderr: err,
+                            stdoutTruncated: outCut, stderrTruncated: errCut
+                        }
                         return Result.Ok(result)
                     }
                 }
@@ -515,9 +558,15 @@ local fn outputError(stage: OutputStage, code: int) -> Result<ProcOutput, Output
     return Result.Err(err)
 }
 
-local fn appendChunk(mut acc: byte[], chunk: byte[], n: uint) -> void {
-    if n == 0u { return }
-    let at = acc.length
-    acc.resize(at + n, 0 as byte)
-    acc.copyFrom(at, if n == chunk.length => chunk else chunk.slice(0u, n))
+local fn appendChunk(mut acc: byte[], chunk: byte[], n: uint, used: uint, limit: uint) -> (uint, bool) {
+    let room = limit - used
+    let take = if n > room => room else n
+    if take == 0u { return (used, true) }
+    let end = used + take
+    if end > acc.length {
+        let grown = if acc.length > limit - acc.length => limit else acc.length * 2u
+        acc.resize(if grown < end => end else grown, 0)
+    }
+    acc.copyFrom(used, if take == chunk.length => chunk else chunk.slice(0u, take))
+    return (end, n > room)
 }

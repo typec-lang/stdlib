@@ -23,9 +23,15 @@ from std.common import Result
  */
 type Instant = struct { nanos: uint }
 /**
- * @brief A nonnegative length of time stored in `nanos`.
+ * @brief A nonnegative interval stored as a total number of nanoseconds.
+ *
+ * @details Use @ref fromMillis or @ref fromSecs for whole milliseconds or
+ * seconds. For a finer interval, construct `{totalNanos: 500u}` directly.
+ * A duration has no clock origin. Use @ref Instant for a calendar timestamp.
+ * @see millis
+ * @see secs
  */
-type Duration = struct { nanos: uint }
+type Duration = struct { totalNanos: uint }
 
 /**
  * @brief Calendar date and time fields without an attached time zone.
@@ -156,8 +162,8 @@ namespace time {
      * @param d The duration.
      */
     fn sleep(d: Duration) -> void {
-        if d.nanos == 0u { return }
-        let ms = d.nanos / NANOS_PER_MILLI + (if d.nanos % NANOS_PER_MILLI != 0u => 1u else 0u)
+        if d.totalNanos == 0u { return }
+        let ms = d.totalNanos / NANOS_PER_MILLI + (if d.totalNanos % NANOS_PER_MILLI != 0u => 1u else 0u)
         sys.sys_sleep_ms(ms)
     }
 }
@@ -171,7 +177,7 @@ namespace time {
  */
 fn fromMillis(ms: uint) -> Duration {
     if ms > 18446744073709u { throw "fromMillis: the duration does not fit in 64-bit nanoseconds" }
-    return {nanos: ms * NANOS_PER_MILLI}
+    return {totalNanos: ms * NANOS_PER_MILLI}
 }
 
 /**
@@ -183,7 +189,7 @@ fn fromMillis(ms: uint) -> Duration {
  */
 fn fromSecs(s: uint) -> Duration {
     if s > 18446744073u { throw "fromSecs: the duration does not fit in 64-bit nanoseconds" }
-    return {nanos: s * NANOS_PER_SEC}
+    return {totalNanos: s * NANOS_PER_SEC}
 }
 
 /**
@@ -192,7 +198,7 @@ fn fromSecs(s: uint) -> Duration {
  * @param d The duration.
  * @return The millisecond count with any remainder discarded.
  */
-fn millis(d: Duration) -> uint = d.nanos / NANOS_PER_MILLI
+fn millis(d: Duration) -> uint = d.totalNanos / NANOS_PER_MILLI
 
 /**
  * @brief Convert a duration to seconds.
@@ -200,7 +206,7 @@ fn millis(d: Duration) -> uint = d.nanos / NANOS_PER_MILLI
  * @param d The duration.
  * @return The number of seconds including the fractional part.
  */
-fn secs(d: Duration) -> f64 = (d.nanos as f64) / (NANOS_PER_SEC as f64)
+fn secs(d: Duration) -> f64 = (d.totalNanos as f64) / (NANOS_PER_SEC as f64)
 
 /**
  * @brief Measure wall-clock time since a time.now() reading.
@@ -215,7 +221,7 @@ fn secs(d: Duration) -> f64 = (d.nanos as f64) / (NANOS_PER_SEC as f64)
 fn elapsed(since: Instant) -> Duration {
     let nowNanos = sys.sys_wallclock_nanos()
     let delta = if nowNanos > since.nanos => nowNanos - since.nanos else 0u
-    return {nanos: delta}
+    return {totalNanos: delta}
 }
 
 /**
@@ -371,5 +377,5 @@ fn parseISO8601(s: string) -> Result<Instant, string> {
  */
 fn elapsedMonotonic(since: Instant) -> Duration {
     let now = time.monotonic().nanos
-    return {nanos: if now > since.nanos => now - since.nanos else 0u}
+    return {totalNanos: if now > since.nanos => now - since.nanos else 0u}
 }

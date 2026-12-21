@@ -18,12 +18,20 @@ fn clocks(mut t: TestUnit) {
     t.assertEq(SECS_PER_DAY, 24u * SECS_PER_HOUR)
     t.assertEq(secs(fromMillis(1250u)), 1.25)
     t.assertEq(millis(fromSecs(3u)), 3000u)
+    let empty: Duration = {totalNanos: 0u}
+    time.sleep(empty)
+    t.assertEq(millis(empty), 0u)
+    t.assertEq(secs(empty), 0.0)
+    let interval: Duration = {totalNanos: fromSecs(3u).totalNanos + 1u}
+    t.assertEq(millis(interval), 3000u)
+    t.assertEq(interval.totalNanos, 3000000001u)
+    t.assertTrue(!isErr(parseISO8601(formatISO8601(time.now()))))
     let start = time.monotonic()
     time.sleep(fromMillis(1u))
-    t.assertTrue(elapsedMonotonic(start).nanos > 0u)
+    t.assertTrue(elapsedMonotonic(start).totalNanos > 0u)
     let future: Instant = {nanos: 0xFFFFFFFFFFFFFFFFu}
-    t.assertEq(elapsed(future).nanos, 0u)
-    t.assertEq(elapsedMonotonic(future).nanos, 0u)
+    t.assertEq(elapsed(future).totalNanos, 0u)
+    t.assertEq(elapsedMonotonic(future).totalNanos, 0u)
     t.assertTrue(time.now().nanos > NANOS_PER_SEC)
 }
 
@@ -111,10 +119,10 @@ fn ranges(mut t: TestUnit) {
     t.assertEq(errCode(fromDateTimeLocal(civilAt(2024, 3u, 31u, 2u, 30u, 0u), berlin)), -3)
     t.assertEq(errCode(fromDateTimeLocal(civilAt(2024, 10u, 27u, 2u, 30u, 0u), berlin)), -2)
     t.assertEq(unwrap(fromDateTimeLocal(civilAt(1970, 1u, 1u, 1u, 0u, 0u), berlin)).nanos, 0u)
-    t.assertEq(fromSecs(18446744073u).nanos, 18446744073000000000u)
-    t.assertEq(fromMillis(18446744073709u).nanos, 18446744073709000000u)
-    t.assertThrows(fn () { if fromSecs(18446744074u).nanos > 0u { } }, "fromSecs: the duration does not fit in 64-bit nanoseconds")
-    t.assertThrows(fn () { if fromMillis(18446744073710u).nanos > 0u { } }, "fromMillis: the duration does not fit in 64-bit nanoseconds")
+    t.assertEq(fromSecs(18446744073u).totalNanos, 18446744073000000000u)
+    t.assertEq(fromMillis(18446744073709u).totalNanos, 18446744073709000000u)
+    t.assertThrows(fn () { if fromSecs(18446744074u).totalNanos > 0u { } }, "fromSecs: the duration does not fit in 64-bit nanoseconds")
+    t.assertThrows(fn () { if fromMillis(18446744073710u).totalNanos > 0u { } }, "fromMillis: the duration does not fit in 64-bit nanoseconds")
 }
 
 fn fromNullableZone(name: string) -> Option<Timezone> {
@@ -142,20 +150,20 @@ fn days(mut t: TestUnit) {
 fn domains(mut t: TestUnit) {
     let hour = SECS_PER_HOUR * NANOS_PER_SEC
     let futureWall: Instant = {nanos: time.now().nanos + hour}
-    t.assertEq(elapsed(futureWall).nanos, 0u)
+    t.assertEq(elapsed(futureWall).totalNanos, 0u)
     let futureMono: Instant = {nanos: time.monotonic().nanos + hour}
-    t.assertEq(elapsedMonotonic(futureMono).nanos, 0u)
+    t.assertEq(elapsedMonotonic(futureMono).totalNanos, 0u)
     let wall = time.now()
     let mono = time.monotonic()
     time.sleep(fromMillis(2u))
-    t.assertTrue(elapsedMonotonic(mono).nanos >= 2000000u)
-    t.assertTrue(elapsed(wall).nanos < hour)
-    let none: Duration = {nanos: 0u}
+    t.assertTrue(elapsedMonotonic(mono).totalNanos >= 2000000u)
+    t.assertTrue(elapsed(wall).totalNanos < hour)
+    let none: Duration = {totalNanos: 0u}
     time.sleep(none)
-    let tiny: Duration = {nanos: 1000u}
+    let tiny: Duration = {totalNanos: 1000u}
     let before = time.monotonic()
     time.sleep(tiny)
-    t.assertTrue(elapsedMonotonic(before).nanos >= NANOS_PER_MILLI)
+    t.assertTrue(elapsedMonotonic(before).totalNanos >= NANOS_PER_MILLI)
     let fraction: Instant = {nanos: 1999999999u}
     t.assertEq(formatISO8601(fraction), "1970-01-01T00:00:01Z")
     t.assertEq(formatISO8601({nanos: 0u}), "1970-01-01T00:00:00Z")
@@ -205,10 +213,10 @@ fn timerContracts(mut t: TestUnit) {
     let stalled = tickChan(fromMillis(1u))
     time.sleep(fromMillis(20u))
     stalled.close()
-    let zero: Duration = {nanos: 0u}
-    t.assertThrows(fn () { every({nanos: 0u}, fn() {}).cancel() }, "every: the interval must be positive")
-    t.assertThrows(fn () { tickChan({nanos: 0u}).close() }, "tickChan: the interval must be positive")
-    let tiny: Duration = {nanos: 1000u}
+    let zero: Duration = {totalNanos: 0u}
+    t.assertThrows(fn () { every({totalNanos: 0u}, fn() {}).cancel() }, "every: the interval must be positive")
+    t.assertThrows(fn () { tickChan({totalNanos: 0u}).close() }, "tickChan: the interval must be positive")
+    let tiny: Duration = {totalNanos: 1000u}
     let fast = channel<int>(8u)
     let fastTx = fast.getSender()
     let start = time.monotonic()
@@ -217,8 +225,8 @@ fn timerContracts(mut t: TestUnit) {
     let (_, sb) = fast.recv()
     rep.cancel()
     t.assertTrue(sa == ChannelStatus.Ok && sb == ChannelStatus.Ok)
-    t.assertTrue(elapsedMonotonic(start).nanos >= 2u * NANOS_PER_MILLI)
-    t.assertEq(zero.nanos, 0u)
+    t.assertTrue(elapsedMonotonic(start).totalNanos >= 2u * NANOS_PER_MILLI)
+    t.assertEq(zero.totalNanos, 0u)
 }
 
 fn main() -> uint {

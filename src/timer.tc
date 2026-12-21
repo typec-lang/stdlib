@@ -35,7 +35,7 @@ local fn runAfter(d: Duration, f: fn() -> void, cancel: receiver<bool>) -> void 
 }
 
 local fn requirePositive(d: Duration, what: string) -> void {
-    if d.nanos == 0u { throw what + ": the interval must be positive" }
+    if d.totalNanos == 0u { throw what + ": the interval must be positive" }
 }
 
 local fn runEvery(d: Duration, f: fn() -> void, cancel: receiver<bool>) -> void {

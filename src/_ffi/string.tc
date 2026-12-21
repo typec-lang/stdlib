@@ -286,10 +286,12 @@ extern __str from "string" = {
     fn to_base64(s: string) -> string
 
     /**
-     * @brief Decode Base64 text.
+     * @brief Decode trusted, padded standard Base64 and repair invalid UTF-8.
      *
-     * @param s The input string.
-     * @return The decoded string; decoded bytes that are not valid UTF-8 become U+FFFD.
+     * @param s The encoded text.
+     * @return Text with one U+FFFD per ill-formed UTF-8 subpart.
+     * @warning This binding does not validate Base64 syntax. For checked text
+     * use `std.encoding.base64.decodeText`. For bytes use `std.encoding.base64.decode`.
      */
     fn from_base64(s: string) -> string
 

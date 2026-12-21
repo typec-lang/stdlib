@@ -48,8 +48,8 @@ local fn hexDigit(b: uint) -> uint {
 /**
  * @brief Convert between byte arrays and Base64 text.
  *
- * @details `encode` writes the standard alphabet with `=` padding to a multiple of four;
- * `encodeUrl` writes the URL-safe alphabet without padding. Both decoders accept padded
+ * @details `encode` writes the standard alphabet with `=` padding to a multiple of four.
+ * `encodeUrl` writes the URL-safe alphabet without padding. Decoders accept padded
  * and unpadded input. Incomplete groups, misplaced padding, characters outside the
  * alphabet and nonzero unused bits in the last group are errors. Each encoder computes
  * its output length first and fills one byte array.
@@ -134,13 +134,37 @@ namespace base64 {
     fn encode(data: byte[]) -> string = base64.encodeWith(data, B64_STD, true)
 
     /**
-     * @brief Decode standard Base64 text, padded or not.
+     * @brief Decode standard Base64 to the original bytes, padded or not.
+     *
+     * @details Preserves arbitrary binary data, including invalid UTF-8.
+     * Use @ref decodeText when the payload must be text.
      *
      * @param s The Base64 text.
      * @return The decoded bytes, or an error naming the bad character's byte index,
      *         misplaced padding or an invalid last group.
      */
     fn decode(s: string) -> Result<byte[], string> = base64.decodeWith(s, B64_STD_INDEX)
+
+    /**
+     * @brief Decode standard Base64 and require a valid UTF-8 payload.
+     *
+     * @details Accepts the same padded or unpadded input as @ref decode.
+     * Embedded NULs and literal U+FFFD characters are preserved.
+     *
+     * @param s The Base64 text.
+     * @return The decoded text, the original Base64 syntax error or
+     * `invalid UTF-8 in Base64` for a well-formed encoding of invalid text.
+     */
+    fn decodeText(s: string) -> Result<string, string> {
+        match base64.decode(s) {
+            Result.Err(e) { return Result.Err(e) }
+            Result.Ok(bytes) {
+                let text = string.validate(bytes)
+                if text == null { return Result.Err("invalid UTF-8 in Base64") }
+                return Result.Ok(text)
+            }
+        }
+    }
 
     /**
      * @brief Encode bytes with the URL-safe Base64 alphabet, without padding.

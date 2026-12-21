@@ -226,6 +226,40 @@ fn codecs(mut t: TestUnit) {
     t.assertTrue(isErr(url.decode("%FF")))
 }
 
+fn base64Text(mut t: TestUnit) {
+    foreach text in ["", "a", "ab", "abc", "π🚀", "a\u{0}b", "\u{FFFD}"] {
+        let wire = base64.encode(text.bytes())
+        t.assertEq(unwrap(base64.decodeText(wire)), text)
+        t.assertEq(unwrap(base64.decodeText(text.toBase64())), text)
+        t.assertEq(wire.fromBase64(), text)
+    }
+    t.assertEq(unwrap(base64.decodeText("YQ")), "a")
+    t.assertEq(unwrap(base64.decodeText("YWI")), "ab")
+    t.assertEq(hex.encode(unwrap(base64.decode("/w=="))), "ff")
+    t.assertEq(hex.encode(unwrap(base64.decode("4oI="))), "e282")
+    t.assertEq("4oI=".fromBase64(), "\u{FFFD}")
+    foreach wire in ["/w==", "4oI=", "7aCA", "wIA=", "Qf9C"] {
+        match base64.decodeText(wire) {
+            Result.Err(e) { t.assertEq(e, "invalid UTF-8 in Base64") }
+            Result.Ok(_) { t.fail("non-text Base64 decoded as text") }
+        }
+    }
+    foreach wire in ["!Q==", "YQ=!", "YQ=", "YQ===", "YR==", "a", "Y Q==", "/w=*", "YQ==YQ=="] {
+        match base64.decode(wire) {
+            Result.Err(syntax) {
+                match base64.decodeText(wire) {
+                    Result.Err(e) {
+                        t.assertEq(e, syntax)
+                        t.assertTrue(e.startsWith("invalid base64"))
+                    }
+                    Result.Ok(_) { t.fail("malformed Base64 accepted as text") }
+                }
+            }
+            Result.Ok(_) { t.fail("malformed Base64 accepted as bytes") }
+        }
+    }
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("buffer", "Read and write cursors", buffer)
     let unit1 = new TestUnit("orders", "Both byte orders", orders)
@@ -233,6 +267,7 @@ fn main() -> uint {
     let unit3 = new TestUnit("transfers", "Blocks, growth, truncation and both file interfaces", transfers)
     let unit4 = new TestUnit("urls", "Path round trips, form plus, all bytes, tails and error positions", urls)
     let unit5 = new TestUnit("appends", "Independent and overlapping writes with and without growth", appends)
-    let suite = new UnitSet("std.bytes", "", [unit0, unit1, unit2, unit3, unit4, unit5])
+    let unit6 = new TestUnit("base64Text", "Base64 syntax and decoded UTF-8 are checked separately", base64Text)
+    let suite = new UnitSet("std.bytes", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6])
     return suite.run()
 }

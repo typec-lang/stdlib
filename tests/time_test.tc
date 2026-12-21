@@ -7,7 +7,7 @@
  * @brief Calendar conversion, duration units and timer delivery.
  */
 from std.testing.test import TestUnit, UnitSet
-from std.time import time, Instant, Duration, DateTime, Timezone, NANOS_PER_MILLI, NANOS_PER_SEC, MILLIS_PER_SEC, SECS_PER_MIN, SECS_PER_HOUR, SECS_PER_DAY, fromMillis, fromSecs, millis, secs, elapsed, elapsedMonotonic, isValidTimezone, loadTimezone, toDateTimeUTC, toDateTimeLocal, fromDateTimeLocal, diffDays, formatISO8601, parseISO8601
+from std.time import time, Instant, MonotonicInstant, Duration, DateTime, Timezone, NANOS_PER_MILLI, NANOS_PER_SEC, MILLIS_PER_SEC, SECS_PER_MIN, SECS_PER_HOUR, SECS_PER_DAY, fromMillis, fromSecs, millis, secs, elapsed, elapsedMonotonic, isValidTimezone, loadTimezone, toDateTimeUTC, toDateTimeLocal, fromDateTimeLocal, diffDays, formatISO8601, parseISO8601
 from std.timer import after, every, afterChan, tickChan, timeout, TICK
 from std.common import unwrap, isErr, unwrapOpt, isNone, Result, Option
 from std.concurrent.primitives import ChannelStatus
@@ -29,10 +29,11 @@ fn clocks(mut t: TestUnit) {
     let start = time.monotonic()
     time.sleep(fromMillis(1u))
     t.assertTrue(elapsedMonotonic(start).totalNanos > 0u)
-    let future: Instant = {nanos: 0xFFFFFFFFFFFFFFFFu}
+    let future: Instant = {unixNanos: 0xFFFFFFFFFFFFFFFFu}
     t.assertEq(elapsed(future).totalNanos, 0u)
-    t.assertEq(elapsedMonotonic(future).totalNanos, 0u)
-    t.assertTrue(time.now().nanos > NANOS_PER_SEC)
+    let futureTick: MonotonicInstant = {nanos: 0xFFFFFFFFFFFFFFFFu}
+    t.assertEq(elapsedMonotonic(futureTick).totalNanos, 0u)
+    t.assertTrue(time.now().unixNanos > NANOS_PER_SEC)
 }
 
 fn calendar(mut t: TestUnit) {
@@ -52,7 +53,7 @@ fn calendar(mut t: TestUnit) {
     let (dt, offset) = toDateTimeLocal(instant, zone)
     t.assertEq(offset, 3600)
     t.assertEq(dt.hour, 13u)
-    t.assertEq(unwrap(fromDateTimeLocal(dt, zone)).nanos, instant.nanos)
+    t.assertEq(unwrap(fromDateTimeLocal(dt, zone)).unixNanos, instant.unixNanos)
 }
 
 fn timers(mut t: TestUnit) {
@@ -100,12 +101,12 @@ fn civilAt(y: int, mo: uint, d: uint, h: uint, mi: uint, s: uint) -> DateTime =
     {year: y, month: mo, day: d, hour: h, minute: mi, second: s}
 
 fn ranges(mut t: TestUnit) {
-    t.assertEq(unwrap(parseISO8601("1970-01-01T00:00:00Z")).nanos, 0u)
-    t.assertEq(unwrap(parseISO8601("1970-01-01T01:00:00+01:00")).nanos, 0u)
+    t.assertEq(unwrap(parseISO8601("1970-01-01T00:00:00Z")).unixNanos, 0u)
+    t.assertEq(unwrap(parseISO8601("1970-01-01T01:00:00+01:00")).unixNanos, 0u)
     t.assertTrue(isErr(parseISO8601("1969-12-31T23:59:59Z")))
     t.assertTrue(isErr(parseISO8601("1970-01-01T00:59:59+01:00")))
-    t.assertEq(unwrap(parseISO8601("2554-07-21T23:34:33Z")).nanos, 18446744073000000000u)
-    t.assertEq(unwrap(parseISO8601("2554-07-22T00:34:33+01:00")).nanos, 18446744073000000000u)
+    t.assertEq(unwrap(parseISO8601("2554-07-21T23:34:33Z")).unixNanos, 18446744073000000000u)
+    t.assertEq(unwrap(parseISO8601("2554-07-22T00:34:33+01:00")).unixNanos, 18446744073000000000u)
     t.assertTrue(isErr(parseISO8601("2554-07-21T23:34:34Z")))
     t.assertTrue(isErr(parseISO8601("2600-01-01T00:00:00Z")))
     t.assertTrue(isErr(parseISO8601("2024-02-30T00:00:00Z")))
@@ -118,7 +119,7 @@ fn ranges(mut t: TestUnit) {
     let berlin = unwrapOpt(fromNullableZone("Europe/Berlin"))
     t.assertEq(errCode(fromDateTimeLocal(civilAt(2024, 3u, 31u, 2u, 30u, 0u), berlin)), -3)
     t.assertEq(errCode(fromDateTimeLocal(civilAt(2024, 10u, 27u, 2u, 30u, 0u), berlin)), -2)
-    t.assertEq(unwrap(fromDateTimeLocal(civilAt(1970, 1u, 1u, 1u, 0u, 0u), berlin)).nanos, 0u)
+    t.assertEq(unwrap(fromDateTimeLocal(civilAt(1970, 1u, 1u, 1u, 0u, 0u), berlin)).unixNanos, 0u)
     t.assertEq(fromSecs(18446744073u).totalNanos, 18446744073000000000u)
     t.assertEq(fromMillis(18446744073709u).totalNanos, 18446744073709000000u)
     t.assertThrows(fn () { if fromSecs(18446744074u).totalNanos > 0u { } }, "fromSecs: the duration does not fit in 64-bit nanoseconds")
@@ -133,30 +134,34 @@ fn fromNullableZone(name: string) -> Option<Timezone> {
 
 fn days(mut t: TestUnit) {
     let day = SECS_PER_DAY * NANOS_PER_SEC
-    let a: Instant = {nanos: 100000000u}
-    let almost: Instant = {nanos: a.nanos + day - 1u}
-    let full: Instant = {nanos: a.nanos + day}
+    let a: Instant = {unixNanos: 100000000u}
+    let almost: Instant = {unixNanos: a.unixNanos + day - 1u}
+    let full: Instant = {unixNanos: a.unixNanos + day}
     t.assertEq(diffDays(a, almost), 0)
     t.assertEq(diffDays(a, full), 1)
     t.assertEq(diffDays(almost, a), 0)
     t.assertEq(diffDays(full, a), -1)
     t.assertEq(diffDays(a, a), 0)
-    let zero: Instant = {nanos: 0u}
-    let last: Instant = {nanos: 18446744073709551615u}
+    let zero: Instant = {unixNanos: 0u}
+    let last: Instant = {unixNanos: 18446744073709551615u}
     t.assertEq(diffDays(zero, last), 213503)
     t.assertEq(diffDays(last, zero), -213503)
 }
 
 fn domains(mut t: TestUnit) {
     let hour = SECS_PER_HOUR * NANOS_PER_SEC
-    let futureWall: Instant = {nanos: time.now().nanos + hour}
+    let futureWall: Instant = {unixNanos: time.now().unixNanos + hour}
     t.assertEq(elapsed(futureWall).totalNanos, 0u)
-    let futureMono: Instant = {nanos: time.monotonic().nanos + hour}
+    let futureMono: MonotonicInstant = {nanos: time.monotonic().nanos + hour}
     t.assertEq(elapsedMonotonic(futureMono).totalNanos, 0u)
     let wall = time.now()
-    let mono = time.monotonic()
+    let mono: MonotonicInstant = time.monotonic()
     time.sleep(fromMillis(2u))
-    t.assertTrue(elapsedMonotonic(mono).totalNanos >= 2000000u)
+    let stop = time.monotonic()
+    t.assertTrue(stop.nanos >= mono.nanos)
+    let delta = elapsedMonotonic(mono)
+    t.assertTrue(delta.totalNanos >= stop.nanos - mono.nanos)
+    t.assertTrue(delta.totalNanos >= 2000000u)
     t.assertTrue(elapsed(wall).totalNanos < hour)
     let none: Duration = {totalNanos: 0u}
     time.sleep(none)
@@ -164,16 +169,16 @@ fn domains(mut t: TestUnit) {
     let before = time.monotonic()
     time.sleep(tiny)
     t.assertTrue(elapsedMonotonic(before).totalNanos >= NANOS_PER_MILLI)
-    let fraction: Instant = {nanos: 1999999999u}
+    let fraction: Instant = {unixNanos: 1999999999u}
     t.assertEq(formatISO8601(fraction), "1970-01-01T00:00:01Z")
-    t.assertEq(formatISO8601({nanos: 0u}), "1970-01-01T00:00:00Z")
-    t.assertEq(formatISO8601({nanos: 18446744073709551615u}), "2554-07-21T23:34:33Z")
+    t.assertEq(formatISO8601({unixNanos: 0u}), "1970-01-01T00:00:00Z")
+    t.assertEq(formatISO8601({unixNanos: 18446744073709551615u}), "2554-07-21T23:34:33Z")
     let kolkata = unwrapOpt(fromNullableZone("Asia/Kolkata"))
-    let (civilTime, offset) = toDateTimeLocal({nanos: 0u}, kolkata)
+    let (civilTime, offset) = toDateTimeLocal({unixNanos: 0u}, kolkata)
     t.assertEq(offset, 19800)
     t.assertEq(civilTime.hour, 5u)
     t.assertEq(civilTime.minute, 30u)
-    let (_, utcOffset) = toDateTimeLocal({nanos: 0u}, unwrapOpt(fromNullableZone("UTC")))
+    let (_, utcOffset) = toDateTimeLocal({unixNanos: 0u}, unwrapOpt(fromNullableZone("UTC")))
     t.assertEq(utcOffset, 0)
 }
 

@@ -17,7 +17,7 @@
  *
  * All wall-clock instants are Unix timestamps in **seconds** (not nanoseconds), negative
  * before 1970. Offsets are seconds east of UTC (Berlin in winter is 3600). The calendar is
- * the proleptic Gregorian one. The public `std.time` layer converts to/from `Instant.nanos`.
+ * the proleptic Gregorian one. The public `std.time` layer converts to/from `Instant.unixNanos`.
  *
  * Return conventions:
  *   - Nullable opaque: null on lookup failure

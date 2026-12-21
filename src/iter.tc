@@ -267,6 +267,56 @@ fn reverse<T>(*arr: T[]) -> new T[] {
     return out
 }
 
+local type ArrayIterator<T> = class Iterator<uint, T> {
+    let local data: T[]
+    let local end: uint
+    let local pos: uint
+
+    mut fn init(*data: T[]) {
+        this.data = data
+        this.end = data.length
+        this.pos = 0u
+    }
+
+    mut fn *hasNext() -> bool {
+        if this.data.length < this.end { this.end = this.data.length }
+        return this.pos < this.end
+    }
+
+    mut fn *next() -> (uint, T) {
+        if this.pos >= this.end || this.pos >= this.data.length {
+            throw "ArrayIterator: no more entries"
+        }
+        let idx = this.pos
+        this.pos = idx + 1u
+        return (idx, this.data[idx])
+    }
+}
+
+/**
+ * @brief Traverse a native array lazily by zero-based index.
+ *
+ * @details Each call allocates one independent cursor and borrows @p values.
+ * Changes to unread elements are visible. Each `hasNext()` shortens the original
+ * range if the array has shrunk. Appending cannot extend the range or restart an
+ * exhausted cursor. Use `foreach` directly for an ordinary loop.
+ *
+ * @code
+ * let it = fromArray([1, 2, 3])
+ * let doubled = collect(iterMap(it, fn(*x: int) -> int = x * 2))
+ * @endcode
+ *
+ * @tparam T The element type.
+ * @param values The array retained by this cursor. Reference elements keep their identities.
+ * @return An iterator over indices and elements.
+ * @warning Calling `next()` after exhaustion throws "ArrayIterator: no more entries".
+ * @see iterMap
+ * @see iterFilter
+ */
+fn fromArray<T>(*values: T[]) -> new Iterator<uint, T> {
+    return new ArrayIterator<T>(values)
+}
+
 /**
  * @brief A lazy transformation of iterator values.
  *

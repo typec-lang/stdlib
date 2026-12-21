@@ -9,7 +9,7 @@
 from std.testing.test import TestUnit, UnitSet
 from std.cmp import natural, reversed, byKey, thenBy, minOf, maxOf, minBy, maxBy
 from std.sort import sort, sorted, sortBy, sortedBy, binarySearch, lowerBound, isSorted
-from std.iter import map, filter, reduce, forEach, any, all, find, count, flatten, flatMap, zip, take, drop, reverse, iterMap, iterFilter, collect, FilterIterator
+from std.iter import map, filter, reduce, forEach, any, all, find, count, flatten, flatMap, zip, take, drop, reverse, fromArray, iterMap, iterFilter, collect, FilterIterator
 from std.common import isNone, unwrapOpt
 from std.concurrent.primitives import ChannelStatus
 from std.math import inf, nan, isNaN
@@ -320,6 +320,89 @@ fn lazyValues(mut t: TestUnit) {
     t.assertFalse(stream.hasNext())
 }
 
+fn arrayTraversal(mut t: TestUnit) {
+    let empty: int[] = []
+    let none = fromArray(empty)
+    empty.push(1)
+    t.assertFalse(none.hasNext())
+    t.assertEq(collect(none).length, 0u)
+    let one = fromArray([7])
+    t.assertTrue(one.hasNext())
+    t.assertTrue(one.hasNext())
+    let (zero, seven) = one.next()
+    t.assertEq(zero, 0u)
+    t.assertEq(seven, 7)
+    t.assertFalse(one.hasNext())
+    t.assertThrows(fn () {
+        let it = fromArray([1])
+        let (_, first) = it.next()
+        let (_, past) = it.next()
+        if first == past { }
+    }, "ArrayIterator: no more entries")
+
+    let a = [1, 2, 3]
+    let left = fromArray(a)
+    let right = fromArray(a)
+    let stream = iterMap(iterFilter(fromArray(a), even), twice)
+    t.assertTrue(left.hasNext())
+    let (i, v) = left.next()
+    t.assertEq(i, 0u)
+    t.assertEq(v, 1)
+    a[0u] = 8
+    a[1u] = 4
+    a.push(6)
+    let (j, w) = right.next()
+    t.assertEq(j, 0u)
+    t.assertEq(w, 8)
+    let (k, x) = left.next()
+    t.assertEq(k, 1u)
+    t.assertEq(x, 4)
+    let out = collect(stream)
+    t.assertEq(out.length, 2u)
+    t.assertEq(out[0u], 16)
+    t.assertEq(out[1u], 8)
+    t.assertTrue(left.hasNext())
+    a.resize(1u, 0)
+    t.assertFalse(left.hasNext())
+    a.push(9)
+    a.push(10)
+    t.assertFalse(left.hasNext())
+
+    let growing = [1, 2, 3]
+    let clipped = fromArray(growing)
+    growing.resize(1u, 0)
+    t.assertTrue(clipped.hasNext())
+    growing.push(4)
+    t.assertEq(collect(clipped).length, 1u)
+    t.assertThrows(fn () {
+        let shrinking = [1]
+        let it = fromArray(shrinking)
+        if it.hasNext() {
+            shrinking.resize(0u, 0)
+            let (_, v) = it.next()
+            if v > 0 { }
+        }
+    }, "ArrayIterator: no more entries")
+
+    let original = [9]
+    let it = fromArray([original])
+    let (_, alias) = it.next()
+    alias[0u] = 8
+    t.assertEq(original[0u], 8)
+    let refs: string?[] = ["a", null, "b"]
+    let copied = collect(fromArray(refs))
+    t.assertEq(copied.length, 3u)
+    t.assertEq(copied[0u] ?? "", "a")
+    t.assertNull(copied[1u])
+    t.assertEq(copied[2u] ?? "", "b")
+    let numbers: int?[] = [null, 0, 3, 4]
+    let kept = collect(iterFilter(fromArray(numbers), keepNullOrEven))
+    t.assertEq(kept.length, 3u)
+    t.assertNull(kept[0u])
+    t.assertEq(kept[1u] ?? -1, 0)
+    t.assertEq(kept[2u] ?? -1, 4)
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("ordering", "Ordering and insertion boundaries", ordering)
     let unit1 = new TestUnit("transforms", "Eager array transforms", transforms)
@@ -328,5 +411,6 @@ fn main() -> uint {
     let unit4 = new TestUnit("sorting", "Run boundaries, stability, copies, searches and comparison counts", sorting)
     let unit5 = new TestUnit("lazyNulls", "Nullable filtering, predicate counts, exhaustion and slices", lazyNulls)
     let suite = new UnitSet("std.algorithms", "", [unit0, unit1, unit2, unit3, unit4, unit5])
+    suite.addUnit(new TestUnit("arrayTraversal", "Lazy array cursors, updates and exhaustion", arrayTraversal))
     return suite.run()
 }

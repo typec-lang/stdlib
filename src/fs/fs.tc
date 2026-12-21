@@ -632,7 +632,11 @@ namespace fs {
     }
 
     /**
-     * @brief Rename/move a file or directory. Status.Done() on success.
+     * @brief Rename a file or directory on the same filesystem.
+     *
+     * @details A regular file can replace an existing file in one operation.
+     * If the operating system refuses the move, the destination is left in place.
+     * Open handles may prevent replacement on Windows.
      *
      * @param from The current path.
      * @param to The destination path.

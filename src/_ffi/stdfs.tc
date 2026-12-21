@@ -61,7 +61,7 @@ extern fs from "stdfs" = {
     fn fs_rmdir(path: string) -> int
 
     /**
-     * @brief Rename/move a file or directory.
+     * @brief Rename on one filesystem, replacing an existing regular file if permitted.
      *
      * @param src The source.
      * @param dest The destination.

@@ -8,6 +8,11 @@
  */
 
 /**
+ * @brief Own a compiled expression until the last reference is collected.
+ */
+type RegexHandle = opaque<ptr>
+
+/**
  * @brief Native string prototype methods and byte-buffer helpers.
  *
  * @details Binding order must match the string plugin, including padding slots
@@ -571,4 +576,59 @@ extern __str from "string" = {
      * @return The parsed value, or zero when no run was found or it overflows.
      */
     fn next_uint(buf: byte[], start: uint, end: uint, mut out: uint[]) -> uint
+
+    /**
+     * @brief Compile a POSIX extended pattern for repeated use.
+     *
+     * @param pattern The NUL-free expression.
+     * @param ignoreCase Enable case-insensitive matching.
+     * @return A managed handle, or `null` for an invalid pattern.
+     */
+    fn regex_compile(pattern: string, ignoreCase: bool) -> RegexHandle?
+
+    /**
+     * @brief Check for a whole or partial match.
+     *
+     * @param s The NUL-free subject.
+     * @param re The compiled expression.
+     * @return Whether the expression matched anywhere.
+     */
+    fn regex_matches(s: string, re: RegexHandle) -> bool
+
+    /**
+     * @brief Find the first match, including an empty one.
+     *
+     * @param s The NUL-free subject.
+     * @param re The compiled expression.
+     * @return The matched text or `null` if there is no match.
+     */
+    fn regex_search(s: string, re: RegexHandle) -> string?
+
+    /**
+     * @brief Replace every nonoverlapping match with literal text.
+     *
+     * @param s The NUL-free subject.
+     * @param re The compiled expression.
+     * @param replacement The literal text to insert.
+     * @return The resulting string.
+     */
+    fn regex_replace(s: string, re: RegexHandle, replacement: string) -> string
+
+    /**
+     * @brief Split at every match and keep empty fields.
+     *
+     * @param s The NUL-free subject.
+     * @param re The compiled expression.
+     * @return The fields between matches.
+     */
+    fn regex_split(s: string, re: RegexHandle) -> string[]
+
+    /**
+     * @brief Collect the full matches in source order.
+     *
+     * @param s The NUL-free subject.
+     * @param re The compiled expression.
+     * @return The matching strings, without captured subgroups.
+     */
+    fn regex_extract_all(s: string, re: RegexHandle) -> string[]
 }

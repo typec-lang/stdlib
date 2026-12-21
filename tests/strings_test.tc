@@ -9,7 +9,7 @@
 from std.testing.test import TestUnit, UnitSet
 from std.encoding import hex
 from std._ffi.string import __str
-from std.text import lines
+from std.text import lines, Regex
 
 fn valid(s: string) -> bool = string.validate(s.bytes()) != null
 
@@ -145,11 +145,81 @@ fn lineEndings(mut t: TestUnit) {
     lineCase(t, "é\r🌙\n\r", ["é\r🌙", "\r"])
 }
 
+fn compiledRegex(mut t: TestUnit) {
+    t.assertNull(Regex.compile("["))
+    t.assertNull(Regex.compile("[", true))
+    let oversized = "[^" + "[:digit:]".repeat(65u)
+    t.assertNull(Regex.compile(oversized))
+    t.assertFalse("x".matches(oversized))
+    t.assertNull(Regex.compile("a\u{0}b"))
+    let pattern = "([a-z]+)([0-9]+)"
+    let exact = Regex.compile(pattern)
+    let folded = Regex.compile(pattern, true)
+    if exact == null || folded == null {
+        t.fail("Valid pattern rejected")
+        return
+    }
+
+    let inputs = ["", "AA5", "a0", "xa01:yx2", "7/b3_", "a1b2c3", "no digits"]
+    foreach s in inputs {
+        t.assertEq(exact.matches(s), s.matches(pattern))
+        t.assertEq(exact.search(s) ?? "", s.search(pattern))
+        t.assertEq(exact.replace(s, "#"), s.replacePattern(pattern, "#"))
+        t.assertEq("|".join(exact.split(s)), "|".join(s.splitByPattern(pattern)))
+        t.assertEq("|".join(exact.extractAll(s)), "|".join(s.extractAll(pattern)))
+    }
+    t.assertTrue(folded.matches("AA5"))
+    t.assertFalse(exact.matches("AA5"))
+    t.assertNull(exact.search("AA5"))
+    t.assertEq(folded.search("AA5") ?? "", "AA5")
+    t.assertEq(folded.replace("X1", "$1"), "$1")
+    t.assertEq(folded.replace("X1", "a\u{0}b"), "a\u{0}b")
+    let literal = Regex.compile("^🙂$")
+    if literal == null {
+        t.fail("Valid UTF-8 literal rejected")
+        return
+    }
+    t.assertTrue(literal.matches("🙂"))
+    t.assertFalse(literal.matches("\u{F642}"))
+    t.assertEq(",".join(folded.extractAll("A1-b2")), "A1,b2")
+    t.assertEq(",".join(folded.split("A1-b2")), ",-,")
+    t.assertFalse("text".matches("["))
+    t.assertEq("text".search("["), "")
+    t.assertEq("text".replacePattern("[", "#"), "text")
+    t.assertEq("text".splitByPattern("[")[0u], "text")
+    t.assertEq("text".extractAll("[").length, 0u)
+}
+
+fn emptyRegex(mut t: TestUnit) {
+    let empty = Regex.compile("x*")
+    let start = Regex.compile("^")
+    let end = Regex.compile("$")
+    if empty == null || start == null || end == null {
+        t.fail("Valid zero-width pattern rejected")
+        return
+    }
+    t.assertEq(empty.search("abc") ?? "missing", "")
+    t.assertTrue(empty.matches(""))
+    t.assertEq(empty.replace("", "-"), "-")
+    t.assertEq(empty.replace("é🙂", "-"), "-é-🙂-")
+    t.assertEq(empty.extractAll("é🙂").length, 3u)
+    t.assertEq(",".join(empty.split("é🙂")), ",é,🙂,")
+    t.assertEq(",".join("abc".splitByPattern("x*")), ",a,b,c,")
+    t.assertEq(empty.replace("abc", "longer"), "longeralongerblongerclonger")
+    t.assertEq(start.replace("abc", "-"), "-abc")
+    t.assertEq(end.replace("abc", "-"), "abc-")
+    t.assertEq(",".join(start.split("abc")), ",abc")
+    t.assertEq(",".join(end.split("abc")), "abc,")
+    t.assertEq(end.extractAll("abc").length, 1u)
+}
+
 fn main() -> uint {
     let unit0 = new TestUnit("utf8Boundaries", "Trim, filter and truncate keep whole characters", utf8Boundaries)
     let unit1 = new TestUnit("builtins", "Every string slot through its built-in method", builtins)
     let unit2 = new TestUnit("byteHelpers", "Byte copies, searches, moves and number scans", byteHelpers)
     let suite = new UnitSet("std.strings", "", [unit0, unit1, unit2])
     suite.addUnit(new TestUnit("lineEndings", "Split at LF and CRLF while preserving lone CR", lineEndings))
+    suite.addUnit(new TestUnit("compiledRegex", "Reuse a pattern and keep flags and matches independent", compiledRegex))
+    suite.addUnit(new TestUnit("emptyRegex", "Advance by whole characters after an empty match", emptyRegex))
     return suite.run()
 }

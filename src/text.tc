@@ -4,11 +4,12 @@
 
 /**
  * @file text.tc
- * @brief String construction, number parsing and text layout.
+ * @brief String construction, number parsing, layout and reusable patterns.
  */
 
 from std.common import Result
 from std.core import ToString
+from std._ffi.string import __str, RegexHandle
 
 /**
  * @brief Accumulate string fragments before joining them.
@@ -374,4 +375,90 @@ fn padEnd(s: string, width: uint, fill: string) -> string {
  */
 fn lines(s: string) -> string[] {
     return s.splitByLines()
+}
+
+/**
+ * @brief Reuse a POSIX extended regular expression across strings.
+ *
+ * @details Compile once when the same pattern serves many inputs. Each call starts
+ * at the beginning of its subject. Character classes and case folding follow the
+ * platform engine and locale. Subjects must contain no NUL characters.
+ * The collector releases the native expression when it becomes unreachable.
+ *
+ * @code
+ * let digits = Regex.compile("[0-9]+")
+ * if digits != null {
+ *     let ids = digits.extractAll("id=2 id=18")
+ * }
+ * @endcode
+ */
+type Regex = class {
+    let local handle: RegexHandle
+
+    local mut fn init(*handle: RegexHandle) {
+        this.handle = handle
+    }
+
+    /**
+     * @brief Compile a case-sensitive expression.
+     *
+     * @param pattern A POSIX extended regular expression.
+     * @return A reusable expression, or `null` for an invalid pattern or embedded NUL.
+     */
+    static fn compile(pattern: string) -> Regex? = Regex.compile(pattern, false)
+
+    /**
+     * @brief Compile an expression with a fixed case policy.
+     *
+     * @param pattern A POSIX extended regular expression.
+     * @param ignoreCase Use case-insensitive matching for every operation.
+     * @return A reusable expression, or `null` for an invalid pattern or embedded NUL.
+     */
+    static fn compile(pattern: string, ignoreCase: bool) -> Regex? {
+        if pattern.contains("\u{0}") { return null }
+        let handle = __str.regex_compile(pattern, ignoreCase)
+        if handle == null { return null }
+        return new Regex(handle)
+    }
+
+    /**
+     * @brief Check whether the expression matches anywhere.
+     *
+     * @param s The NUL-free subject. Use `^` and `$` in the pattern to match the whole string.
+     * @return Whether at least one match exists.
+     */
+    fn matches(s: string) -> bool = __str.regex_matches(s, this.handle)
+
+    /**
+     * @brief Find the first match.
+     *
+     * @param s The NUL-free subject.
+     * @return The matching text, including `""` for an empty match, or `null` if absent.
+     */
+    fn search(s: string) -> string? = __str.regex_search(s, this.handle)
+
+    /**
+     * @brief Replace every nonoverlapping match.
+     *
+     * @param s The NUL-free subject.
+     * @param replacement Literal text. Capture references have no special meaning.
+     * @return The resulting string.
+     */
+    fn replace(s: string, replacement: string) -> string = __str.regex_replace(s, this.handle, replacement)
+
+    /**
+     * @brief Split at each match, keeping empty fields.
+     *
+     * @param s The NUL-free subject.
+     * @return The text between matches, or just @p s when there is no match.
+     */
+    fn split(s: string) -> string[] = __str.regex_split(s, this.handle)
+
+    /**
+     * @brief Collect full, nonoverlapping matches in source order.
+     *
+     * @param s The NUL-free subject.
+     * @return All matches, without separate entries for captured subgroups.
+     */
+    fn extractAll(s: string) -> string[] = __str.regex_extract_all(s, this.handle)
 }

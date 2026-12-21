@@ -10,64 +10,6 @@
 from std.core import Hashable, Equatable, Iterator, Iterable
 from std.collections.interfaces import Set
 
-/**
- * @brief Iterator over a HashSet, yielding (ordinal, element) pairs.
- *
- * @details Drives `foreach idx, element in set { }`.
- *
- * @tparam T The element type.
- */
-type HashSetIterator<T: Hashable & Equatable<T>> = class Iterator<uint, T> {
-    let local keys: T[]
-    let local state: uint[]
-    let local capacity: uint
-    let local pos: uint
-    let local idx: uint
-
-    /**
-     * @brief Iterate over occupied slots in the set.
-     *
-     * @param keys The key slots.
-     * @param state The occupancy of each slot.
-     * @param capacity The number of allocated slots.
-     */
-    mut fn init(*keys: T[], *state: uint[], capacity: uint) {
-        this.keys = keys
-        this.state = state
-        this.capacity = capacity
-        this.pos = 0
-        this.idx = 0
-    }
-
-    /**
-     * @brief Check whether another entry is available.
-     *
-     * @return True when another call to `next` can yield an entry.
-     */
-    mut fn hasNext() -> bool {
-        while this.pos < this.capacity {
-            if this.state[this.pos] == 1 {
-                return true
-            }
-            this.pos = this.pos + 1
-        }
-        return false
-    }
-
-    /**
-     * @brief Advance the iterator.
-     *
-     * @return The next key and value.
-     */
-    mut fn *next() -> (uint, T) {
-        let i = this.pos
-        this.pos = this.pos + 1
-        let returnIdx = this.idx
-        this.idx = this.idx + 1
-        return (returnIdx, this.keys[i])
-    }
-}
-
 // Set slots hold T? so removal can drop the element; the state array says which slots are live.
 local type SetSlotIterator<T: Hashable & Equatable<T>> = class Iterator<uint, T> {
     let local keys: T?[]
@@ -282,9 +224,11 @@ type HashSet<T: Hashable & Equatable<T>> = class Set<T>, Iterable<uint, T> {
     }
 
     /**
-     * @brief Returns an iterator for foreach: foreach ordinal, element in set { }.
+     * @brief Traverse each element once in unspecified order.
      *
-     * @return A new iterator yielding consecutive ordinals from zero and each element.
+     * @warning Finish iteration before modifying the set.
+     *
+     * @return A fresh iterator yielding consecutive ordinals from zero and each element.
      */
     fn *getIterator() -> new Iterator<uint, T> {
         return new SetSlotIterator<T>(this.keys, this.state)

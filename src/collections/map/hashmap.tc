@@ -28,64 +28,6 @@ type MapEntry<K, V> = struct {
     value: V
 }
 
-/**
- * @brief Iterator over a HashMap, yielding (key, value) pairs in slot order.
- *
- * @details Drives `foreach key, value in map { }`.
- *
- * @tparam K The key type.
- * @tparam V The value type.
- */
-type HashMapIterator<K: Hashable & Equatable<K>, V> = class Iterator<K, V> {
-    let local keyData: K[]
-    let local valData: V[]
-    let local slotState: uint[]
-    let local capacity: uint
-    let local pos: uint
-
-    /**
-     * @brief Iterate over occupied slots in the map.
-     *
-     * @param keyData The key slots.
-     * @param valData The value slots.
-     * @param slotState The occupancy of each slot.
-     * @param capacity The number of allocated slots.
-     */
-    mut fn init(*keyData: K[], *valData: V[], *slotState: uint[], capacity: uint) {
-        this.keyData = keyData
-        this.valData = valData
-        this.slotState = slotState
-        this.capacity = capacity
-        this.pos = 0
-    }
-
-    /**
-     * @brief Check whether another entry is available.
-     *
-     * @return True when another call to `next` can yield an entry.
-     */
-    mut fn hasNext() -> bool {
-        while this.pos < this.capacity {
-            if this.slotState[this.pos] == 1 {
-                return true
-            }
-            this.pos = this.pos + 1
-        }
-        return false
-    }
-
-    /**
-     * @brief Advance the iterator.
-     *
-     * @return The next key and value.
-     */
-    mut fn *next() -> (K, V) {
-        let idx = this.pos
-        this.pos = this.pos + 1
-        return (this.keyData[idx], this.valData[idx])
-    }
-}
-
 // Map slots hold K? and V? so removal can drop both references. V? flattens when V is
 // already nullable; nullValue keeps one null of type V so reads need no boxing.
 local type MapSlotIterator<K: Hashable & Equatable<K>, V> = class Iterator<K, V> {
@@ -429,9 +371,11 @@ type HashMap<K: Hashable & Equatable<K>, V> = class Map<K, V>, Iterable<K, V> {
     }
 
     /**
-     * @brief Returns an iterator for foreach: foreach key, value in map { }.
+     * @brief Traverse each key and its value once.
      *
-     * @return A new iterator over the stored entries, in slot order.
+     * @warning Finish iteration before modifying the map.
+     *
+     * @return A fresh iterator in the same slot order as `entries()`.
      */
     fn *getIterator() -> new Iterator<K, V> {
         return new MapSlotIterator<K, V>(this.keyData, this.valData, this.nullValue, this.slotState)

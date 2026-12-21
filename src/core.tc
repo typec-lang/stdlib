@@ -112,10 +112,9 @@ type Clone<T> = interface {
  * `hasNext()` only looks ahead. Calling it several times in a row returns the same
  * answer and consumes nothing, and once it returns false it keeps returning false.
  *
- * @warning Call `next()` only after `hasNext()` returned true. The standard collections
- * do not check this, so a call past the end can return a stale or default value
- * instead of failing. Changing the source collection during a traversal leaves the
- * remaining entries unspecified: start a new traversal after the change.
+ * @warning Call `next()` only after `hasNext()` returns true. Calling `next()` after
+ * exhaustion has unspecified behavior. After modifying a collection, start a new
+ * traversal with `getIterator()`.
  *
  * @tparam U The iteration key type.
  * @tparam V The value type.

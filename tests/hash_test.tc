@@ -10,7 +10,7 @@ from std.testing.test import TestUnit, UnitSet
 from std.collections.map.hashmap import HashMap
 from std.collections.set.hashset import HashSet
 from std.collections.interfaces import Collection, Map, Set
-from std.core import Hashable, Equatable, Comparable, ToString
+from std.core import Hashable, Equatable, Comparable, ToString, Iterable, Iterator
 
 type Key = class Hashable, Equatable<Key>, Comparable<Key>, ToString {
     let n: uint
@@ -52,12 +52,19 @@ fn checkKeys(mut t: TestUnit) {
     let pairs = m.entries()
     t.assertEq(pairs[0u].key.n, 5u)
     t.assertEq(pairs[0u].value, 30)
-    let it = m.getIterator()
+    let entries: Iterable<Key, int> = m
+    let it: Iterator<Key, int> = entries.getIterator()
+    let second = entries.getIterator()
     t.assertTrue(it.hasNext())
     let (key, value) = it.next()
     t.assertTrue(key.eq(b))
     t.assertEq(value, 30)
     t.assertFalse(it.hasNext())
+    t.assertTrue(second.hasNext())
+    let (storedKey, storedValue) = second.next()
+    t.assertTrue(storedKey == b)
+    t.assertEq(storedValue, 30)
+    t.assertFalse(second.hasNext())
     m.forEach(fn(k: Key, v: int) {
         if k.n != 5u || v != 30 { throw "unexpected map entry" }
     })
@@ -80,12 +87,21 @@ fn checkKeys(mut t: TestUnit) {
     t.assertTrue(set.contains(b))
     t.assertEq(set.size(), 1u)
     t.assertTrue(set.toArray()[0u].eq(b))
-    let cursor = s.getIterator()
+    let elements: Iterable<uint, Key> = s
+    let cursor = elements.getIterator()
+    let another = elements.getIterator()
+    t.assertTrue(cursor.hasNext())
     t.assertTrue(cursor.hasNext())
     let (index, item) = cursor.next()
     t.assertEq(index, 0u)
     t.assertTrue(item.eq(b))
     t.assertFalse(cursor.hasNext())
+    t.assertFalse(cursor.hasNext())
+    t.assertTrue(another.hasNext())
+    let (ordinal, survivor) = another.next()
+    t.assertEq(ordinal, 0u)
+    t.assertTrue(survivor == b)
+    t.assertFalse(another.hasNext())
     set.clear()
     t.assertTrue(set.isEmpty())
 }

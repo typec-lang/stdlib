@@ -10,47 +10,22 @@
 from std.core import Iterator, Iterable, Clone
 from std.collections.interfaces import List
 
-/**
- * @brief Iterator over an ArrayList, yielding (index, element) pairs.
- *
- * @details Drives `foreach idx, value in list { }`.
- *
- * @tparam T The element type.
- */
-type ArrayListIterator<T> = class Iterator<uint, T> {
+local type ArrayListIterator<T> = class Iterator<uint, T> {
     let local data: T[]
     let local len: uint
     let local pos: uint
 
-    /**
-     * @brief Iterate over the occupied prefix of the list.
-     *
-     * @param data The input data.
-     * @param len The number of stored elements.
-     */
-    mut fn init(*data: T[], len: uint) {
+    mut fn init(*data: T[]) {
         this.data = data
-        this.len = len
-        this.pos = 0
+        this.len = data.length
+        this.pos = 0u
     }
 
-    /**
-     * @brief Check whether another entry is available.
-     *
-     * @return True when another call to `next` can yield an entry.
-     */
-    fn hasNext() -> bool {
-        return this.pos < this.len
-    }
+    fn hasNext() -> bool = this.pos < this.len
 
-    /**
-     * @brief Advance the iterator.
-     *
-     * @return The next key and value.
-     */
     mut fn *next() -> (uint, T) {
         let idx = this.pos
-        this.pos = this.pos + 1
+        this.pos = idx + 1u
         return (idx, this.data[idx])
     }
 }
@@ -308,12 +283,14 @@ type ArrayList<T> = class List<T>, Iterable<uint, T>, Clone<ArrayList<T>> {
     }
 
     /**
-     * @brief Returns an iterator for foreach: foreach idx, val in list { }.
+     * @brief Traverse the list in index order.
      *
-     * @return A new iterator over the stored entries.
+     * @warning Finish iteration before modifying the list.
+     *
+     * @return A fresh iterator yielding each zero-based index and its element.
      */
     fn *getIterator() -> new Iterator<uint, T> {
-        return new ArrayListIterator<T>(this.data, this.data.length)
+        return new ArrayListIterator<T>(this.data)
     }
 
     /**

@@ -10,73 +10,6 @@
 from std.core import Iterator, Iterable
 from std.collections.interfaces import Deque
 
-/**
- * @brief Traverse a circular array of elements in front-to-back order.
- *
- * @details A view over a caller's ring buffer: element `i` is at slot
- * `(head + i) % capacity`. `ArrayDeque.getIterator()` does not use it, because the
- * deque stores `T?` slots and keeps stored nulls apart. The constructor checks the
- * dimensions once, so `next` stays a plain index.
- *
- * @tparam T The element type.
- */
-type ArrayDequeIterator<T> = class Iterator<uint, T> {
-    let local data: T[]
-    let local head: uint
-    let local capacity: uint
-    let local len: uint
-    let local pos: uint
-
-    /**
-     * @brief Traverse a circular array from its head.
-     *
-     * @param data The ring buffer.
-     * @param head The slot of the first element.
-     * @param capacity The number of ring slots, at most `data.length`.
-     * @param len The number of stored elements, at most @p capacity.
-     * @throws If @p capacity exceeds `data.length`, @p len exceeds @p capacity, or a
-     *         nonzero @p capacity has @p head outside it. A zero capacity with zero
-     *         length and head is a valid empty view.
-     */
-    mut fn init(*data: T[], head: uint, capacity: uint, len: uint) {
-        if capacity > data.length {
-            throw "ArrayDequeIterator: capacity exceeds the buffer"
-        }
-        if len > capacity {
-            throw "ArrayDequeIterator: length exceeds capacity"
-        }
-        if (capacity == 0u && head != 0u) || (capacity > 0u && head >= capacity) {
-            throw "ArrayDequeIterator: head outside capacity"
-        }
-        this.data = data
-        this.head = head
-        this.capacity = capacity
-        this.len = len
-        this.pos = 0
-    }
-
-    /**
-     * @brief Check whether another entry is available.
-     *
-     * @return True when another call to `next` can yield an entry.
-     */
-    fn hasNext() -> bool {
-        return this.pos < this.len
-    }
-
-    /**
-     * @brief Advance the iterator.
-     *
-     * @return The next key and value.
-     */
-    mut fn *next() -> (uint, T) {
-        let ordinal = this.pos
-        let slot = (this.head + this.pos) % this.capacity
-        this.pos = this.pos + 1
-        return (ordinal, this.data[slot])
-    }
-}
-
 // A nullable slot can hold a real null. The length determines which slots are occupied.
 local type DequeSlotIterator<T> = class Iterator<uint, T> {
     let local data: T?[]
@@ -303,7 +236,7 @@ type ArrayDeque<T> = class Deque<T>, Iterable<uint, T> {
      *
      * @warning Finish iteration before modifying the deque.
      *
-     * @return A new iterator over the stored entries.
+     * @return A fresh iterator yielding consecutive ordinals from zero and each element.
      */
     fn *getIterator() -> new Iterator<uint, T> {
         return new DequeSlotIterator<T>(this.data, this.nullElement, this.head, this.count)

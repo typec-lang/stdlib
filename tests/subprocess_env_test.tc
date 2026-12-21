@@ -7,7 +7,7 @@
  * @brief Command environment replacement, name matching and launch errors.
  */
 from std.testing.test import TestUnit, UnitSet
-from std.subprocess.subprocess import Command
+from std.subprocess.subprocess import Command, OutputStage
 from std._ffi.stdproc import proc
 from std.common import Result, unwrap, expectDone, isNone, unwrapOpt
 from std.sys import sys
@@ -103,7 +103,13 @@ fn rejected(mut t: TestUnit, dir: string, key: string, value: string) {
         }
     }
     t.assertEq(errorCode(cmd.run()), -22)
-    t.assertEq(errorCode(cmd.output()), -22)
+    match cmd.output() {
+        Result.Err(e) {
+            t.assertTrue(e.stage == OutputStage.Configure)
+            t.assertEq(e.code, -22)
+        }
+        Result.Ok(_) { t.fail("output launched a child with an invalid environment") }
+    }
     t.assertFalse(fs.exists(dir + "/marker"))
     if fs.exists(dir + "/marker") { expectDone(fs.remove(dir + "/marker")) }
 }

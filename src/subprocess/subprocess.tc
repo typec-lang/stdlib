@@ -64,6 +64,49 @@ type ProcOutput = struct {
 }
 
 /**
+ * @brief The operation that failed while collecting a child's output.
+ */
+type OutputStage = enum {
+    /**
+     * @brief The command was invalid before launch.
+     */
+    Configure,
+
+    /**
+     * @brief The operating system or subprocess library could not start the child.
+     */
+    Spawn,
+
+    /**
+     * @brief Reading a pipe failed.
+     */
+    Capture,
+
+    /**
+     * @brief The child started, but its termination status was unavailable.
+     */
+    Wait
+}
+
+/**
+ * @brief A failure of @ref Command.output, distinct from a child's exit status.
+ *
+ * @details Check @c stage before interpreting @c code. A missing executable
+ * and a pipe I/O error can both have code -5.
+ */
+type OutputError = struct {
+    /**
+     * @brief The first operation that failed.
+     */
+    stage: OutputStage,
+
+    /**
+     * @brief The original code from the command, subprocess library or pipe.
+     */
+    code: int
+}
+
+/**
  * @brief A spawned child process.
  *
  * @details The native handle owns the process identifier and pipes. Wait
@@ -121,7 +164,8 @@ type Child = class {
     /**
      * @brief Check for completion without blocking.
      *
-     * @return The exit status or null if no status is available yet.
+     * @return The exit status or null while running or when no status can be obtained.
+     * Use @ref wait to distinguish a wait failure.
      * @see wait
      */
     mut fn tryWait() -> ExitStatus? {
@@ -320,8 +364,9 @@ type Command = class {
      * setting supplies both the spelling and the value.
      *
      * An empty name, an `=` in the name or a NUL in either argument leaves the entries
-     * unchanged. Further calls to envVar are ignored. Each call to start, run or output
-     * returns Err(-22) before launching a child. Build a new Command to retry.
+     * unchanged. Further calls to envVar are ignored. Both @ref start and @ref run
+     * return `Err(-22)`. @ref output reports `OutputStage.Configure` with code
+     * -22 before launching a child. Build a new Command to retry.
      *
      * @param key The variable name.
      * @param value The value, which may be empty or contain `=`.
@@ -362,15 +407,34 @@ type Command = class {
      * @brief Launch the child.
      *
      * @details Connects the streams named by `pipeFlags`. An invalid envVar setting
-     * returns Err(-22) before launch. Spawn errors include -5 for a missing executable
-     * and -6 for permission denied (see std._ffi.stdproc).
+     * returns `Err(-22)`. An empty argument vector or an embedded NUL in a
+     * program, argument, directory or raw environment entry returns `Err(-1)`.
+     * Spawn errors include -5 for a missing executable (including an empty
+     * name) and -6 for permission denied (see std._ffi.stdproc).
      *
      * @return A handle to the child or an error code.
      */
     fn *start() -> Result<Child, int> = this.startWith(this.pipeFlags)
 
+    local fn configurationError() -> int {
+        if this.envError != 0 { return this.envError }
+        if this.argv.length == 0u || this.workdir.contains("\u{0}") { return -1 }
+        foreach arg in this.argv {
+            if arg.contains("\u{0}") { return -1 }
+        }
+        foreach entry in this.envp {
+            if entry.contains("\u{0}") { return -1 }
+        }
+        return 0
+    }
+
     local fn *startWith(flags: int) -> Result<Child, int> {
-        if this.envError != 0 { return Result.Err(this.envError) }
+        let invalid = this.configurationError()
+        if invalid != 0 { return Result.Err(invalid) }
+        return this.launch(flags)
+    }
+
+    local fn *launch(flags: int) -> Result<Child, int> {
         let program = this.argv[0u]
         let (handle, code) = proc.proc_spawn(program, this.argv, this.envp, this.workdir, flags)
         if code != 0 {
@@ -402,14 +466,22 @@ type Command = class {
      * @details A single reader drains whichever pipes are ready, so capture needs
      * only one free blocking thread. The child is reaped after both streams end or
      * killed and reaped on a read error. Standard input is inherited and `pipeFlags`
-     * is left unchanged.
+     * is left unchanged. A nonzero child exit is a successful capture.
      *
-     * @return The exit status with stdout and stderr bytes, or an error code including
-     * -22 for an invalid envVar setting.
+     * Check @ref OutputError.stage first. Configure reports an invalid argument
+     * vector, directory or raw environment entry (-1), or the error recorded
+     * by @ref envVar (usually -22). Spawn and Wait use
+     * subprocess library codes. Capture preserves the negative platform errno
+     * even if cleanup also fails.
+     *
+     * @return The status and both byte streams, or the first @ref OutputError.
+     * @see OutputStage
      */
-    mut fn output() -> Result<ProcOutput, int> {
-        match this.startWith(PIPE_STDOUT | PIPE_STDERR) {
-            Result.Err(e) { return Result.Err(e) }
+    mut fn output() -> Result<ProcOutput, OutputError> {
+        let invalid = this.configurationError()
+        if invalid != 0 { return outputError(OutputStage.Configure, invalid) }
+        match this.launch(PIPE_STDOUT | PIPE_STDERR) {
+            Result.Err(e) { return outputError(OutputStage.Spawn, e) }
             Result.Ok(child) {
                 let out: byte[] = []
                 let err: byte[] = []
@@ -420,14 +492,14 @@ type Command = class {
                     if n < 0 {
                         child.close()
                         let _ = child.wait()
-                        return Result.Err(n)
+                        return outputError(OutputStage.Capture, n)
                     }
                     if n == 0 && m == 0 { break }
                     appendChunk(out, outBuf, n as uint)
                     appendChunk(err, errBuf, m as uint)
                 }
                 match child.wait() {
-                    Result.Err(e) { return Result.Err(e) }
+                    Result.Err(e) { return outputError(OutputStage.Wait, e) }
                     Result.Ok(status) {
                         let result: ProcOutput = {status: status, stdout: out, stderr: err}
                         return Result.Ok(result)
@@ -436,6 +508,11 @@ type Command = class {
             }
         }
     }
+}
+
+local fn outputError(stage: OutputStage, code: int) -> Result<ProcOutput, OutputError> {
+    let err: OutputError = { stage: stage, code: code }
+    return Result.Err(err)
 }
 
 local fn appendChunk(mut acc: byte[], chunk: byte[], n: uint) -> void {

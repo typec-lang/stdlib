@@ -105,7 +105,8 @@ extern proc from "stdproc" = {
      *
      * @details Repeated waits return the same status. If the child died from a
      * signal, `signaled` is 1 and `exit_code` holds the signal number. Otherwise
-     * `signaled` is 0 and `exit_code` holds the child's exit code.
+     * `signaled` is 0 and `exit_code` holds the child's exit code. If another
+     * waiter already consumed the status, the binding reports -8 (system error).
      *
      * @param child The child process.
      * @return `(exit_code, signaled, code)`. The last field is zero on success,
@@ -116,16 +117,13 @@ extern proc from "stdproc" = {
     /**
      * @brief Non-blocking status check (WNOHANG).
      *
-     * @details   exited    - 1 if terminated, 0 if still running
-     *   exit_code - valid only when exited=1
-     *   signaled  - 1 if killed by signal (valid only when exited=1)
+     * @details A collected exit or signal is cached. All three fields are zero
+     * while the child runs or if no status could be collected. Use @ref proc_wait
+     * for a blocking wait with an error code.
      *
      * @param child The child process.
-     * @details exited is 1 for any end, a normal exit or a signal; then exit_code holds the
-     * code or the signal number, as wait does. All three are 0 while the child runs. After
-     * the child is reaped, by this call or by wait, every call returns the same result.
-     *
-     * @return (exited, exit_code, signaled).
+     * @return `(exited, exit_code, signaled)`. When exited is 1, exit_code holds
+     * the signal number if signaled is 1 and the exit code otherwise.
      */
     fn proc_try_wait(mut child: ChildHandle) -> (int, int, int)
 

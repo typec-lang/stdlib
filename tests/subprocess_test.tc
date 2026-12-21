@@ -7,8 +7,8 @@
  * @brief Exit codes, environment overrides and child process pipes.
  */
 from std.testing.test import TestUnit, UnitSet
-from std.subprocess.subprocess import Command, PIPE_STDIN, PIPE_STDOUT, PIPE_STDERR
-from std.common import unwrap, expectDone, isErr
+from std.subprocess.subprocess import Command, OutputStage, PIPE_STDIN, PIPE_STDOUT, PIPE_STDERR
+from std.common import Result, unwrap, expectDone, isErr
 from std.sys import sys
 from std.os import os, env
 from std.timer import timeout
@@ -50,6 +50,61 @@ fn commands(mut t: TestUnit) {
     t.assertEq(output.status.code, 0)
     t.assertEq(string(output.stdout), "hello")
     t.assertEq(string(output.stderr), "bad")
+}
+
+fn errorCode<T>(r: Result<T, int>) -> int = match r {
+    Result.Err(code) => code,
+    Result.Ok(_) => 0
+}
+
+fn outputStatus(mut t: TestUnit) {
+    match new Command("./missing-output-child-8351.exe").output() {
+        Result.Err(e) {
+            t.assertTrue(e.stage == OutputStage.Spawn)
+            t.assertEq(e.code, -5)
+        }
+        Result.Ok(_) { t.fail("missing executable started") }
+    }
+    match new Command("").output() {
+        Result.Err(e) {
+            t.assertTrue(e.stage == OutputStage.Spawn)
+            t.assertEq(e.code, -5)
+        }
+        Result.Ok(_) { t.fail("empty program name accepted") }
+    }
+    let empty = new Command("empty")
+    empty.argv.resize(0u, "")
+    let raw = new Command("raw")
+    raw.envp.push("NUL=value\u{0}suffix")
+    let cases = [empty, raw, new Command("bad\u{0}program"),
+        new Command("args").arg("a\u{0}b"), new Command("cwd").cwd("d\u{0}ir")]
+    foreach invalid in cases {
+        match invalid.output() {
+            Result.Err(e) {
+                t.assertTrue(e.stage == OutputStage.Configure)
+                t.assertEq(e.code, -1)
+            }
+            Result.Ok(_) { t.fail("invalid command started") }
+        }
+        t.assertEq(errorCode(invalid.start()), -1)
+        t.assertEq(errorCode(invalid.run()), -1)
+    }
+    let cmd = if sys.platform() == "windows"
+        => new Command("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command",
+            "[Console]::OpenStandardOutput().Write([byte[]](0,255,1),0,3); [Console]::OpenStandardError().Write([byte[]](128,0),0,2); exit 7"])
+        else new Command("/bin/sh").args(["-c", "printf '\\000\\377\\001'; printf '\\200\\000' >&2; exit 7"])
+    let r = unwrap(cmd.output())
+    t.assertEq(r.status.code, 7)
+    t.assertFalse(r.status.signaled)
+    t.assertEq(r.stdout.length, 3u)
+    t.assertEq(r.stderr.length, 2u)
+    if r.stdout.length == 3u && r.stderr.length == 2u {
+        t.assertEq(r.stdout[0u], 0 as byte)
+        t.assertEq(r.stdout[1u], 255 as byte)
+        t.assertEq(r.stdout[2u], 1 as byte)
+        t.assertEq(r.stderr[0u], 128 as byte)
+        t.assertEq(r.stderr[1u], 0 as byte)
+    }
 }
 
 fn pipes(mut t: TestUnit) {
@@ -135,6 +190,7 @@ fn main() -> uint {
     let unit1 = new TestUnit("pipes", "Write, read and terminate owned children", pipes)
     let unit2 = new TestUnit("environment", "Inherited and explicit environments", childEnvironment)
     let unitC = new TestUnit("capture", "Stderr filled first, both streams past capacity, reuse, flags, duplicate keys, signals", capture)
-    let suite = new UnitSet("std.subprocess", "", [unitC, unit0, unit1, unit2])
+    let unitS = new TestUnit("outputStatus", "Distinguish configuration, launch and nonzero exit with binary data", outputStatus)
+    let suite = new UnitSet("std.subprocess", "", [unitC, unitS, unit0, unit1, unit2])
     return suite.run()
 }

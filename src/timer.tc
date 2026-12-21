@@ -175,9 +175,11 @@ local fn runTimeoutBody<R>(f: fn() -> R, out: sender<R>) -> void {
 /**
  * @brief Limit how long to wait for an operation.
  *
- * @details Runs @p f in its own process and waits, without polling, for whichever comes
- * first: its result, its failure or the deadline. The losing side is stopped: on expiry
- * the task is killed, so its work does not continue, and on success the timer is released.
+ * @details Runs @p f in its own process and waits for its result, failure
+ * or the deadline. On success it asks the timer to stop.
+ *
+ * @warning If the deadline wins, `timeout` asks the task to stop and returns
+ * without waiting for it to exit. The task can still have side effects.
  *
  * @param d The duration.
  * @param f The operation to run.

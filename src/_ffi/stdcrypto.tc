@@ -10,11 +10,10 @@
 /**
  * @brief Low-level cryptography API.
  *
- * @details std.random uses `crypto_random_bytes` for UUIDs and NanoIDs and `crypto_sha1`
- * for name-based UUIDs. No other module wraps this binding, so code that needs a digest,
- * an HMAC or random bytes imports it directly and converts results with std.encoding
- * (`hex.encode`, `base64.encode`). Byte arrays are read for the call only; every result
- * is a new collector-owned array.
+ * @details `std.random` uses `crypto_random_bytes` for UUID versions 4 and 7
+ * and `crypto_sha1` for version 5. NanoID uses `std._ffi.stdrandom`.
+ * The binding reads input arrays only during the call. Returned byte arrays
+ * are new and owned by the collector.
  *
  * Vendors:
  *   SHA-256/HMAC-SHA-256  — Brad Conte (public domain)

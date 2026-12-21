@@ -103,14 +103,13 @@ extern proc from "stdproc" = {
     /**
      * @brief Wait for the child to exit. Suspends until it terminates.
      *
-     * @details   exit_code - normal exit code, OR terminating signal number if signaled=1
-     *   signaled  - 1 if killed by signal, 0 if exited normally
-     *   errno     - 0 on success, negative errno if wait itself failed
+     * @details Repeated waits return the same status. If the child died from a
+     * signal, `signaled` is 1 and `exit_code` holds the signal number. Otherwise
+     * `signaled` is 0 and `exit_code` holds the child's exit code.
      *
      * @param child The child process.
-     * @details Calling it again after the child ended returns the same result.
-     *
-     * @return (exit_code, signaled, code): code is 0, or a library code on failure.
+     * @return `(exit_code, signaled, code)`. The last field is zero on success,
+     * a subprocess library code on wait failure, or `-EINVAL` for a null handle.
      */
     fn proc_wait(mut child: ChildHandle) -> (int, int, int)
 
@@ -131,33 +130,36 @@ extern proc from "stdproc" = {
     fn proc_try_wait(mut child: ChildHandle) -> (int, int, int)
 
     /**
-     * @brief Send an arbitrary signal to the child.
+     * @brief Send a signal to the child. Windows accepts 9 and 15.
      *
      * @param child The child process.
      * @param sig The signal number.
-     * @return 0 on success (also when the child was already reaped), or a library code.
+     * @return 0 on success or if reaped, a library code on failure, or
+     * `-EINVAL` for a null handle.
      */
     fn proc_signal(mut child: ChildHandle, sig: int) -> int
 
     /**
-     * @brief Graceful stop — sends SIGTERM (or TerminateProcess on Windows).
+     * @brief Request termination with SIGTERM or Windows `TerminateProcess`.
      *
-     * @details On POSIX wait then reports signaled=1 with exit_code 15. Windows has no
-     * graceful stop: the child ends at once with exit code 1 and signaled=0.
+     * @details A POSIX child can handle or ignore SIGTERM. Windows requests
+     * exit code 1. Wait separately to observe the final status.
      *
      * @param child The child process.
-     * @return 0 on success, or a library code.
+     * @return 0 on success or if reaped, a library code on failure, or
+     * `-EINVAL` for a null handle.
      */
     fn proc_terminate(mut child: ChildHandle) -> int
 
     /**
-     * @brief Hard stop — sends SIGKILL (or TerminateProcess with force on Windows).
+     * @brief Request termination with SIGKILL or Windows `TerminateProcess`.
      *
-     * @details On POSIX wait then reports signaled=1 with exit_code 9. On Windows the child
-     * ends with exit code 1 and signaled=0.
+     * @details If the request ends the child, POSIX reports signal 9 and
+     * Windows reports exit code 1.
      *
      * @param child The child process.
-     * @return 0 on success, or a library code.
+     * @return 0 on success or if reaped, a library code on failure, or
+     * `-EINVAL` for a null handle.
      */
     fn proc_kill(mut child: ChildHandle) -> int
 

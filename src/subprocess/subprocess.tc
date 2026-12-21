@@ -66,8 +66,9 @@ type ProcOutput = struct {
 /**
  * @brief A spawned child process.
  *
- * @details Holds the opaque, GC-traced child handle; the C side owns the pid + stdio fds behind it.
- * Methods that touch the OS return a Result whose Err carries the negative errno from the FFI.
+ * @details The native handle owns the process identifier and pipes. Wait
+ * and signal operations report subprocess library codes. Pipe failures
+ * carry a negative system error code.
  */
 type Child = class {
     /**
@@ -103,9 +104,10 @@ type Child = class {
     /**
      * @brief Wait for the child to exit (suspends until it terminates).
      *
-     * @details Ok(status) on success, Err(errno) if the wait itself failed.
+     * @details A nonzero child exit code is a successful wait.
      *
-     * @return The exit status or an error code.
+     * @return `Ok(status)` or `Err(code)` with the subprocess library code
+     * if waiting failed.
      */
     mut fn wait() -> Result<ExitStatus, int> {
         let (code, signaled, errno) = proc.proc_wait(this.handle)
@@ -132,10 +134,10 @@ type Child = class {
     /**
      * @brief Request termination using the platform's default mechanism.
      *
-     * @details SIGTERM on POSIX, where wait() then reports signaled with code 15; on Windows
-     * the child ends at once with code 1. Call wait() afterwards to reap the child.
+     * @details Sends SIGTERM on POSIX. The child can handle or ignore it.
+     * Windows requests termination with exit code 1. Call `wait()` to reap the child.
      *
-     * @return Done if the request was sent or a native error.
+     * @return `Done()` on success or `Failed(code)` with a subprocess library code.
      * @see wait
      */
     mut fn terminate() -> Status<int> {
@@ -146,10 +148,10 @@ type Child = class {
     /**
      * @brief Send a signal to the child (e.g. 9 = SIGKILL, 15 = SIGTERM).
      *
-     * @details Done() on success, Failed(errno) on error.
+     * @details On Windows only signals 9 and 15 are supported for a running child.
      *
      * @param signal The signal number.
-     * @return `Done()` on success or `Failed` with the error code.
+     * @return `Done()` on success or `Failed(code)` with a subprocess library code.
      */
     mut fn kill(signal: int) -> Status<int> {
         let r = proc.proc_signal(this.handle, signal)

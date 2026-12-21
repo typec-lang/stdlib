@@ -207,19 +207,16 @@ type File = class Reader, Writer {
     }
 
     /**
-     * @brief Read the entire file from the beginning as UTF-8.
+     * @brief Read a file from the beginning or consume the remaining input of a pipe.
      *
-     * @details Subsequent reads start at the end of the bytes read.
+     * @details A regular file is left at the end of the bytes read. On a pipe,
+     * this waits for EOF. UTF-8 decoding happens after all bytes have arrived.
      *
-     * @return The file contents or an error code.
+     * @return The text or a read error, even if a prefix was already received.
      */
     mut fn readText() -> Result<string, int> {
-        return match readAll(this.fd) {
-            Result.Ok(bytes) => do {
-                let pos = file.file_seek(this.fd, bytes.length as int, SEEK_SET)
-                if pos < 0 { return Result.Err(pos) }
-                return Result.Ok(string(bytes))
-            },
+        return match readAll(this.fd, true) {
+            Result.Ok(bytes) => Result.Ok(string(bytes)),
             Result.Err(e) => Result.Err(e)
         }
     }
@@ -316,25 +313,66 @@ local fn writeAll(fd: int, data: byte[], append: bool) -> int {
     return 0
 }
 
-local fn readAll(fd: int) -> Result<byte[], int> {
-    let (size, statErr) = file.file_stat(fd)
-    if statErr != 0 { return Result.Err(statErr) }
-    let buf: byte[] = new byte[](size, 0)
-    let done = 0u
-    if size > 0u {
-        let first = file.file_read(fd, buf, size, 0u)
-        if first < 0 { return Result.Err(first) }
-        done = first as uint
-    }
-    while done < size {
-        let rest: byte[] = new byte[](size - done, 0)
-        let n = file.file_read(fd, rest, size - done, done)
-        if n < 0 { return Result.Err(n) }
+let local const ESPIPE: int = -29
+let local const READ_CHUNK: uint = 16384u
+
+local fn fillBuffer(fd: int, mut buf: byte[], start: uint) -> int {
+    let done = start
+    while done < buf.length {
+        let n = file.file_read_next(fd, buf, done, buf.length - done)
+        if n < 0 { return n }
         if n == 0 { break }
-        buf.copyFrom(done, rest.slice(0u, n as uint))
         done = done + (n as uint)
     }
-    return Result.Ok(if done == size => buf else buf.slice(0u, done))
+    return done as int
+}
+
+local fn readStream(fd: int) -> Result<byte[], int> {
+    let chunks: byte[][] = []
+    let total = 0u
+    while true {
+        let chunk = new byte[](READ_CHUNK, 0)
+        let n = fillBuffer(fd, chunk, 0u)
+        if n < 0 { return Result.Err(n) }
+        if n == 0 { break }
+        let count = n as uint
+        if count < READ_CHUNK { chunk.resize(count) }
+        chunks.push(chunk)
+        total = total + count
+        if count < READ_CHUNK { break }
+    }
+    if total == READ_CHUNK { return Result.Ok(chunks[0u]) }
+    let bytes = new byte[](total, 0)
+    foreach i, chunk in chunks { bytes.copyFrom(i * READ_CHUNK, chunk) }
+    return Result.Ok(bytes)
+}
+
+local fn readAll(fd: int, advance: bool = false) -> Result<byte[], int> {
+    let pos = file.file_seek(fd, 0, SEEK_CUR)
+    if pos == ESPIPE { return readStream(fd) }
+    if pos < 0 { return Result.Err(pos) }
+    let (size, err) = file.file_stat(fd)
+    if err != 0 { return Result.Err(err) }
+    if size == 0u {
+        if pos == 0 { return readStream(fd) }
+        let start = file.file_seek(fd, 0, SEEK_SET)
+        if start < 0 { return Result.Err(start) }
+        let result = readStream(fd)
+        if result is Result.Err { file.file_seek(fd, pos, SEEK_SET) }
+        return result
+    }
+
+    let buf = new byte[](size, 0)
+    let first = file.file_read(fd, buf, size, 0u)
+    if first < 0 { return Result.Err(first) }
+    let short = first > 0 && (first as uint) < size
+    if advance || short {
+        let current = file.file_seek(fd, first, SEEK_SET)
+        if current < 0 { return Result.Err(current) }
+    }
+    let done = if short => fillBuffer(fd, buf, first as uint) else first
+    if done < 0 { return Result.Err(done) }
+    return Result.Ok(if (done as uint) == size => buf else buf.slice(0u, done as uint))
 }
 
 local fn readFile(path: string) -> Result<byte[], int> {
@@ -381,8 +419,12 @@ fn open(path: string, flags: int) -> Result<File, int> {
 /**
  * @brief Read an entire file as a UTF-8 string.
  *
- * @details Reads the size the file has when opened, continuing after short reads; bytes
- * appended meanwhile are not included. Invalid UTF-8 is repaired as string(bytes) does.
+ * @details For a seekable file with a positive size, reads at most its initial
+ * size, continuing after short reads. Pipes and inputs reporting size zero
+ * are read until EOF. Invalid UTF-8 is repaired after the full read.
+ *
+ * @warning A live stream can block until every writer closes. Use @ref File.read
+ * to process an unbounded stream incrementally.
  *
  * @param path The filesystem path.
  * @return The file contents or an error code, including one from closing the file.
@@ -409,7 +451,9 @@ fn writeText(path: string, content: string) -> Status<int> = writeFile(path, con
 /**
  * @brief Read an entire file as a byte array.
  *
- * @details Same transfer rules as readText.
+ * @details Reads up to the initial size of a seekable file with a positive size.
+ * Pipes and inputs reporting size zero are read until EOF. A read error after
+ * a prefix fails the entire operation.
  *
  * @param path The filesystem path.
  * @return The file contents as bytes or an error code.

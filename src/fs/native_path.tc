@@ -1,0 +1,137 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file native_path.tc
+ * @brief Lexical POSIX and Windows paths. These operations do not follow links.
+ */
+
+from std.fs.path import path
+from std._ffi.stdfs import fs
+
+/** @brief Select the host convention or parse paths for another system. */
+type PathStyle = enum { Native, Posix, Windows }
+
+/**
+ * @brief The root prefix and nonempty segments of a path.
+ * @details A Windows drive-relative prefix such as C: has no trailing separator.
+ * A single leading backslash is rooted on the current drive but is not absolute.
+ */
+type PathParts = struct {
+    root: string,
+    parts: string[],
+    absolute: bool
+}
+
+local fn windows(style: PathStyle) -> bool {
+    return style == PathStyle.Windows || (style == PathStyle.Native && fs.fs_get_separator() == 92u)
+}
+
+local fn drive(p: string) -> bool {
+    if p.length() < 2u || p.charAt(1u) != ":" { return false }
+    let c = p.charCodeAt(0u)
+    return (c >= 65u && c <= 90u) || (c >= 97u && c <= 122u)
+}
+
+local fn parse(p: string, win: bool) -> PathParts {
+    if !win {
+        let rooted = path.isAbsolute(p)
+        return {root: if rooted => "/" else "", parts: path.split(p), absolute: rooted}
+    }
+    let s = p.replaceAll("\\", "/")
+    if drive(s) {
+        let rooted = s.startsWith(":/", 1u)
+        let prefix = s.substring(0u, 2u) + (if rooted => "\\" else "")
+        return {root: prefix, parts: path.split(s.substring(2u, s.length())), absolute: rooted}
+    }
+    let parts = path.split(s)
+    if s.startsWith("//") && !s.startsWith("///") && parts.length >= 2u {
+        let share = "\\\\" + parts[0u] + "\\" + parts[1u] + "\\"
+        return {root: share, parts: parts.slice(2u, parts.length), absolute: true}
+    }
+    return {root: if s.startsWith("/") => "\\" else "", parts: parts, absolute: false}
+}
+
+/**
+ * @brief Work with ordinary filesystem paths. Windows device namespaces are outside this API.
+ */
+namespace nativePath {
+    /**
+     * @brief Separate the root from the remaining components, keeping dot segments.
+     * @param p The path.
+     * @param style The host convention by default.
+     * @return The root, segments and absolute flag.
+     */
+    fn split(p: string, style: PathStyle = PathStyle.Native) -> PathParts = parse(p, windows(style))
+
+    /**
+     * @brief Check whether the path needs a current directory or drive.
+     * @param p The path.
+     * @param style The host convention by default.
+     * @return True for a POSIX root, an absolute drive path or a UNC share.
+     */
+    fn isAbsolute(p: string, style: PathStyle = PathStyle.Native) -> bool = split(p, style).absolute
+
+    /**
+     * @brief Join components under the first nonempty prefix without resolving dots.
+     * @details Later separators are collapsed as in path.join. Trailing separators
+     * are dropped except on roots. Supply a drive or share only in the first part.
+     * @param parts The components, ignoring empty strings.
+     * @param style The host convention by default.
+     * @return The combined path, or an empty string for no components.
+     */
+    fn join(parts: string[], style: PathStyle = PathStyle.Native) -> string {
+        let win = windows(style)
+        if !win {
+            foreach i, part in parts {
+                if !part.isEmpty() {
+                    if i == 0u { return path.join(parts) }
+                    return path.join(parts.slice(i, parts.length))
+                }
+            }
+            return ""
+        }
+        let root = ""
+        let items: string[] = []
+        foreach part in parts {
+            if part.isEmpty() { continue }
+            if root.isEmpty() && items.length == 0u {
+                let first = parse(part, true)
+                root = first.root
+                items = first.parts
+            } else {
+                foreach item in path.split(part.replaceAll("\\", "/")) { items.push(item) }
+            }
+        }
+        return root + "\\".join(items)
+    }
+
+    /**
+     * @brief Remove repeated separators and resolve dot components lexically.
+     * @details Relative parents are retained. A parent cannot escape a root or UNC share.
+     * Normalization can change the meaning of a path containing a symbolic link.
+     * @param p The path.
+     * @param style The host convention by default.
+     * @return A normalized path, or "." for an empty relative path.
+     */
+    fn normalize(p: string, style: PathStyle = PathStyle.Native) -> string {
+        if !windows(style) { return path.normalize(p) }
+        let parsed = parse(p, true)
+        let rooted = parsed.root.endsWith("\\")
+        let out: string[] = []
+        foreach part in parsed.parts {
+            if part == "." { continue }
+            if part == ".." {
+                if out.length > 0u && out[out.length - 1u] != ".." {
+                    out.pop()
+                    continue
+                }
+                if rooted { continue }
+            }
+            out.push(part)
+        }
+        if out.length == 0u && !rooted { return parsed.root + "." }
+        return parsed.root + "\\".join(out)
+    }
+}

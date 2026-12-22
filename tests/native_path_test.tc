@@ -1,0 +1,69 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+from std.common import unwrap, expectDone
+from std.fs.fs import fs, readText, writeText
+from std.fs.native_path import PathStyle, nativePath
+from std.fs.path import path
+from std.sys import sys
+from std.testing.test import TestUnit, UnitSet
+
+fn windows(mut t: TestUnit) {
+    let win = PathStyle.Windows
+    t.assertEq(nativePath.normalize("", win), ".")
+    t.assertEq(nativePath.normalize("C:", win), "C:.")
+    t.assertEq(nativePath.normalize("c:dir/../../a", win), "c:..\\a")
+    t.assertEq(nativePath.normalize("C:/../a\\.\\b//..//", win), "C:\\a")
+    t.assertEq(nativePath.normalize("\\..\\x", win), "\\x")
+    t.assertEq(nativePath.normalize("D:\\a\\..", win), "D:\\")
+    t.assertEq(nativePath.join(["C:", "a", "b"], win), "C:a\\b")
+    t.assertEq(nativePath.join(["C:/", "/a", "", "b/"], win), "C:\\a\\b")
+    t.assertFalse(nativePath.isAbsolute("D:x", win))
+    t.assertFalse(nativePath.isAbsolute("\\tmp", win))
+    t.assertTrue(nativePath.isAbsolute("D:/x", win))
+    t.assertFalse(nativePath.isAbsolute("1:/x", win))
+    let share = "\\\\server\\share\\"
+    let unc = nativePath.split("//server/share/ä/β", win)
+    t.assertTrue(unc.absolute)
+    t.assertEq(unc.root, share)
+    t.assertEq(unc.parts.length, 2u)
+    t.assertEq(unc.parts[0u], "ä")
+    t.assertEq(nativePath.normalize(share + "..\\..\\x/", win), share + "x")
+    t.assertEq(nativePath.join([share, "a/b"], win), share + "a\\b")
+    foreach s in ["a//b/../c", "C:/../", "D:a/../..", share, "\\x\\..", ""] {
+        let n = nativePath.normalize(s, win)
+        t.assertEq(nativePath.normalize(n, win), n)
+    }
+}
+
+fn posix(mut t: TestUnit) {
+    let unix = PathStyle.Posix
+    t.assertEq(nativePath.normalize("a\\b//./c/", unix), "a\\b/c")
+    t.assertEq(nativePath.normalize("/../../a", unix), "/a")
+    t.assertEq(nativePath.normalize("a/../..", unix), "..")
+    t.assertEq(nativePath.normalize("", unix), ".")
+    t.assertEq(nativePath.join(["", "/a", "b"], unix), "/a/b")
+    t.assertEq(nativePath.split("/a\\b/", unix).parts.length, 1u)
+    t.assertFalse(nativePath.isAbsolute("D:/tmp", unix))
+    t.assertTrue(nativePath.isAbsolute("/", unix))
+    t.assertEq(path.normalize("a\\b"), "a\\b")
+}
+
+fn host(mut t: TestUnit) {
+    let root = ".typec-stdlib-test-path-" + sys.pid()
+    expectDone(fs.mkdir(root))
+    let file = nativePath.join([root, "sample"])
+    t.assertEq(file, root + (if sys.platform() == "windows" => "\\" else "/") + "sample")
+    expectDone(writeText(file, "ok"))
+    t.assertEq(unwrap(readText(nativePath.normalize(file))), "ok")
+    expectDone(fs.remove(file))
+    expectDone(fs.remove(root))
+}
+
+fn main() -> uint {
+    let a = new TestUnit("windows", "Drives and UNC roots", windows)
+    let b = new TestUnit("posix", "Literal backslashes and slash roots", posix)
+    let c = new TestUnit("host", "Native file round trip", host)
+    return new UnitSet("std.fs.native_path", "", [a, b, c]).run()
+}

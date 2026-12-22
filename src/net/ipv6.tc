@@ -1,0 +1,194 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file ipv6.tc
+ * @brief Numeric IPv6 endpoints, TCP streams and UDP datagrams.
+ * @details Addresses use two unsigned words, most significant first.
+ * Supply a numeric interface index separately for a scoped destination.
+ * IPv6 sockets are IPv6-only. Use localAddr6 and peer6 on TCP streams.
+ */
+
+from std.common import Option, Result
+from std._ffi.stdsocket import socket
+from std.net.net import TcpConn, TcpListener
+
+/** @brief The high and low 64 bits of a numeric IPv6 address. */
+type IPv6 = struct { hi: uint, lo: uint }
+
+/** @brief A numeric IPv6 address, 16-bit port and 32-bit interface index (zero by default). */
+type Endpoint6 = struct { ip: IPv6, port: uint, scope: uint }
+
+/** @brief Sender and delivered byte count, including empty datagrams. */
+type Datagram6 = struct { source: Endpoint6, len: uint }
+
+/**
+ * @brief Parse a numeric IPv6 literal without brackets, port or zone suffix.
+ * @param text The address, for example "::1".
+ * @return The address or None for malformed input.
+ */
+fn parseIPv6(text: string) -> Option<IPv6> {
+    if text.bytesLength() > 45u || text.contains("\u{0}") || text.contains("%") { return Option.None() }
+    let (ok, hi, lo) = socket.parse_ipv6(text)
+    if !ok { return Option.None() }
+    return Option.Some<IPv6>({hi: hi, lo: lo})
+}
+
+/**
+ * @brief Format an address without its port or scope.
+ * @param ip The address.
+ * @return Numeric IPv6 text.
+ */
+fn ipv6ToString(ip: IPv6) -> string = socket.format_ipv6(ip.hi, ip.lo)
+
+/**
+ * @brief Parse an endpoint without resolving a hostname.
+ * @param text The numeric address.
+ * @param port A destination port or zero to bind an ephemeral port.
+ * @param scope A numeric interface index, or zero for the default.
+ * @return An endpoint or None for invalid input.
+ */
+fn endpoint6(text: string, port: uint, scope: uint = 0u) -> Option<Endpoint6> {
+    if port > 65535u || scope > 0xFFFFFFFFu { return Option.None() }
+    let parsed = parseIPv6(text)
+    if parsed is Option.None { return Option.None() }
+    return Option.Some<Endpoint6>({ip: parsed.value, port: port, scope: scope})
+}
+
+local fn address(fd: int, peer: bool) -> Option<Endpoint6> {
+    if fd < 0 { return Option.None() }
+    let (hi, lo, port, scope) = socket.socket_name6(fd, peer)
+    if port == 0u { return Option.None() }
+    return Option.Some<Endpoint6>({ip: {hi: hi, lo: lo}, port: port, scope: scope})
+}
+
+/** @brief A socket that lends its descriptor for address queries. */
+type Socket6 = interface { fn descriptor() -> int }
+
+/**
+ * @brief Query an IPv6 binding on a listener, stream or datagram socket.
+ * @param sock The open socket.
+ * @return The local endpoint or None when unavailable.
+ */
+fn localAddr6(sock: Socket6) -> Option<Endpoint6> = address(sock.descriptor(), false)
+
+/**
+ * @brief Query the IPv6 peer on a TCP connection.
+ * @param conn The connection.
+ * @return The remote endpoint or None when unavailable.
+ */
+fn peer6(conn: TcpConn) -> Option<Endpoint6> = address(conn.descriptor(), true)
+
+local fn valid(addr: Endpoint6) -> bool = addr.port <= 65535u && addr.scope <= 0xFFFFFFFFu
+
+/**
+ * @brief Connect to a numeric IPv6 TCP endpoint.
+ * @param addr A destination with a nonzero port.
+ * @return The owned stream or a negative error.
+ */
+fn connectTcp6(addr: Endpoint6) -> Result<TcpConn, int> {
+    if !valid(addr) || addr.port == 0u { return Result.Err(-22) }
+    let fd = socket.socket_ipv6(false)
+    if fd < 0 { return Result.Err(fd) }
+    let rc = socket.socket_connect6(fd, addr.ip.hi, addr.ip.lo, addr.port, addr.scope)
+    if rc < 0 {
+        socket.socket_close(fd)
+        return Result.Err(rc)
+    }
+    return Result.Ok(new TcpConn(fd))
+}
+
+local fn bind6(addr: Endpoint6, udp: bool) -> int {
+    if !valid(addr) { return -22 }
+    let fd = socket.socket_ipv6(udp)
+    if fd < 0 { return fd }
+    let rc = socket.socket_bind6(fd, addr.ip.hi, addr.ip.lo, addr.port, addr.scope)
+    if rc < 0 {
+        socket.socket_close(fd)
+        return rc
+    }
+    return fd
+}
+
+/**
+ * @brief Listen for IPv6 connections.
+ * @param addr Local endpoint.
+ * @param backlog Pending connection limit, capped at 65535.
+ * @return The listener or a negative error.
+ */
+fn listenTcp6(addr: Endpoint6, backlog: uint) -> Result<TcpListener, int> {
+    let fd = bind6(addr, false)
+    if fd < 0 { return Result.Err(fd) }
+    let rc = socket.socket_listen(fd, if backlog > 65535u => 65535 else backlog as int)
+    if rc < 0 {
+        socket.socket_close(fd)
+        return Result.Err(rc)
+    }
+    return Result.Ok(new TcpListener(fd))
+}
+
+/** @brief A bound IPv6 datagram socket. */
+type UdpSocket6 = class {
+    let local fd: int
+
+    /**
+     * @brief Take ownership of an IPv6 UDP descriptor.
+     * @param fd Bound socket descriptor.
+     */
+    mut fn init(fd: int) { this.fd = fd }
+
+    /**
+     * @brief Borrow the socket descriptor.
+     * @return The descriptor or -1 after close.
+     */
+    fn descriptor() -> int = this.fd
+
+    /**
+     * @brief Send one datagram, including an empty one.
+     * @param buf The source bytes.
+     * @param len Byte count, clamped to the buffer.
+     * @param dest A destination with a nonzero port.
+     * @return Bytes sent or a negative error.
+     */
+    fn sendTo(buf: byte[], len: uint, dest: Endpoint6) -> Result<uint, int> {
+        if !valid(dest) || dest.port == 0u { return Result.Err(-22) }
+        let n = socket.socket_sendto6(this.fd, buf, len, dest.ip.hi, dest.ip.lo, dest.port, dest.scope)
+        return if n < 0 => Result.Err(n) else Result.Ok(n as uint)
+    }
+
+    /**
+     * @brief Receive one datagram and its source. Excess bytes are discarded.
+     * @param buf The destination.
+     * @param len Byte limit, clamped to the buffer.
+     * @return Sender and byte count or a negative error.
+     */
+    fn recvFrom(mut buf: byte[], len: uint) -> Result<Datagram6, int> {
+        while true {
+            let (n, hi, lo, port, scope) = socket.socket_recvfrom6(this.fd, buf, len)
+            if n == -4 { continue }
+            if n < 0 { return Result.Err(n) }
+            let source: Endpoint6 = {ip: {hi: hi, lo: lo}, port: port, scope: scope}
+            return Result.Ok({source: source, len: n as uint} as Datagram6)
+        }
+    }
+
+    /** @brief Close once and invalidate the descriptor. */
+    mut fn close() {
+        if this.fd >= 0 {
+            socket.socket_close(this.fd)
+            this.fd = -1
+        }
+    }
+}
+
+/**
+ * @brief Bind an IPv6 datagram socket.
+ * @param addr Local endpoint.
+ * @return The socket or a negative error.
+ */
+fn bindUdp6(addr: Endpoint6) -> Result<UdpSocket6, int> {
+    let fd = bind6(addr, true)
+    if fd < 0 { return Result.Err(fd) }
+    return Result.Ok(new UdpSocket6(fd))
+}

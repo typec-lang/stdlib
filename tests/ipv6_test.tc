@@ -1,0 +1,135 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+from std.common import unwrapOpt, unwrap, isNone, isErr
+from std.concurrent.primitives import ProcessStatus
+from std.net.ipv6 import Endpoint6, parseIPv6, ipv6ToString, endpoint6, listenTcp6, connectTcp6, localAddr6, peer6, bindUdp6
+from std.stream import readFull, writeAll
+from std.testing.test import TestUnit, UnitSet
+from std.time import time, fromMillis, fromSecs
+from std.timer import timeout
+
+fn loopback(port: uint) -> Endpoint6 = unwrapOpt(endpoint6("::1", port))
+
+fn addresses(mut t: TestUnit) {
+    foreach s in ["::", "::1", "2001:db8::abcd:1234", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "::ffff:192.0.2.1"] {
+        let ip = unwrapOpt(parseIPv6(s))
+        let round = unwrapOpt(parseIPv6(ipv6ToString(ip)))
+        t.assertEq(round.hi, ip.hi)
+        t.assertEq(round.lo, ip.lo)
+    }
+    let full = unwrapOpt(parseIPv6("2001:0db8:0:1:0:0:0:10"))
+    t.assertEq(full.hi, 0x20010db800000001u)
+    t.assertEq(full.lo, 16u)
+    t.assertEq(ipv6ToString(full), "2001:db8:0:1::10")
+    foreach s in ["", "127.0.0.1", "localhost", "::1%2", "[::1]", "1::2::3", ":::1", "::1\u{0}x", "1:2:3:4:5:6:7:8:9"] {
+        t.assertTrue(isNone(parseIPv6(s)))
+    }
+    t.assertTrue(isNone(endpoint6("::", 65536u)))
+    t.assertTrue(isNone(endpoint6("::", 80u, 4294967296u)))
+    t.assertEq(unwrapOpt(endpoint6("fe80::1", 443u, 2u)).scope, 2u)
+    t.assertTrue(isErr(connectTcp6(loopback(0u))))
+    let bad = loopback(1u)
+    bad.scope = 4294967296u
+    t.assertTrue(isErr(bindUdp6(bad)))
+    bad.scope = 0u
+    bad.port = 65536u
+    t.assertTrue(isErr(listenTcp6(bad, 1u)))
+}
+
+local type Observation = struct { port: uint, localPort: uint, count: uint, data: string }
+
+fn connectLater(port: uint) -> uint {
+    time.sleep(fromMillis(30u))
+    let conn = unwrap(connectTcp6(loopback(port)))
+    let src = unwrapOpt(localAddr6(conn))
+    unwrap(writeAll(conn, "x".bytes(), 1u))
+    conn.close()
+    return src.port
+}
+
+fn tcp(mut t: TestUnit) {
+    let listener = unwrap(listenTcp6(loopback(0u), 2u))
+    let dst = unwrapOpt(localAddr6(listener))
+    t.assertTrue(dst.port > 0u)
+    t.assertEq(dst.ip.lo, 1u)
+    let client = unwrap(connectTcp6(dst))
+    let server = unwrap(listener.accept())
+    t.assertEq(unwrapOpt(peer6(client)).port, dst.port)
+    t.assertEq(unwrapOpt(peer6(server)).port, unwrapOpt(localAddr6(client)).port)
+    t.assertEq(unwrapOpt(localAddr6(server)).ip.lo, 1u)
+    let buf = new byte[](3u, 0)
+    t.assertEq(unwrap(writeAll(client, "abc".bytes(), 3u)), 3u)
+    t.assertEq(unwrap(readFull(server, buf, 3u)), 3u)
+    t.assertEq(string(buf), "abc")
+    client.close()
+    server.close()
+    let task = spawn connectLater(dst.port)
+    let accepted = unwrapOpt(timeout(fromSecs(5u), fn() -> Observation {
+        let conn = unwrap(listener.accept())
+        let peer = unwrapOpt(peer6(conn))
+        let localPort = unwrapOpt(localAddr6(conn)).port
+        let data = new byte[](1u, 0)
+        let n = unwrap(readFull(conn, data, 1u))
+        conn.close()
+        return {port: peer.port, localPort: localPort, count: n, data: string(data)}
+    }))
+    let (port, status) = task.await()
+    if status != ProcessStatus.Ok { throw "TCP connector failed" }
+    t.assertEq(accepted.port, port)
+    t.assertEq(accepted.localPort, dst.port)
+    t.assertEq(accepted.count, 1u)
+    t.assertEq(accepted.data, "x")
+    listener.close()
+    t.assertTrue(isNone(localAddr6(listener)))
+    t.assertTrue(isNone(peer6(client)))
+}
+
+fn delayed(port: uint) -> uint {
+    time.sleep(fromMillis(20u))
+    let tx = unwrap(bindUdp6(loopback(0u)))
+    let src = unwrapOpt(localAddr6(tx))
+    unwrap(tx.sendTo("udp".bytes(), 99u, loopback(port)))
+    tx.close()
+    return src.port
+}
+
+fn udp(mut t: TestUnit) {
+    let rx = unwrap(bindUdp6(loopback(0u)))
+    let dst = unwrapOpt(localAddr6(rx))
+    let task = spawn delayed(dst.port)
+    let buf = new byte[](3u, 0)
+    let packet = unwrapOpt(timeout(fromSecs(5u), fn() -> string {
+        let data = new byte[](3u, 0)
+        let dg = unwrap(rx.recvFrom(data, 99u))
+        return "" + dg.source.port + "/" + dg.source.ip.lo + "/" + dg.len + "/" + string(data)
+    }))
+    let (port, status) = task.await()
+    if status != ProcessStatus.Ok { throw "UDP sender failed" }
+    t.assertEq(packet, "" + port + "/1/3/udp")
+    foreach limit in [1u, 0u] {
+        unwrap(rx.sendTo("abc".bytes(), 3u, dst))
+        unwrap(rx.sendTo("xyz".bytes(), 3u, dst))
+        let part = unwrap(rx.recvFrom(buf, limit))
+        t.assertEq(part.len, limit)
+        t.assertEq(part.source.port, dst.port)
+        if limit == 1u { t.assertEq(buf[0u] as uint, 97u) }
+        t.assertEq(unwrap(rx.recvFrom(buf, 3u)).len, 3u)
+        t.assertEq(string(buf), "xyz")
+    }
+    t.assertEq(unwrap(rx.sendTo(buf, 0u, dst)), 0u)
+    let empty = unwrap(rx.recvFrom(buf, 0u))
+    t.assertEq(empty.len, 0u)
+    t.assertEq(empty.source.port, dst.port)
+    rx.close()
+    t.assertTrue(isErr(rx.sendTo(buf, 3u, dst)))
+    t.assertTrue(isErr(rx.recvFrom(buf, 3u)))
+}
+
+fn main() -> uint {
+    let a = new TestUnit("addresses", "IPv6 parsing, formatting and scope", addresses)
+    let b = new TestUnit("tcp", "IPv6 TCP endpoints and binary streams", tcp)
+    let c = new TestUnit("udp", "IPv6 UDP sender, delayed and empty packets", udp)
+    return new UnitSet("std.net.ipv6", "", [a, b, c]).run()
+}

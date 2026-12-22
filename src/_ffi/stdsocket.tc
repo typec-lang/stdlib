@@ -401,4 +401,78 @@ extern socket from "stdsocket" = {
      * @return Bytes written (may be less than len), or < 0 on error.
      */
     fn socket_write_from(fd: int, buf: byte[], start: uint, len: uint) -> int
+
+    /**
+     * @brief Parse a numeric IPv6 address into a validity flag and two words.
+     * @param text Unbracketed IPv6 literal.
+     * @return Validity flag followed by the high and low words.
+     */
+    fn parse_ipv6(text: string) -> (bool, uint, uint)
+
+    /**
+     * @brief Format the high and low words as a numeric IPv6 address.
+     * @param hi High 64 bits of the address.
+     * @param lo Low 64 bits of the address.
+     * @return The numeric address string.
+     */
+    fn format_ipv6(hi: uint, lo: uint) -> string
+
+    /**
+     * @brief Create an IPv6-only socket for UDP or TCP.
+     * @param udp Select UDP when true and TCP otherwise.
+     * @return The descriptor or a negative error.
+     */
+    fn socket_ipv6(udp: bool) -> int
+
+    /**
+     * @brief Bind an IPv6 address with a numeric scope index.
+     * @param fd Open socket descriptor.
+     * @param hi High 64 bits of the address.
+     * @param lo Low 64 bits of the address.
+     * @param port 16-bit port number.
+     * @param scope 32-bit numeric interface index.
+     * @return Zero or a negative error.
+     */
+    fn socket_bind6(fd: int, hi: uint, lo: uint, port: uint, scope: uint) -> int
+
+    /**
+     * @brief Connect to a numeric IPv6 endpoint.
+     * @param fd Open socket descriptor.
+     * @param hi High 64 bits of the address.
+     * @param lo Low 64 bits of the address.
+     * @param port 16-bit port number.
+     * @param scope 32-bit numeric interface index.
+     * @return Zero or a negative error.
+     */
+    fn socket_connect6(fd: int, hi: uint, lo: uint, port: uint, scope: uint) -> int
+
+    /**
+     * @brief Return local or peer address words, port and scope. A zero port means no endpoint.
+     * @param fd Open socket descriptor.
+     * @param peer Select the peer instead of the local endpoint.
+     * @return High word, low word, port and scope.
+     */
+    fn socket_name6(fd: int, peer: bool) -> (uint, uint, uint, uint)
+
+    /**
+     * @brief Send one datagram to an IPv6 endpoint.
+     * @param fd Open socket descriptor.
+     * @param buf Datagram buffer.
+     * @param len Byte limit, clamped to the buffer and INT32_MAX.
+     * @param hi High 64 bits of the address.
+     * @param lo Low 64 bits of the address.
+     * @param port 16-bit port number.
+     * @param scope 32-bit numeric interface index.
+     * @return Bytes sent or a negative error.
+     */
+    fn socket_sendto6(fd: int, buf: byte[], len: uint, hi: uint, lo: uint, port: uint, scope: uint) -> int
+
+    /**
+     * @brief Return byte count or error followed by the sender address words, port and scope.
+     * @param fd Open socket descriptor.
+     * @param buf Datagram buffer.
+     * @param len Byte limit, clamped to the buffer and INT32_MAX.
+     * @return Byte count or error, high word, low word, port and scope.
+     */
+    fn socket_recvfrom6(fd: int, mut buf: byte[], len: uint) -> (int, uint, uint, uint, uint)
 }

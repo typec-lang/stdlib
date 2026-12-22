@@ -1,0 +1,126 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file resolve.tc
+ * @brief Numeric addresses and bounded hostname resolution.
+ */
+
+from std._ffi.stdsocket import socket
+from std.common import Option, Result
+from std.net.net import parseIPv4
+from std.net.ipv6 import parseIPv6, IPv6
+from std.time import Deadline, time, fromMillis
+
+/** @brief An address in OS resolver order, without a port. */
+type Address = variant {
+    V4(ip: uint),
+    V6(ip: IPv6, scope: uint)
+}
+
+/**
+ * @brief Failure before or during name resolution.
+ * @details Start holds a negative startup error. Lookup holds the system
+ * getaddrinfo code. NoAddresses means the lookup yielded no usable IP address.
+ */
+type ResolveError = variant {
+    InvalidHost(),
+    Busy(),
+    Start(code: int),
+    Lookup(code: int),
+    NoAddresses(),
+    Timeout()
+}
+
+// Some OS resolvers treat 0x7f.1 and similar names as numeric IPv4.
+local fn legacyNumber(host: string) -> bool {
+    let labels = host.split(".")
+    if labels.length > 4u { return false }
+    foreach label in labels {
+        let hex = label.startsWith("0x") || label.startsWith("0X")
+        let start = if hex => 2u else 0u
+        if label.bytesLength() <= start { return false }
+        foreach i in start, label.bytesLength() {
+            let c = label.byteAt(i)
+            if c >= 48u && c <= 57u { continue }
+            if hex && ((c >= 65u && c <= 70u) || (c >= 97u && c <= 102u)) { continue }
+            return false
+        }
+    }
+    return true
+}
+
+local fn hostname(host: string) -> bool {
+    let n = host.bytesLength()
+    if n == 0u || n > 254u || (n == 254u && !host.endsWith(".")) { return false }
+    let label = 0u
+    let letters = false
+    let hyphen = false
+    foreach i in 0u, n {
+        let c = host.byteAt(i)
+        if c == 46u {
+            if label == 0u || hyphen { return false }
+            label = 0u
+            continue
+        }
+        hyphen = c == 45u
+        if hyphen {
+            if label == 0u { return false }
+        } else if (c >= 65u && c <= 90u) || (c >= 97u && c <= 122u) {
+            letters = true
+        } else if c < 48u || c > 57u {
+            return false
+        }
+        label = label + 1u
+        if label > 63u { return false }
+    }
+    return letters && !hyphen && !legacyNumber(host)
+}
+
+/**
+ * @brief Resolve a numeric address or ASCII hostname within a shared deadline.
+ * @details Numeric IPv4 and IPv6 skip OS resolution. Use unbracketed IPv6
+ * literals without zone suffixes. Hostnames use DNS labels and may end in a dot.
+ * Four native lookups can run at once per plugin. Excess calls return Busy
+ * without queuing. Waiting yields to the scheduler in millisecond intervals.
+ * Expiry stops the wait. The OS call retains its slot until it finishes and
+ * releases its own results even when the caller has already returned.
+ * @param host A numeric address or hostname without a port.
+ * @param deadline Monotonic expiry for the entire lookup.
+ * @return Addresses in resolver order or a distinct failure.
+ */
+fn resolveHost(host: string, deadline: Deadline) -> Result<Address[], ResolveError> {
+    if deadline.expired() { return Result.Err(ResolveError.Timeout()) }
+    let v4 = parseIPv4(host)
+    if v4 is Option.Some { return Result.Ok([Address.V4(v4.value)]) }
+    let v6 = parseIPv6(host)
+    if v6 is Option.Some { return Result.Ok([Address.V6(v6.value, 0u)]) }
+    if !hostname(host) { return Result.Err(ResolveError.InvalidHost()) }
+    if deadline.expired() { return Result.Err(ResolveError.Timeout()) }
+    let (job, rc) = socket.lookup_start(host)
+    if job == null {
+        if rc == -16 { return Result.Err(ResolveError.Busy()) }
+        return Result.Err(ResolveError.Start(rc))
+    }
+    let tick = fromMillis(1u)
+    while !deadline.expired() {
+        let (ready, code, count) = socket.lookup_status(job)
+        if !ready {
+            time.sleep(tick)
+            continue
+        }
+        if deadline.expired() { return Result.Err(ResolveError.Timeout()) }
+        if code != 0 { return Result.Err(ResolveError.Lookup(code)) }
+        let addresses: Address[] = []
+        foreach i in 0u, count {
+            let (family, hi, lo, scope) = socket.lookup_address(job, i)
+            if family == 4u { addresses.push(Address.V4(lo)) }
+            if family == 6u { addresses.push(Address.V6({hi: hi, lo: lo}, scope)) }
+        }
+        if deadline.expired() { return Result.Err(ResolveError.Timeout()) }
+        if addresses.length == 0u { return Result.Err(ResolveError.NoAddresses()) }
+        return Result.Ok(addresses)
+    }
+    return Result.Err(ResolveError.Timeout())
+}

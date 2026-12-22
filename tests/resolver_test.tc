@@ -1,0 +1,54 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+from std.common import unwrap, Result
+from std.net.resolve import Address, ResolveError, resolveHost
+from std.time import Deadline, fromMillis, fromSecs
+from std.testing.test import TestUnit, UnitSet
+from std._ffi.stdsocket import socket
+
+fn numeric(mut t: TestUnit) {
+    let budget = new Deadline(fromSecs(5u))
+    let v4 = unwrap(resolveHost("127.0.0.1", budget))
+    t.assertEq(v4.length, 1u)
+    let a = v4[0u]
+    t.assertTrue(a is Address.V4 && a.ip == 0x7f000001u)
+    let v6 = unwrap(resolveHost("::1", budget))
+    t.assertEq(v6.length, 1u)
+    let b = v6[0u]
+    t.assertTrue(b is Address.V6 && b.ip.hi == 0u && b.ip.lo == 1u && b.scope == 0u)
+    foreach text in ["", ".", "..", "-first", "last-", "a..b", "host:80", "[::1]", "::1%2",
+                     "0x7f000001", "0x7f.1", "127.0.0.0x1", "0X7F.0.0.1",
+                     "127.1", "127.0.0.01", "a\u{0}b", "localhost ", "x/y",
+                     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example"] {
+        let r = resolveHost(text, budget)
+        t.assertTrue(r is Result.Err && r.error is ResolveError.InvalidHost)
+    }
+    let expired = new Deadline(fromMillis(0u))
+    foreach name in ["localhost", "127.0.0.1", "::1"] {
+        let r = resolveHost(name, expired)
+        t.assertTrue(r is Result.Err && r.error is ResolveError.Timeout)
+    }
+}
+
+fn localHost(mut t: TestUnit) {
+    let result = unwrap(resolveHost("localhost", new Deadline(fromSecs(5u))))
+    t.assertTrue(result.length > 0u)
+    let found = false
+    foreach addr in result {
+        match addr {
+            Address.V4(ip) { if ip == 0x7f000001u { found = true } }
+            Address.V6(ip, _) { if ip.hi == 0u && ip.lo == 1u { found = true } }
+        }
+    }
+    t.assertTrue(found)
+    let (job, rc) = socket.lookup_start("")
+    t.assertTrue(job == null && rc == -22)
+}
+
+fn main() -> uint {
+    let a = new TestUnit("numeric", "Address families, invalid inputs and expiry", numeric)
+    let b = new TestUnit("localHost", "OS resolver loopback and startup failure", localHost)
+    return new UnitSet("std.net.resolve", "", [a, b]).run()
+}

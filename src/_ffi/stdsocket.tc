@@ -7,6 +7,9 @@
  * @brief Native socket operations and HTTP framing helpers.
  */
 
+/** @brief GC-owned reference to a native hostname lookup. */
+type LookupHandle = opaque<ptr>
+
 /**
  * @brief Low-level socket API for Type-C.
  *
@@ -475,4 +478,26 @@ extern socket from "stdsocket" = {
      * @return Byte count or error, high word, low word, port and scope.
      */
     fn socket_recvfrom6(fd: int, mut buf: byte[], len: uint) -> (int, uint, uint, uint, uint)
+
+    /**
+     * @brief Start a bounded OS lookup without blocking the calling worker.
+     * @param host Nonempty host text, at most 254 bytes.
+     * @return A lookup handle and zero, or null and a negative startup error.
+     */
+    fn lookup_start(host: string) -> (LookupHandle?, int)
+
+    /**
+     * @brief Check whether an OS lookup has finished.
+     * @param job Handle returned by lookup_start.
+     * @return Completion flag, getaddrinfo code and number of usable addresses.
+     */
+    fn lookup_status(job: LookupHandle) -> (bool, int, uint)
+
+    /**
+     * @brief Read one completed address in resolver order.
+     * @param job Handle returned by lookup_start.
+     * @param index Zero-based result position.
+     * @return Family (4, 6 or zero if unavailable), high word, low word and scope.
+     */
+    fn lookup_address(job: LookupHandle, index: uint) -> (uint, uint, uint, uint)
 }

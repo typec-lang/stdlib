@@ -12,9 +12,10 @@ from std._ffi.stdsocket import socket
 from std._ffi.stdfile import file
 from std.sys import sys
 from std.fs.fs import fs, writeBytes
-from std.common import isFailed, isOk
+from std.common import isFailed, isOk, unwrapOpt
 from std.concurrent.primitives import ProcessStatus
-from std.time import time, fromMillis
+from std.time import time, fromMillis, fromSecs
+from std.timer import timeout
 
 let const BAD: uint = 18446744073709551615u
 
@@ -121,6 +122,12 @@ fn unixPaths(mut t: TestUnit) {
     let _ = socket.socket_close(third)
     t.assertEq(socket.socket_write(second, "unix".bytes(), 4u), 4)
     t.assertEq(string(readExact(peer, 4u)), "unix")
+    let task = spawn delayedWrite(second)
+    let late = timeout(fromSecs(5u), fn() -> string = string(readExact(peer, 4u)))
+    t.assertEq(unwrapOpt(late), "late")
+    let (sent, status) = task.await()
+    if status != ProcessStatus.Ok { throw "delayed Unix sender failed" }
+    t.assertEq(sent, 4)
     let missing = socket.socket_unix()
     t.assertTrue(socket.socket_unix_connect(missing, scratch("none")) < 0)
     t.assertTrue(socket.socket_unix_connect(missing, long) < 0)

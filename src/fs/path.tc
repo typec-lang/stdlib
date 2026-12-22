@@ -47,7 +47,9 @@ namespace path {
     /**
      * @brief Join path components with "/", collapsing empties.
      *
-     * @details Preserves a leading "/" if the first component is absolute.
+     * @details Only the first input controls the leading "/", even when empty.
+     * Slashes on later inputs separate segments without changing the root.
+     *   join(["", "/a", "b"])   -> "a/b"
      *   join(["usr", "local"])  -> "usr/local"
      *   join(["/usr", "local"]) -> "/usr/local"
      *

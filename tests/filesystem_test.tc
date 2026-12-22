@@ -132,6 +132,9 @@ fn pathEdges(mut t: TestUnit) {
     t.assertEq(path.join(["/"]), "/")
     t.assertEq(path.join(["a", "/b"]), "a/b")
     t.assertEq(path.join(["", "a"]), "a")
+    t.assertEq(path.join(["", "/a", "b"]), "a/b")
+    t.assertEq(path.join(["", "", ""]), "")
+    t.assertEq(path.join(["a", "", "/b", "/c"]), "a/b/c")
     t.assertEq(path.join(["/", "", "x/"]), "/x")
     let dirs = [["", "."], ["/", "/"], ["//", "/"], ["a", "."], ["a/", "."], ["/a", "/"],
                 ["a//b///c", "a/b"], ["../a", ".."], ["./a", "."], ["a/./b", "a/."],

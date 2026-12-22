@@ -181,6 +181,8 @@ local fn runTimeoutBody<R>(f: fn() -> R, out: sender<R>) -> void {
  * @warning If the deadline wins, `timeout` asks the task to stop and returns
  * without waiting for it to exit. The task can still have side effects.
  *
+ * @tparam R A lightweight channel message such as a number, string, bool,
+ * enum or flat struct or variant of these values.
  * @param d The duration.
  * @param f The operation to run.
  * @return The result in `Some` or `None()` when the deadline passed first.

@@ -183,6 +183,8 @@ fn domains(mut t: TestUnit) {
 }
 
 fn timerContracts(mut t: TestUnit) {
+    let duration = timeout(fromSecs(5u), fn() -> Duration = fromMillis(7u))
+    t.assertEq(unwrapOpt(duration).totalNanos, 7u * NANOS_PER_MILLI)
     t.assertThrows(fn () {
         let r = timeout(fromSecs(5u), fn() -> int { throw "task failed" })
         if isNone(r) { }

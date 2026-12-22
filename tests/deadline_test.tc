@@ -1,0 +1,50 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+from std.time import Deadline, Duration, MonotonicInstant, fromMillis
+from std.testing.test import TestUnit, UnitSet
+
+fn reading(n: uint) -> MonotonicInstant = {nanos: n}
+fn nanos(n: uint) -> Duration = {totalNanos: n}
+
+fn sharedBudget(mut t: TestUnit) {
+    let start = reading(100u)
+    let budget = fromMillis(2u)
+    let deadline = new Deadline(start, budget)
+    start.nanos = 5000u
+    budget.totalNanos = 0u
+    t.assertEq(deadline.remaining(reading(100u)).totalNanos, 2000000u)
+    let afterLookup = reading(1500100u)
+    let afterAttempt = reading(2000099u)
+    t.assertEq(deadline.remaining(afterLookup).totalNanos, 500000u)
+    t.assertEq(deadline.remaining(afterAttempt).totalNanos, 1u)
+    t.assertFalse(deadline.expired(afterAttempt))
+    t.assertTrue(deadline.expired(reading(2000100u)))
+    t.assertEq(deadline.remaining(reading(2000100u)).totalNanos, 0u)
+    t.assertTrue(deadline.expired(reading(2000101u)))
+    t.assertEq(deadline.remaining(reading(2000101u)).totalNanos, 0u)
+}
+
+fn limits(mut t: TestUnit) {
+    let max = 18446744073709551615u
+    let immediate = new Deadline(nanos(0u))
+    t.assertTrue(immediate.expired())
+    t.assertEq(immediate.remaining().totalNanos, 0u)
+    let zero = new Deadline(reading(7u), nanos(0u))
+    t.assertTrue(zero.expired(reading(7u)))
+    let far = new Deadline(reading(10u), nanos(max))
+    t.assertFalse(far.expired(reading(max - 1u)))
+    t.assertEq(far.remaining(reading(10u)).totalNanos, max - 10u)
+    t.assertEq(far.remaining(reading(max - 1u)).totalNanos, 1u)
+    t.assertTrue(far.expired(reading(max)))
+    t.assertEq(far.remaining(reading(max)).totalNanos, 0u)
+    let exact = new Deadline(reading(0u), nanos(max))
+    t.assertEq(exact.remaining(reading(0u)).totalNanos, max)
+}
+
+fn main() -> uint {
+    let a = new TestUnit("sharedBudget", "One expiry across successive operations", sharedBudget)
+    let b = new TestUnit("limits", "Zero and saturating arithmetic", limits)
+    return new UnitSet("std.time.Deadline", "", [a, b]).run()
+}

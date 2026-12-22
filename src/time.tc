@@ -388,3 +388,65 @@ fn elapsedMonotonic(since: MonotonicInstant) -> Duration {
     let now = time.monotonic().nanos
     return {totalNanos: if now > since.nanos => now - since.nanos else 0u}
 }
+
+local fn expiry(start: MonotonicInstant, budget: Duration) -> uint {
+    let max = 18446744073709551615u
+    if budget.totalNanos > max - start.nanos { return max }
+    return start.nanos + budget.totalNanos
+}
+
+/**
+ * @brief An absolute monotonic expiry shared by successive operations.
+ * @details Construct once before the first operation. Pass the same Deadline
+ * to later operations so elapsed time is charged only once. Expiry ends a
+ * wait. Cancellation and resource cleanup belong to the operation.
+ */
+type Deadline = class {
+    let local const endNanos: uint
+
+    /**
+     * @brief Start a budget now. Addition saturates at the largest reading.
+     * @param budget The maximum wait. Zero expires immediately.
+     */
+    mut fn init(budget: Duration) {
+        this.endNanos = expiry(time.monotonic(), budget)
+    }
+
+    /**
+     * @brief Start a budget at a known reading, saturating on overflow.
+     * @param start A reading from the same clock as later checks.
+     * @param budget The maximum wait.
+     */
+    mut fn init(start: MonotonicInstant, budget: Duration) {
+        this.endNanos = expiry(start, budget)
+    }
+
+    /**
+     * @brief Check expiry at a supplied clock reading.
+     * @param now A monotonic reading.
+     * @return True at or after the deadline.
+     */
+    fn expired(now: MonotonicInstant) -> bool = now.nanos >= this.endNanos
+
+    /**
+     * @brief Check expiry now.
+     * @return True at or after the deadline.
+     */
+    fn expired() -> bool = this.expired(time.monotonic())
+
+    /**
+     * @brief Calculate the remaining budget without rounding.
+     * @param now A monotonic reading.
+     * @return Nanosecond precision before expiry and zero thereafter.
+     */
+    fn remaining(now: MonotonicInstant) -> Duration {
+        if this.expired(now) { return {totalNanos: 0u} }
+        return {totalNanos: this.endNanos - now.nanos}
+    }
+
+    /**
+     * @brief Read the remaining budget now.
+     * @return The duration left. Use time.sleep for upward millisecond rounding.
+     */
+    fn remaining() -> Duration = this.remaining(time.monotonic())
+}

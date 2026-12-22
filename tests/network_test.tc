@@ -11,7 +11,9 @@ from std.net.net import ANY_ADDR, Endpoint, Shutdown, TcpConn, parseIPv4, ipv4To
 from std.common import unwrapOpt, unwrap, isNone, isErr, isFailed, expectDone, Result
 from std._ffi.stdsocket import socket
 from std.concurrent.primitives import ProcessStatus
-from std.time import time, fromMillis
+from std.time import time, fromMillis, fromSecs
+from std.timer import timeout
+from std.sys import sys
 
 local type Pair = struct { client: TcpConn, server: TcpConn }
 
@@ -86,6 +88,36 @@ fn addresses(mut t: TestUnit) {
     t.assertThrows(fn () { let _ = ipv4ToString(0x100000000u) }, "ipv4ToString: the address does not fit in 32 bits")
 }
 
+local fn connectLater(port: uint) -> uint {
+    time.sleep(fromMillis(30u))
+    let conn = unwrap(connectTcpIPv4("127.0.0.1", port))
+    let src = unwrapOpt(conn.localAddr())
+    let dest = unwrapOpt(conn.peer())
+    conn.close()
+    return if dest.port == port && dest.ip == 0x7f000001u => src.port else 0u
+}
+
+local type Ports = struct { peer: uint, bound: uint }
+
+fn delayedAccept(mut t: TestUnit) {
+    let listener = unwrap(listenTcp(loopback(), 2u))
+    let addr = unwrapOpt(listener.localAddr())
+    let task = spawn connectLater(addr.port)
+    let accepted = unwrapOpt(timeout(fromSecs(5u), fn() -> Ports {
+        let conn = unwrap(listener.accept())
+        let peer = unwrapOpt(conn.peer())
+        let bound = unwrapOpt(conn.localAddr())
+        conn.close()
+        return {peer: peer.port, bound: bound.port}
+    }))
+    let (port, status) = task.await()
+    if status != ProcessStatus.Ok { throw "TCP connector failed" }
+    t.assertTrue(port > 0u)
+    t.assertEq(accepted.peer, port)
+    t.assertEq(accepted.bound, addr.port)
+    listener.close()
+}
+
 fn tcp(mut t: TestUnit) {
     let listener = unwrap(listenTcp(loopback(), 100000u))
     let addr = unwrapOpt(listener.localAddr())
@@ -93,7 +125,19 @@ fn tcp(mut t: TestUnit) {
     let client = unwrap(connectTcp(addr))
     let server = unwrap(listener.accept())
     t.assertEq(unwrapOpt(client.peer()).port, addr.port)
-    t.assertEq(unwrapOpt(server.peer()).port, unwrapOpt(client.localAddr()).port)
+    let source = unwrapOpt(client.localAddr())
+    t.assertEq(unwrapOpt(server.peer()).port, source.port)
+    let refused = errOf(connectTcp(source))
+    let platform = sys.platform()
+    if platform == "darwin" { t.assertEq(refused, -61) }
+    if platform == "linux" { t.assertEq(refused, -111) }
+    if platform == "windows" {
+        t.assertEq(refused, -107)
+        t.assertEq(errOf(connectTcp({ip: 0u, port: source.port})), -101)
+    }
+    t.assertEq(errOf(connectTcpIPv4("127.0.0.1", source.port)), refused)
+    let invalid = socket.socket_connect(listener.descriptor(), source.ip, source.port)
+    t.assertTrue(invalid < -1 && invalid != -16 && invalid != -5)
     expectDone(client.setNoDelay(true))
     expectDone(client.setKeepAlive(true))
     expectDone(client.writeAll("a".bytes()))
@@ -117,6 +161,16 @@ fn tcp(mut t: TestUnit) {
     t.assertEq(peer.port, addr.port)
     second.close()
     accepted.close()
+    let fd = socket.socket_tcp()
+    t.assertTrue(fd >= 0)
+    t.assertEq(socket.socket_bind(fd, addr.ip, 0u), 0)
+    let (_, localPort) = socket.socket_getsockname(fd)
+    let rc = socket.socket_connect(fd, addr.ip, addr.port)
+    if rc != 0 { socket.socket_close(fd) throw "bound connection failed" }
+    let boundPeer = unwrap(listener.accept())
+    t.assertEq(unwrapOpt(boundPeer.peer()).port, localPort)
+    boundPeer.close()
+    socket.socket_close(fd)
     listener.close()
     let wildcard = unwrap(listenPort(0u, 1u))
     let bound = unwrapOpt(wildcard.localAddr())
@@ -230,6 +284,7 @@ fn main() -> uint {
     let unit4 = new TestUnit("afterClose", "Queries, reads, writes and options after close", afterClose)
     let unit5 = new TestUnit("bulk", "8 MiB writeAll against a slow reader arrives once and in order", bulk)
     let unit6 = new TestUnit("udp", "Payload, sender, empty and cut datagrams, receive before the sender is ready", udp)
-    let suite = new UnitSet("std.network", "", [unit0, unit2, unit3, unit4, unit5, unit6])
+    let unit1 = new TestUnit("delayedAccept", "Both ends can read addresses before sending data", delayedAccept)
+    let suite = new UnitSet("std.network", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6])
     return suite.run()
 }

@@ -2,13 +2,15 @@
 // Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
 // Licensed under LGPL-2.1-or-later with the linking exception.
 
-from std.common import unwrapOpt, unwrap, isNone, isErr
+from std.common import unwrapOpt, unwrap, isNone, isErr, Result
+from std._ffi.stdsocket import socket
 from std.concurrent.primitives import ProcessStatus
 from std.net.ipv6 import Endpoint6, parseIPv6, ipv6ToString, endpoint6, listenTcp6, connectTcp6, localAddr6, peer6, bindUdp6
 from std.stream import readFull, writeAll
 from std.testing.test import TestUnit, UnitSet
 from std.time import time, fromMillis, fromSecs
 from std.timer import timeout
+from std.sys import sys
 
 fn loopback(port: uint) -> Endpoint6 = unwrapOpt(endpoint6("::1", port))
 
@@ -57,7 +59,15 @@ fn tcp(mut t: TestUnit) {
     let client = unwrap(connectTcp6(dst))
     let server = unwrap(listener.accept())
     t.assertEq(unwrapOpt(peer6(client)).port, dst.port)
-    t.assertEq(unwrapOpt(peer6(server)).port, unwrapOpt(localAddr6(client)).port)
+    let source = unwrapOpt(localAddr6(client))
+    t.assertEq(unwrapOpt(peer6(server)).port, source.port)
+    let refused = connectTcp6(source)
+    let platform = sys.platform()
+    if platform == "darwin" { t.assertTrue(refused is Result.Err && refused.error == -61) }
+    if platform == "linux" { t.assertTrue(refused is Result.Err && refused.error == -111) }
+    if platform == "windows" { t.assertTrue(refused is Result.Err && refused.error == -107) }
+    let invalid = socket.socket_connect6(listener.descriptor(), 0u, 1u, source.port, 0u)
+    t.assertTrue(invalid < -1 && invalid != -16 && invalid != -5)
     t.assertEq(unwrapOpt(localAddr6(server)).ip.lo, 1u)
     let buf = new byte[](3u, 0)
     t.assertEq(unwrap(writeAll(client, "abc".bytes(), 3u)), 3u)

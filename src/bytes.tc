@@ -198,8 +198,8 @@ type ByteBuffer = class {
     /**
      * @brief Append all bytes in order.
      *
-     * @details If the input is @ref store, append its contents as they were
-     * before the write, including any unused capacity.
+     * @details If the input is this buffer's own @ref buffer view, append its
+     * contents as they were before the write, including any unused capacity.
      *
      * @param data The input data.
      */

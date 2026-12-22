@@ -1,0 +1,75 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file stream.tc
+ * @brief Binary transfers on borrowed readers and writers.
+ */
+
+from std.common import Result
+from std.fs.fs import Reader
+
+/** @brief The reason a transfer stopped before completion. */
+type StreamFailure = enum {
+    InvalidLength,
+    EndOfInput,
+    Truncated,
+    Read
+}
+
+/**
+ * @brief A failed transfer and the number of bytes already delivered.
+ * @details code holds the underlying error, or zero for a stream condition.
+ */
+type StreamError = struct {
+    kind: StreamFailure,
+    count: uint,
+    code: int
+}
+
+let local const CHUNK: uint = 16384u
+
+/**
+ * @brief Read exactly len bytes into the start of buf without closing source.
+ * @details Zero succeeds immediately. An oversized request leaves source untouched.
+ * EndOfInput means no data arrived. Truncated means EOF after a partial record.
+ * On failure the first count bytes contain the completed prefix.
+ * @param source The input stream.
+ * @param buf The destination buffer.
+ * @param len The requested byte count.
+ * @return The byte count or a failure with progress.
+ */
+fn readFull(mut source: Reader, mut buf: byte[], len: uint) -> Result<uint, StreamError> {
+    if len > buf.length {
+        return Result.Err({kind: StreamFailure.InvalidLength, count: 0u, code: 0} as StreamError)
+    }
+    if len == 0u { return Result.Ok(0u) }
+
+    // Reader always starts at index zero. Stage only the retries.
+    let target = buf
+    let done = 0u
+    while done < len {
+        let left = len - done
+        let request = if left < target.length => left else target.length
+        let part = source.read(target, request)
+        if part is Result.Err {
+            return Result.Err({kind: StreamFailure.Read, count: done, code: part.error} as StreamError)
+        }
+        let n = part.value
+        if n > request {
+            return Result.Err({kind: StreamFailure.InvalidLength, count: done, code: 0} as StreamError)
+        }
+        if n == 0u {
+            let why = if done == 0u => StreamFailure.EndOfInput else StreamFailure.Truncated
+            return Result.Err({kind: why, count: done, code: 0} as StreamError)
+        }
+        if done != 0u {
+            foreach i in 0u, n { buf[done + i] = target[i] }
+        } else if n < len {
+            target = new byte[](if len - n < CHUNK => len - n else CHUNK, 0)
+        }
+        done = done + n
+    }
+    return Result.Ok(done)
+}

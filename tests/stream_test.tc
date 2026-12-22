@@ -4,7 +4,7 @@
 
 from std.common import Result, unwrap
 from std.bytes import ByteBuffer
-from std.stream import readFull, writeAll, StreamFailure
+from std.stream import readFull, writeAll, copy, StreamFailure
 from std.testing.test import TestUnit, UnitSet
 
 type Source = class {
@@ -115,8 +115,48 @@ fn writes(mut t: TestUnit) {
     t.assertEq(string(mem.toBytes()), string(data.slice(0u, 3u)))
 }
 
+fn transfers(mut t: TestUnit) {
+    let source = new Source()
+    let sink = new Sink()
+    let empty: byte[] = []
+    let bad = copy(source, sink, empty)
+    t.assertTrue(bad is Result.Err && bad.error.kind == StreamFailure.InvalidLength)
+    t.assertEq(source.calls, 0u)
+    let scratch = new byte[](3u, 0)
+    t.assertEq(unwrap(copy(source, sink, scratch)), 3u)
+    t.assertEq(unwrap(copy(source, sink, scratch)), 0u)
+    t.assertFalse(source.closed || sink.flushed || sink.closed)
+    t.assertEq(sink.bytes[2u] as uint, 2u)
+
+    let payload = "AB\u{0}CDEFG".bytes()
+    let out = new Sink()
+    t.assertEq(unwrap(copy(new ByteBuffer(payload), out, scratch)), payload.length)
+    t.assertEq(string(out.bytes), string(payload))
+    t.assertEq(scratch.length, 3u)
+
+    let broken = new Source()
+    broken.error = -9
+    let read = copy(broken, new Sink(), scratch)
+    t.assertTrue(read is Result.Err && read.error.kind == StreamFailure.Read && read.error.count == 3u && read.error.code == -9)
+    let partial = new Sink()
+    partial.failAt = 5u
+    partial.error = -32
+    let failed = copy(new ByteBuffer(payload), partial, scratch)
+    t.assertTrue(failed is Result.Err && failed.error.kind == StreamFailure.Write && failed.error.count == 5u && failed.error.code == -32)
+    t.assertEq(string(partial.bytes), string(payload.slice(0u, 5u)))
+    t.assertFalse(partial.closed || partial.flushed)
+
+    let large = new byte[](32769u, 65)
+    large[16384u] = 0
+    large[32768u] = 66
+    let dst = new ByteBuffer()
+    t.assertEq(unwrap(copy(new ByteBuffer(large), dst)), large.length)
+    t.assertEq(string(dst.toBytes()), string(large))
+}
+
 fn main() -> uint {
     let read = new TestUnit("records", "Exact reads and partial failures", records)
     let write = new TestUnit("writes", "Full writes and partial failures", writes)
-    return new UnitSet("std.stream", "", [read, write]).run()
+    let transfer = new TestUnit("transfers", "Bounded copies and delivery counts", transfers)
+    return new UnitSet("std.stream", "", [read, write, transfer]).run()
 }

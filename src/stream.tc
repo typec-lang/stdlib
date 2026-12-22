@@ -127,3 +127,47 @@ fn writeAll(mut sink: Writer, buf: byte[], len: uint) -> Result<uint, StreamErro
     }
     return Result.Ok(done)
 }
+
+/**
+ * @brief Copy bytes until EOF using a reusable nonempty buffer.
+ * @details Progress counts bytes accepted by sink. A failed write can leave
+ * source ahead by the unread portion of the current chunk. Use independent
+ * streams and scratch storage. Neither stream is flushed or closed.
+ * @param source The input stream.
+ * @param sink The output stream.
+ * @param scratch Storage overwritten on each read.
+ * @return Bytes delivered or the failing stage and cumulative progress.
+ */
+fn copy(mut source: Reader, mut sink: Writer, mut scratch: byte[]) -> Result<uint, StreamError> {
+    let total = 0u
+    if scratch.length == 0u {
+        return Result.Err({kind: StreamFailure.InvalidLength, count: 0u, code: 0} as StreamError)
+    }
+    while true {
+        let part = source.read(scratch, scratch.length)
+        if part is Result.Err {
+            return Result.Err({kind: StreamFailure.Read, count: total, code: part.error} as StreamError)
+        }
+        let n = part.value
+        if n == 0u { return Result.Ok(total) }
+        if n > 18446744073709551615u - total {
+            return Result.Err({kind: StreamFailure.InvalidLength, count: total, code: 0} as StreamError)
+        }
+        let sent = writeAll(sink, scratch, n)
+        if sent is Result.Err {
+            let e = sent.error
+            return Result.Err({kind: e.kind, count: total + e.count, code: e.code} as StreamError)
+        }
+        total = total + n
+    }
+}
+
+/**
+ * @brief Copy until EOF with a 16 KiB buffer.
+ * @param source The input stream.
+ * @param sink The output stream.
+ * @return Bytes delivered or the failing stage and cumulative progress.
+ */
+fn copy(mut source: Reader, mut sink: Writer) -> Result<uint, StreamError> {
+    return copy(source, sink, new byte[](CHUNK, 0))
+}

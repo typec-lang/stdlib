@@ -8,14 +8,16 @@
  */
 
 from std.common import Result
-from std.fs.fs import Reader
+from std.fs.fs import Reader, Writer
 
 /** @brief The reason a transfer stopped before completion. */
 type StreamFailure = enum {
     InvalidLength,
     EndOfInput,
     Truncated,
-    Read
+    Read,
+    Write,
+    NoProgress
 }
 
 /**
@@ -70,6 +72,58 @@ fn readFull(mut source: Reader, mut buf: byte[], len: uint) -> Result<uint, Stre
             target = new byte[](if len - n < CHUNK => len - n else CHUNK, 0)
         }
         done = done + n
+    }
+    return Result.Ok(done)
+}
+
+/**
+ * @brief Deliver the first len bytes to a writer, retrying short writes.
+ * @details A zero-byte write stops with NoProgress. On failure count is
+ * the length of the delivered prefix. The writer stays open and unflushed.
+ * @param sink The destination stream.
+ * @param buf The source bytes.
+ * @param len The requested byte count, at most buf.length.
+ * @return The delivered byte count or a failure with progress.
+ */
+fn writeAll(mut sink: Writer, buf: byte[], len: uint) -> Result<uint, StreamError> {
+    if len > buf.length {
+        return Result.Err({kind: StreamFailure.InvalidLength, count: 0u, code: 0} as StreamError)
+    }
+    if len == 0u { return Result.Ok(0u) }
+
+    let part = sink.write(buf, len)
+    if part is Result.Err {
+        return Result.Err({kind: StreamFailure.Write, count: 0u, code: part.error} as StreamError)
+    }
+    let done = part.value
+    if done == len { return Result.Ok(done) }
+    if done > len {
+        return Result.Err({kind: StreamFailure.InvalidLength, count: 0u, code: 0} as StreamError)
+    }
+    if done == 0u {
+        return Result.Err({kind: StreamFailure.NoProgress, count: 0u, code: 0} as StreamError)
+    }
+
+    // Writer takes a prefix. Copy at most twice the previous progress per
+    // retry, so even a one-byte sink costs linear work and one scratch array.
+    let scratch = new byte[](if len - done < CHUNK => len - done else CHUNK, 0)
+    let last = done
+    while done < len {
+        let request = if len - done < scratch.length => len - done else scratch.length
+        if last < CHUNK && request > last * 2u { request = last * 2u }
+        foreach i in 0u, request { scratch[i] = buf[done + i] }
+        let next = sink.write(scratch, request)
+        if next is Result.Err {
+            return Result.Err({kind: StreamFailure.Write, count: done, code: next.error} as StreamError)
+        }
+        last = next.value
+        if last > request {
+            return Result.Err({kind: StreamFailure.InvalidLength, count: done, code: 0} as StreamError)
+        }
+        if last == 0u {
+            return Result.Err({kind: StreamFailure.NoProgress, count: done, code: 0} as StreamError)
+        }
+        done = done + last
     }
     return Result.Ok(done)
 }

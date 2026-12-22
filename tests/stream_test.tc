@@ -4,7 +4,7 @@
 
 from std.common import Result, unwrap
 from std.bytes import ByteBuffer
-from std.stream import readFull, StreamFailure
+from std.stream import readFull, writeAll, StreamFailure
 from std.testing.test import TestUnit, UnitSet
 
 type Source = class {
@@ -55,7 +55,68 @@ fn records(mut t: TestUnit) {
     t.assertFalse(broken.closed)
 }
 
+type Sink = class {
+    let calls: uint = 0u
+    let offered: uint = 0u
+    let limit: uint = 1u
+    let failAt: uint = 99999u
+    let error: int = 0
+    let bytes: byte[] = []
+    let closed: bool = false
+    let flushed: bool = false
+
+    mut fn write(buf: byte[], len: uint) -> Result<uint, int> {
+        this.calls = this.calls + 1u
+        this.offered = this.offered + len
+        if this.calls > this.failAt {
+            if this.error == 0 { return Result.Ok(0u) }
+            return Result.Err(this.error)
+        }
+        let max = if this.calls % 2u == 0u => this.limit else 1u
+        let n = if len < max => len else max
+        foreach i in 0u, n { this.bytes.push(buf[i]) }
+        return Result.Ok(n)
+    }
+
+    mut fn flush() -> void { this.flushed = true }
+    mut fn close() -> void { this.closed = true }
+}
+
+fn writes(mut t: TestUnit) {
+    let data = "A\u{0}BCDEFGHIJKLM".bytes()
+    foreach limit in [1u, 5u] {
+        let out = new Sink()
+        out.limit = limit
+        t.assertEq(unwrap(writeAll(out, data, 0u)), 0u)
+        let bad = writeAll(out, data, data.length + 1u)
+        t.assertTrue(bad is Result.Err && bad.error.kind == StreamFailure.InvalidLength)
+        t.assertEq(out.calls, 0u)
+        t.assertEq(unwrap(writeAll(out, data, data.length)), data.length)
+        t.assertEq(string(out.bytes), string(data))
+        t.assertTrue(out.offered <= 3u * data.length)
+        t.assertFalse(out.closed || out.flushed)
+    }
+    foreach point in [0u, 3u] {
+        let stalled = new Sink()
+        stalled.failAt = point
+        let zero = writeAll(stalled, data, 5u)
+        t.assertTrue(zero is Result.Err && zero.error.kind == StreamFailure.NoProgress && zero.error.count == point)
+        t.assertEq(stalled.calls, point + 1u)
+        let broken = new Sink()
+        broken.failAt = point
+        broken.error = -32
+        let failed = writeAll(broken, data, 5u)
+        t.assertTrue(failed is Result.Err && failed.error.kind == StreamFailure.Write && failed.error.count == point && failed.error.code == -32)
+        t.assertEq(string(broken.bytes), string(data.slice(0u, point)))
+        t.assertFalse(broken.closed || broken.flushed)
+    }
+    let mem = new ByteBuffer(0u)
+    t.assertEq(unwrap(writeAll(mem, data, 3u)), 3u)
+    t.assertEq(string(mem.toBytes()), string(data.slice(0u, 3u)))
+}
+
 fn main() -> uint {
     let read = new TestUnit("records", "Exact reads and partial failures", records)
-    return new UnitSet("std.stream", "", [read]).run()
+    let write = new TestUnit("writes", "Full writes and partial failures", writes)
+    return new UnitSet("std.stream", "", [read, write]).run()
 }

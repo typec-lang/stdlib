@@ -96,11 +96,11 @@ fn tcp(mut t: TestUnit) {
     t.assertTrue(isNone(peer6(client)))
 }
 
-fn delayed(port: uint) -> uint {
+fn delayed(port: uint, count: uint) -> uint {
     time.sleep(fromMillis(20u))
     let tx = unwrap(bindUdp6(loopback(0u)))
     let src = unwrapOpt(localAddr6(tx))
-    unwrap(tx.sendTo("udp".bytes(), 99u, loopback(port)))
+    unwrap(tx.sendTo("udp".bytes(), count, loopback(port)))
     tx.close()
     return src.port
 }
@@ -108,16 +108,18 @@ fn delayed(port: uint) -> uint {
 fn udp(mut t: TestUnit) {
     let rx = unwrap(bindUdp6(loopback(0u)))
     let dst = unwrapOpt(localAddr6(rx))
-    let task = spawn delayed(dst.port)
     let buf = new byte[](3u, 0)
-    let packet = unwrapOpt(timeout(fromSecs(5u), fn() -> string {
-        let data = new byte[](3u, 0)
-        let dg = unwrap(rx.recvFrom(data, 99u))
-        return "" + dg.source.port + "/" + dg.source.ip.lo + "/" + dg.len + "/" + string(data)
-    }))
-    let (port, status) = task.await()
-    if status != ProcessStatus.Ok { throw "UDP sender failed" }
-    t.assertEq(packet, "" + port + "/1/3/udp")
+    foreach count in [99u, 0u] {
+        let task = spawn delayed(dst.port, count)
+        let packet = unwrapOpt(timeout(fromSecs(5u), fn() -> string {
+            let data = "---".bytes()
+            let dg = unwrap(rx.recvFrom(data, 99u))
+            return "" + dg.source.port + "/" + dg.source.ip.lo + "/" + dg.len + "/" + string(data)
+        }))
+        let (port, status) = task.await()
+        if status != ProcessStatus.Ok { throw "UDP sender failed" }
+        t.assertEq(packet, "" + port + (if count == 0u => "/1/0/---" else "/1/3/udp"))
+    }
     foreach limit in [1u, 0u] {
         unwrap(rx.sendTo("abc".bytes(), 3u, dst))
         unwrap(rx.sendTo("xyz".bytes(), 3u, dst))
@@ -134,7 +136,12 @@ fn udp(mut t: TestUnit) {
     t.assertEq(empty.source.port, dst.port)
     rx.close()
     t.assertTrue(isErr(rx.sendTo(buf, 3u, dst)))
-    t.assertTrue(isErr(rx.recvFrom(buf, 3u)))
+    let failed = unwrapOpt(timeout(fromSecs(5u), fn() -> int {
+        let data = new byte[](3u, 0)
+        let r = rx.recvFrom(data, 3u)
+        return if r is Result.Err => r.error else 0
+    }))
+    t.assertEq(failed, -9)
 }
 
 fn main() -> uint {

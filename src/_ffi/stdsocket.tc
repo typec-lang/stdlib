@@ -189,9 +189,9 @@ extern socket from "stdsocket" = {
      * and the rest is lost. A receive with a length of 0 also waits for a datagram and
      * consumes it whole.
      *
-     * On io_uring (the Linux default) and the Windows completion port the call waits for a
-     * datagram and then returns -4 (EINTR) with ip=0, port=0: call it again to receive the
-     * datagram and its sender. std.net.UdpSocket.recvFrom does this.
+     * On io_uring, readiness returns -4 (EINTR) with ip=0 and port=0.
+     * std.net.UdpSocket.recvFrom retries that result. A refused wait returns
+     * -EBUSY. On Windows a pending receive delivers the packet and sender together.
      *
      * @param fd UDP socket file descriptor (must be bound).
      * @param buf Buffer to receive into.
@@ -475,6 +475,8 @@ extern socket from "stdsocket" = {
 
     /**
      * @brief Return byte count or error followed by the sender address words, port and scope.
+     * @details Retry -4 (EINTR) after io_uring reports readiness. A refused
+     * wait returns -EBUSY. Windows delivers the packet and sender together.
      * @param fd Open socket descriptor.
      * @param buf Datagram buffer.
      * @param len Byte limit, clamped to the buffer and INT32_MAX.

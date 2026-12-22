@@ -12,6 +12,8 @@ from std.net.net import Endpoint, UdpSocket, bindUdp
 from std.testing.test import TestUnit, UnitSet
 from std.time import time, fromSecs, fromMillis
 from std.timer import timeout
+from std.sys import sys
+from std.os import env
 from std._ffi.stdsocket import socket
 from std.concurrent.primitives import ProcessStatus
 
@@ -41,7 +43,8 @@ local fn exchange(mut t: TestUnit, sendLen: uint, recvLen: uint, count: uint, ex
     let dest = unwrap(bindUdp(loopback))
     let srcAddr = unwrapOpt(src.localAddr())
     let to = unwrapOpt(dest.localAddr())
-    t.assertEq(unwrap(src.sendTo("abc".bytes(), sendLen, to)), count)
+    let sent = if sendLen > 3u => 3u else sendLen
+    t.assertEq(unwrap(src.sendTo("abc".bytes(), sendLen, to)), sent)
     t.assertEq(unwrap(src.sendTo("xyz".bytes(), 3u, to)), 3u)
     checkPacket(t, dest, srcAddr, recvLen, count, expected)
     checkPacket(t, dest, srcAddr, 3u, 3u, "xyz")
@@ -51,6 +54,9 @@ local fn exchange(mut t: TestUnit, sendLen: uint, recvLen: uint, count: uint, ex
 
 fn ordinary(mut t: TestUnit) {
     exchange(t, 3u, 3u, 3u, "abc")
+    exchange(t, 3u, 2u, 2u, "ab-")
+    exchange(t, 3u, 1u, 1u, "a--")
+    exchange(t, 3u, 0u, 0u, "---")
     exchange(t, 2u, 3u, 2u, "ab-")
     exchange(t, 0u, 3u, 0u, "---")
     exchange(t, 0u, 0u, 0u, "---")
@@ -64,9 +70,22 @@ fn oversized(mut t: TestUnit) {
     exchange(t, 18446744073709551615u, 18446744073709551615u, 3u, "abc")
 }
 
-local fn sendAfter(fd: int, ip: uint, port: uint) -> int {
+local fn sendAfter(fd: int, ip: uint, port: uint, count: uint) -> int {
     time.sleep(fromMillis(50u))
-    return socket.socket_sendto(fd, "abc".bytes(), 3u, ip, port)
+    return socket.socket_sendto(fd, "abc".bytes(), count, ip, port)
+}
+
+local fn delayedPacket(mut t: TestUnit, *src: UdpSocket, *dest: UdpSocket,
+                       count: uint, limit: uint, copied: uint, expected: string) {
+    let srcAddr = unwrapOpt(src.localAddr())
+    let to = unwrapOpt(dest.localAddr())
+    let task = spawn sendAfter(src.descriptor(), to.ip, to.port, count)
+    checkPacket(t, dest, srcAddr, limit, copied, expected)
+    let (sent, st) = task.await()
+    if st != ProcessStatus.Ok { throw "delayed sender failed" }
+    t.assertEq(sent, count as int)
+    t.assertEq(unwrap(src.sendTo("xyz".bytes(), 3u, to)), 3u)
+    checkPacket(t, dest, srcAddr, 3u, 3u, "xyz")
 }
 
 fn zeroLength(mut t: TestUnit) {
@@ -79,13 +98,10 @@ fn zeroLength(mut t: TestUnit) {
     t.assertEq(unwrap(src.sendTo("abc".bytes(), 3u, to)), 3u)
     checkPacket(t, dest, srcAddr, 0u, 0u, "---")
     checkPacket(t, dest, srcAddr, 0u, 0u, "---")
-    let task = spawn sendAfter(src.descriptor(), to.ip, to.port)
-    checkPacket(t, dest, srcAddr, 0u, 0u, "---")
-    let (sent, st) = task.await()
-    if st != ProcessStatus.Ok { throw "delayed sender failed" }
-    t.assertEq(sent, 3)
-    t.assertEq(unwrap(src.sendTo("xyz".bytes(), 3u, to)), 3u)
-    checkPacket(t, dest, srcAddr, 3u, 3u, "xyz")
+    delayedPacket(t, src, dest, 3u, 0u, 0u, "---")
+    delayedPacket(t, src, dest, 3u, 1u, 1u, "a--")
+    delayedPacket(t, src, dest, 3u, 3u, 3u, "abc")
+    delayedPacket(t, src, dest, 0u, 3u, 0u, "---")
     src.close()
     dest.close()
 }
@@ -93,6 +109,41 @@ fn zeroLength(mut t: TestUnit) {
 local fn errorCode<T>(r: Result<T, int>) -> int = match r {
     Result.Err(code) => code,
     Result.Ok(_) => 0
+}
+
+local fn closeAfter(fd: int) -> int {
+    time.sleep(fromMillis(50u))
+    return socket.socket_close(fd)
+}
+
+local fn cancelReceive(mut t: TestUnit, v6: bool) {
+    let fd = if v6 => socket.socket_ipv6(true) else socket.socket_udp()
+    if fd < 0 { throw "UDP creation failed" }
+    let bound = if v6 => socket.socket_bind6(fd, 0u, 1u, 0u, 0u) else socket.socket_bind(fd, 0x7f000001u, 0u)
+    if bound < 0 {
+        socket.socket_close(fd)
+        throw "UDP bind failed"
+    }
+    let task = spawn closeAfter(fd)
+    let code = unwrapOpt(timeout(fromSecs(5u), fn() -> int {
+        let data = new byte[](3u, 0)
+        if v6 {
+            let (n, hi, lo, port, scope) = socket.socket_recvfrom6(fd, data, 3u)
+            return if hi == 0u && lo == 0u && port == 0u && scope == 0u => n else 0
+        }
+        let (n, ip, port) = socket.socket_recvfrom(fd, data, 3u)
+        return if ip == 0u && port == 0u => n else 0
+    }))
+    let (rc, status) = task.await()
+    if status != ProcessStatus.Ok { throw "UDP close failed" }
+    t.assertEq(rc, 0)
+    t.assertEq(code, -9)
+}
+
+fn cancelled(mut t: TestUnit) {
+    if sys.platform() == "linux" && env.getOr("TYPEC_TEST_EPOLL", "") != "1" { return }
+    cancelReceive(t, false)
+    cancelReceive(t, true)
 }
 
 fn sendErrors(mut t: TestUnit) {
@@ -115,7 +166,7 @@ fn sendErrors(mut t: TestUnit) {
     }))
     dest.close()
     t.assertEq(closed, badDescriptor)
-    t.assertTrue(closed < -1)
+    t.assertEq(badDescriptor, -9)
     t.assertTrue(tooLarge < -1 && tooLarge != closed)
 }
 
@@ -124,6 +175,7 @@ fn main() -> uint {
     let wide = new TestUnit("oversized", "Both byte counts clamp before narrowing", oversized)
     let errors = new TestUnit("sendErrors", "Closed socket and oversized datagram keep distinct errors", sendErrors)
     let waits = new TestUnit("zeroLength", "A zero-length receive consumes one queued datagram or waits for the next", zeroLength)
-    let suite = new UnitSet("std.net.udpCounts", "", [normal, wide, errors, waits])
+    let cancel = new TestUnit("cancelled", "Closing a pending socket clears the sender and ends the wait", cancelled)
+    let suite = new UnitSet("std.net.udpCounts", "", [normal, wide, errors, waits, cancel])
     return suite.run()
 }

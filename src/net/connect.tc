@@ -1,0 +1,94 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file connect.tc
+ * @brief TCP connections with one deadline for lookup and connection attempts.
+ */
+
+from std._ffi.stdsocket import socket
+from std.common import Result
+from std.net.net import TcpConn
+from std.net.resolve import Address, resolveHost, ResolveError
+from std.time import Deadline, time, fromMillis
+
+/**
+ * @brief A failed connection attempt.
+ * @details Lookup retains the resolver failure. Connect reports the final
+ * socket error after every address failed. Timeout covers either stage.
+ */
+type ConnectError = variant {
+    InvalidPort(),
+    Lookup(error: ResolveError),
+    Connect(code: int),
+    Timeout()
+}
+
+local fn attempt(family: uint, hi: uint, lo: uint, port: uint, scope: uint,
+                 deadline: Deadline) -> Result<TcpConn, ConnectError> {
+    if deadline.expired() { return Result.Err(ConnectError.Timeout()) }
+    let (job, code) = socket.connect_start(family, hi, lo, port, scope)
+    if job == null { return Result.Err(ConnectError.Connect(code)) }
+    let tick = fromMillis(1u)
+    while !deadline.expired() {
+        let (fd, pending) = socket.connect_check(job, false)
+        if pending {
+            time.sleep(tick)
+            continue
+        }
+        if fd < 0 { return Result.Err(ConnectError.Connect(fd)) }
+        if deadline.expired() {
+            socket.socket_close(fd)
+            return Result.Err(ConnectError.Timeout())
+        }
+        return Result.Ok(new TcpConn(fd))
+    }
+    let (_, _) = socket.connect_check(job, true)
+    return Result.Err(ConnectError.Timeout())
+}
+
+/**
+ * @brief Try addresses in order until one connects or the budget expires.
+ * @details Attempts are sequential. A slow address may consume the entire
+ * budget. Each unsuccessful attempt releases its socket before the next one.
+ * @param addresses Numeric addresses, normally from resolveHost.
+ * @param port Destination port, 1 to 65535.
+ * @param deadline Shared absolute expiry, including any previous lookup.
+ * @return An owned connection or the final error.
+ */
+fn connectAddresses(addresses: Address[], port: uint, deadline: Deadline) -> Result<TcpConn, ConnectError> {
+    if port == 0u || port > 65535u { return Result.Err(ConnectError.InvalidPort()) }
+    if deadline.expired() { return Result.Err(ConnectError.Timeout()) }
+    let last: ConnectError = ConnectError.Lookup(ResolveError.NoAddresses())
+    foreach addr in addresses {
+        let result = match addr {
+            Address.V4(ip) => attempt(4u, 0u, ip, port, 0u, deadline),
+            Address.V6(ip, scope) => attempt(6u, ip.hi, ip.lo, port, scope, deadline)
+        }
+        if result is Result.Ok { return result }
+        if deadline.expired() { return Result.Err(ConnectError.Timeout()) }
+        last = result.error
+    }
+    return Result.Err(last)
+}
+
+/**
+ * @brief Connect to a hostname or numeric literal under one monotonic deadline.
+ * @details Resolution and all connection attempts consume the same budget.
+ * A pending OS lookup can finish after timeout. Socket attempts are closed
+ * on timeout. Both waits use millisecond scheduler ticks.
+ * @param host An ASCII hostname or numeric IP literal without a port.
+ * @param port Destination port, 1 to 65535.
+ * @param deadline Shared expiry, for example new Deadline(fromSecs(5u)).
+ * @return A connection the caller must close, or a stage-specific failure.
+ */
+fn connectHost(host: string, port: uint, deadline: Deadline) -> Result<TcpConn, ConnectError> {
+    if port == 0u || port > 65535u { return Result.Err(ConnectError.InvalidPort()) }
+    let resolved = resolveHost(host, deadline)
+    if resolved is Result.Err {
+        if resolved.error is ResolveError.Timeout { return Result.Err(ConnectError.Timeout()) }
+        return Result.Err(ConnectError.Lookup(resolved.error))
+    }
+    return connectAddresses(resolved.value, port, deadline)
+}

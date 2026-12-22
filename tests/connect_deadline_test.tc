@@ -1,0 +1,88 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+from std.common import unwrap, unwrapOpt, Result
+from std.net.net import listenTcp, endpoint
+from std.net.ipv6 import endpoint6, listenTcp6, localAddr6, peer6
+from std.net.resolve import Address, ResolveError
+from std.net.connect import ConnectError, connectHost, connectAddresses
+from std.time import Deadline, fromMillis, fromSecs
+from std.testing.test import TestUnit, UnitSet
+from std.stream import readFull, writeAll
+from std._ffi.stdsocket import socket
+
+fn budget() -> Deadline = new Deadline(fromSecs(5u))
+
+fn failures(mut t: TestUnit) {
+    foreach port in [0u, 65536u] {
+        let r = connectHost("localhost", port, budget())
+        t.assertTrue(r is Result.Err && r.error is ConnectError.InvalidPort)
+    }
+    let bad = connectHost("bad host", 80u, budget())
+    t.assertTrue(bad is Result.Err && bad.error is ConnectError.Lookup && bad.error.error is ResolveError.InvalidHost)
+    let expired = new Deadline(fromMillis(0u))
+    let early = connectHost("localhost", 80u, expired)
+    t.assertTrue(early is Result.Err && early.error is ConnectError.Timeout)
+    let none: Address[] = []
+    let empty = connectAddresses(none, 80u, budget())
+    t.assertTrue(empty is Result.Err && empty.error is ConnectError.Lookup && empty.error.error is ResolveError.NoAddresses)
+    let invalid: Address[] = [Address.V4(4294967296u)]
+    let range = connectAddresses(invalid, 80u, budget())
+    t.assertTrue(range is Result.Err && range.error is ConnectError.Connect && range.error.code == -22)
+    let late = connectAddresses(invalid, 80u, expired)
+    t.assertTrue(late is Result.Err && late.error is ConnectError.Timeout)
+}
+
+fn loopback(mut t: TestUnit) {
+    let listener = unwrap(listenTcp(unwrapOpt(endpoint("127.0.0.1", 0u)), 4u))
+    let dst = unwrapOpt(listener.localAddr())
+    foreach host in ["localhost", "127.0.0.1"] {
+        let client = unwrap(connectHost(host, dst.port, budget()))
+        let remote = unwrapOpt(client.peer())
+        if remote.ip != dst.ip { throw "unexpected loopback listener" }
+        let server = unwrap(listener.accept())
+        let buf = new byte[](2u, 0)
+        t.assertEq(unwrap(writeAll(client, "ok".bytes(), 2u)), 2u)
+        t.assertEq(unwrap(readFull(server, buf, 2u)), 2u)
+        t.assertEq(string(buf), "ok")
+        t.assertEq(remote.port, dst.port)
+        client.close()
+        server.close()
+    }
+    let ordered: Address[] = [Address.V6({hi: 0u, lo: 1u}, 0u), Address.V4(dst.ip)]
+    let chosen = unwrap(connectAddresses(ordered, dst.port, budget()))
+    t.assertEq(unwrapOpt(chosen.peer()).ip, dst.ip)
+    let accepted = unwrap(listener.accept())
+    accepted.close()
+    chosen.close()
+    listener.close()
+    let refused = connectAddresses(ordered, dst.port, budget())
+    t.assertTrue(refused is Result.Err && refused.error is ConnectError.Connect && refused.error.code < 0)
+}
+
+fn ipv6(mut t: TestUnit) {
+    let listener = unwrap(listenTcp6(unwrapOpt(endpoint6("::1", 0u)), 2u))
+    let dst = unwrapOpt(localAddr6(listener))
+    let client = unwrap(connectHost("::1", dst.port, budget()))
+    let server = unwrap(listener.accept())
+    t.assertEq(unwrapOpt(peer6(client)).port, dst.port)
+    client.close()
+    server.close()
+    let (job, rc) = socket.connect_start(6u, 0u, 1u, dst.port, 0u)
+    if job == null { throw "start failed " + rc }
+    let (cancelled, pending) = socket.connect_check(job, true)
+    t.assertEq(cancelled, 0)
+    t.assertFalse(pending)
+    let (again, waiting) = socket.connect_check(job, false)
+    t.assertEq(again, -9)
+    t.assertFalse(waiting)
+    listener.close()
+}
+
+fn main() -> uint {
+    let a = new TestUnit("failures", "Lookup, port, address and timeout errors", failures)
+    let b = new TestUnit("loopback", "Hostname, numeric, refusal and ordered fallback", loopback)
+    let c = new TestUnit("ipv6", "IPv6 ownership and cancellation", ipv6)
+    return new UnitSet("std.net.connect", "", [a, b, c]).run()
+}

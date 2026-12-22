@@ -10,6 +10,9 @@
 /** @brief GC-owned reference to a native hostname lookup. */
 type LookupHandle = opaque<ptr>
 
+/** @brief Owns a pending connection until it is transferred or cancelled. */
+type ConnectHandle = opaque<ptr>
+
 /**
  * @brief Low-level socket API for Type-C.
  *
@@ -500,4 +503,23 @@ extern socket from "stdsocket" = {
      * @return Family (4, 6 or zero if unavailable), high word, low word and scope.
      */
     fn lookup_address(job: LookupHandle, index: uint) -> (uint, uint, uint, uint)
+
+    /**
+     * @brief Start one nonblocking TCP connection.
+     * @param family Address family, 4 or 6.
+     * @param hi High address word, zero for IPv4.
+     * @param lo Low address word, at most 32 bits for IPv4.
+     * @param port Destination port, 1 to 65535.
+     * @param scope Numeric interface index, zero for IPv4.
+     * @return An owned attempt or null with a negative error.
+     */
+    fn connect_start(family: uint, hi: uint, lo: uint, port: uint, scope: uint) -> (ConnectHandle?, int)
+
+    /**
+     * @brief Poll or cancel an attempt without blocking.
+     * @param attempt The pending connection.
+     * @param cancel Close the pending descriptor instead of claiming it.
+     * @return Descriptor or negative error, and a pending flag. Cancellation returns zero.
+     */
+    fn connect_check(mut attempt: ConnectHandle, cancel: bool) -> (int, bool)
 }

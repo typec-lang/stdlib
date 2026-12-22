@@ -1,0 +1,30 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file _exclusive.tc
+ * @brief Exclusive creation with a caller-provided temporary name prefix.
+ */
+
+from std._ffi.stdfile import file
+from std._ffi.stdfs import fs
+from std.fs.fs import RDWR, CREATE, EXCL
+
+/**
+ * @brief Try eight distinct names, retrying only an occupied name.
+ * @param prefix Full path prefix including the random component.
+ * @param directory Create a directory instead of opening a file.
+ * @return Path and open descriptor (zero for a directory), or an empty path and negative error.
+ */
+fn createExclusive(prefix: string, directory: bool) -> (string, int) {
+    foreach i in 0u, 8u {
+        let name = prefix + i
+        let rc = if directory => fs.fs_mkdir(name, 0o700)
+            else file.file_open(name, RDWR | CREATE | EXCL, 0o600)
+        if rc == -17 { continue }
+        if rc < 0 { return ("", rc) }
+        return (name, rc)
+    }
+    return ("", -17)
+}

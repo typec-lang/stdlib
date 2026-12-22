@@ -1,0 +1,79 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+from std.common import unwrap, expectDone, isErr
+from std.concurrent.primitives import ProcessStatus
+from std.fs.fs import fs, File, writeText, readText
+from std.fs.native_path import nativePath
+from std.fs._exclusive import createExclusive
+from std.fs.temp import createTempFile, createTempDir
+from std.testing.test import TestUnit, UnitSet
+
+fn collisions(mut t: TestUnit) {
+    let dir = unwrap(createTempDir())
+    let prefix = nativePath.join([dir, "occupied-"])
+    expectDone(writeText(prefix + "0", "keep"))
+    let (name, fd) = createExclusive(prefix, false)
+    t.assertEq(name, prefix + "1")
+    if fd < 0 { throw "exclusive open failed" }
+    let handle = new File(fd)
+    expectDone(handle.closeChecked())
+    foreach i in 2u, 8u { expectDone(writeText(prefix + i, "keep")) }
+    let (empty, rc) = createExclusive(prefix, false)
+    t.assertEq(rc, -17)
+    t.assertEq(empty, "")
+    t.assertEq(unwrap(readText(prefix + "0")), "keep")
+    foreach i in 0u, 8u { expectDone(fs.remove(prefix + i)) }
+    expectDone(fs.mkdir(prefix + "0"))
+    let (next, status) = createExclusive(prefix, true)
+    t.assertEq(status, 0)
+    t.assertEq(next, prefix + "1")
+    expectDone(fs.remove(next))
+    expectDone(fs.remove(prefix + "0"))
+    expectDone(fs.remove(dir))
+}
+
+fn worker(parent: string) -> string {
+    let entry = unwrap(createTempFile(parent))
+    unwrap(entry.file.writeText("parallel"))
+    expectDone(entry.file.closeChecked())
+    return entry.path
+}
+
+fn temporary(mut t: TestUnit) {
+    let dir = unwrap(createTempDir())
+    let child = unwrap(createTempDir(dir))
+    t.assertTrue(fs.isDir(child))
+    let a = spawn worker(child)
+    let b = spawn worker(child)
+    let (first, sa) = a.await()
+    let (second, sb) = b.await()
+    if sa != ProcessStatus.Ok || sb != ProcessStatus.Ok { throw "creation failed" }
+    t.assertNeq(first, second)
+    t.assertEq(unwrap(fs.listDir(child)).length, 2u)
+    foreach name in [first, second] {
+        t.assertEq(unwrap(readText(name)), "parallel")
+        expectDone(fs.remove(name))
+    }
+    expectDone(fs.remove(child))
+    t.assertTrue(isErr(createTempFile(child)))
+    t.assertTrue(isErr(createTempDir(child)))
+    t.assertTrue(isErr(createTempFile("")))
+    t.assertTrue(isErr(createTempDir(dir + "\u{0}")))
+    t.assertEq(unwrap(fs.listDir(dir)).length, 0u)
+    expectDone(fs.remove(dir))
+
+    let entry = unwrap(createTempFile())
+    t.assertTrue(fs.isFile(entry.path))
+    t.assertEq(unwrap(entry.file.writeText("ok")), 2u)
+    expectDone(entry.file.closeChecked())
+    t.assertEq(unwrap(readText(entry.path)), "ok")
+    expectDone(fs.remove(entry.path))
+}
+
+fn main() -> uint {
+    let a = new TestUnit("collisions", "Exclusive creation and bounded retries", collisions)
+    let b = new TestUnit("temporary", "Concurrent files, directory ownership and cleanup", temporary)
+    return new UnitSet("std.fs.temp", "", [a, b]).run()
+}

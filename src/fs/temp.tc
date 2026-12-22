@@ -1,0 +1,64 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file temp.tc
+ * @brief Create temporary entries owned by the caller.
+ */
+
+from std.common import Result
+from std.fs.fs import File
+from std.fs._exclusive import createExclusive
+from std.fs.native_path import nativePath
+from std._ffi.stdrandom import rng
+from std.sys import sys
+
+/** @brief A unique path and its already open read/write file. */
+type TempFile = struct { path: string, file: File }
+
+local fn create(parent: string, directory: bool) -> (string, int) {
+    if parent.isEmpty() || parent.contains("\u{0}") { return ("", -22) }
+    let token = rng.nanoid_generate(12u)
+    if token == null { return ("", -5) }
+    let prefix = nativePath.join([parent, ".typec-" + token + "-"])
+    return createExclusive(prefix, directory)
+}
+
+/**
+ * @brief Exclusively create a temporary file in an existing directory.
+ * @details Requests mode 0600 on POSIX. Windows inherits the parent ACL.
+ * Call file.closeChecked() before removing the path with fs.remove().
+ * Keep the working directory stable when using a relative parent.
+ * @param parent An existing directory.
+ * @return The path and handle, or a negative error. Eight collisions return -17.
+ */
+fn createTempFile(parent: string) -> Result<TempFile, int> {
+    let (name, fd) = create(parent, false)
+    if fd < 0 { return Result.Err(fd) }
+    return Result.Ok({path: name, file: new File(fd)} as TempFile)
+}
+
+/**
+ * @brief Create a file under sys.tempDir().
+ * @return The caller-owned file and path or a negative error.
+ */
+fn createTempFile() -> Result<TempFile, int> = createTempFile(sys.tempDir())
+
+/**
+ * @brief Exclusively create a temporary directory in an existing directory.
+ * @details Requests mode 0700 on POSIX. Windows inherits the parent ACL.
+ * Remove contents first, then call fs.remove() on the returned path.
+ * @param parent An existing directory.
+ * @return The path or a negative error. Eight collisions return -17.
+ */
+fn createTempDir(parent: string) -> Result<string, int> {
+    let (name, rc) = create(parent, true)
+    return if rc < 0 => Result.Err(rc) else Result.Ok(name)
+}
+
+/**
+ * @brief Create a directory under sys.tempDir().
+ * @return The caller-owned directory path or a negative error.
+ */
+fn createTempDir() -> Result<string, int> = createTempDir(sys.tempDir())

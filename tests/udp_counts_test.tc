@@ -196,9 +196,31 @@ local fn raceClose(rounds: uint) -> bool {
     return one && two && three && four
 }
 
+local fn closeOnce(fd: int) -> int = socket.socket_close(fd)
+
+local fn competingCloses() -> bool {
+    let i = 0u
+    while i < 32u {
+        let fd = socket.socket_udp()
+        if fd < 0 { return false }
+        let other = spawn closeOnce(fd)
+        let first = socket.socket_close(fd)
+        let (second, status) = other.await()
+        if status != ProcessStatus.Ok { return false }
+        if !((first == 0 && second == -9) || (first == -9 && second == 0)) { return false }
+        i = i + 1u
+    }
+    return true
+}
+
 fn closing(mut t: TestUnit) {
     if sys.platform() == "windows" { return }
     if sys.platform() == "linux" && env.getOr("TYPEC_TEST_EPOLL", "") != "1" { return }
+    let owner = timeout(fromSecs(5u), competingCloses)
+    match owner {
+        Option.Some(ok) { t.assertTrue(ok) }
+        Option.None() { t.fail("Concurrent socket closes timed out") }
+    }
     let rounds = if env.getOr("TYPEC_TEST_CLOSE_RACE", "") == "1" => 5000u else 16u
     let completed = timeout(fromSecs(15u), fn() -> bool = raceClose(rounds))
     match completed {

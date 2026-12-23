@@ -189,6 +189,15 @@ fn timerContracts(mut t: TestUnit) {
         let r = timeout(fromSecs(5u), fn() -> int { throw "task failed" })
         if isNone(r) { }
     }, "timeout: the task failed")
+    let completed = 0
+    while completed < 8 {
+        let n = timeout(fromSecs(60u), fn() -> int {
+            time.sleep(fromMillis(2u))
+            return 42
+        })
+        t.assertEq(unwrapOpt(n), 42)
+        completed = completed + 1
+    }
     let late = channel<int>(4u)
     let lateTx = late.getSender()
     let expired = timeout(fromMillis(5u), fn() -> int {

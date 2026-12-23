@@ -109,6 +109,23 @@ fn workingDirectory(mut t: TestUnit) {
     t.assertEq(f.fs_rmdir(r), 0)
 }
 
+fn renameKinds(mut t: TestUnit) {
+    let r = root() + "-kinds"
+    t.assertEq(f.fs_mkdir(r, 493), 0)
+    let dir = r + "/dir"
+    let path = r + "/file"
+    t.assertEq(f.fs_mkdir(dir, 493), 0)
+    t.assertFalse(isFailed(writeText(path, "keep")))
+    t.assertEq(f.fs_rename(dir, path), -20)
+    t.assertEq(unwrap(readText(path)), "keep")
+    t.assertTrue(f.fs_rename(path, dir) < 0)
+    t.assertEq(unwrap(readText(path)), "keep")
+    t.assertEq(f.fs_rename(dir, r + "/moved"), 0)
+    t.assertEq(f.fs_rmdir(r + "/moved"), 0)
+    t.assertEq(f.fs_unlink(path), 0)
+    t.assertEq(f.fs_rmdir(r), 0)
+}
+
 fn lexical(mut t: TestUnit) {
     let sep = f.fs_get_separator()
     t.assertTrue(sep == 47u || sep == 92u)
@@ -137,6 +154,7 @@ fn main() -> uint {
     let unit1 = new TestUnit("links", "Symlinks, readlink, realpath and chmod where supported", links)
     let unit2 = new TestUnit("workingDirectory", "getcwd and chdir round trip", workingDirectory)
     let unit3 = new TestUnit("lexical", "Separator and the cwalk path helpers", lexical)
-    let suite = new UnitSet("std._ffi.stdfs", "", [unit0, unit1, unit2, unit3])
+    let unit4 = new TestUnit("renameKinds", "A directory never replaces a file, nor a file a directory", renameKinds)
+    let suite = new UnitSet("std._ffi.stdfs", "", [unit0, unit1, unit2, unit3, unit4])
     return suite.run()
 }

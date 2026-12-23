@@ -187,6 +187,42 @@ fn readSend(mut t: TestUnit) {
     closePair(p)
 }
 
+local fn delayedShutdown(reader: int) -> int {
+    time.sleep(fromMillis(50u))
+    return socket.socket_shutdown(reader, 0)
+}
+
+fn readShutdown(mut t: TestUnit) {
+    let p = pair()
+    let buf = new byte[](8u, 42)
+    t.assertEq(socket.socket_shutdown(p.server, 0), 0)
+    t.assertEq(socket.socket_read(p.server, buf, 8u), 0)
+    t.assertEq(socket.socket_read_send(p.server, buf, 8u, "x".bytes(), 1u), 0)
+    t.assertEq(buf[0] as uint, 42u)
+    let empty = socket.tcp_stream_recv(p.server)
+    t.assertEq(empty.length, 0u)
+    socket.tcp_stream_release(empty)
+    t.assertEq(socket.socket_write(p.server, "y".bytes(), 1u), 1)
+    t.assertEq(string(readExact(p.client, 1u)), "y")
+    t.assertEq(socket.socket_shutdown(p.server, 1), 0)
+    t.assertTrue(socket.socket_write(p.server, "z".bytes(), 1u) < 0)
+    closePair(p)
+
+    let q = pair()
+    let closer = spawn delayedShutdown(q.server)
+    let observed = timeout(fromSecs(5u), fn() -> int {
+        let data = new byte[](1u, 0)
+        return socket.socket_read(q.server, data, 1u)
+    })
+    let (rc, status) = closer.await()
+    if status != ProcessStatus.Ok { throw "delayed shutdown failed" }
+    t.assertEq(rc, 0)
+    t.assertEq(unwrapOpt(observed), 0)
+    t.assertEq(socket.socket_write(q.server, "w".bytes(), 1u), 1)
+    t.assertEq(string(readExact(q.client, 1u)), "w")
+    closePair(q)
+}
+
 fn stream(mut t: TestUnit) {
     let p = pair()
     t.assertEq(socket.socket_write(p.client, "hello".bytes(), 5u), 5)
@@ -201,6 +237,23 @@ fn stream(mut t: TestUnit) {
     let _ = socket.socket_close(p.client)
     t.assertEq(socket.tcp_stream_recv(p.server).length, 0u)
     closePair(p)
+}
+
+fn closedStreams(mut t: TestUnit) {
+    let buf = new byte[](4u, 42)
+    let data = "x".bytes()
+    let saved = socket.socket_tcp()
+    if saved < 0 { throw "socket_tcp failed" }
+    if socket.socket_close(saved) != 0 { throw "socket_close failed" }
+    t.assertEq(socket.socket_read(saved, buf, 4u), -9)
+    t.assertEq(socket.socket_read(-1, buf, 4u), -9)
+    t.assertEq(buf[0] as uint, 42u)
+    t.assertEq(socket.socket_write(-1, data, 1u), -9)
+    t.assertEq(socket.socket_writev(-1, data, 1u, data, 1u), -9)
+    t.assertEq(socket.socket_read_send(-1, buf, 4u, data, 1u), -9)
+    let empty = socket.tcp_stream_recv(-1)
+    t.assertEq(empty.length, 0u)
+    socket.tcp_stream_release(empty)
 }
 
 fn vectored(mut t: TestUnit) {
@@ -300,6 +353,8 @@ fn main() -> uint {
     let unit4 = new TestUnit("vectored", "Clamped writev and a 4 MiB writev finished after a short write", vectored)
     let unit5 = new TestUnit("sendfile", "Offsets, counts to and past the end, bounds above int64 and bad descriptors", sendfile)
     let unit6 = new TestUnit("framing", "Terminator counts, WebSocket accept, head scan and chunked decode", framing)
-    let suite = new UnitSet("std._ffi.stdsocket", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6])
+    let unit7 = new TestUnit("closedStreams", "Closed socket errors and an empty stream buffer", closedStreams)
+    let unit8 = new TestUnit("readShutdown", "Local EOF skips linked replies and preserves the write side", readShutdown)
+    let suite = new UnitSet("std._ffi.stdsocket", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6, unit7, unit8])
     return suite.run()
 }

@@ -58,8 +58,15 @@ fn records(mut t: TestUnit) {
 type BlockSource = class {
     let offset: uint = 0u
     let invalid: bool = false
+    let resize: bool = false
 
     mut fn read(mut buf: byte[], len: uint) -> Result<uint, int> {
+        if this.resize {
+            if this.offset > 0u { return Result.Ok(0u) }
+            this.offset = 1u
+            buf.resize(len + 1u, 42)
+            return Result.Ok(len + 1u)
+        }
         if this.invalid && this.offset > 0u { return Result.Ok(len + 1u) }
         let limit = if this.offset == 0u => 3u else 4096u
         let n = if len < limit => len else limit
@@ -208,18 +215,35 @@ fn transfers(mut t: TestUnit) {
     badReader.invalid = true
     let received = new Sink()
     let invalidRead = copy(badReader, received, scratch)
-    t.assertTrue(invalidRead is Result.Err && invalidRead.error.kind == StreamFailure.InvalidLength && invalidRead.error.count == 3u)
+    t.assertTrue(invalidRead is Result.Err && invalidRead.error.kind == StreamFailure.InvalidReadCount
+                 && invalidRead.error.count == 3u && invalidRead.error.code == 0)
     t.assertEq(received.calls, 3u)
     t.assertEq(received.bytes.length, 3u)
     t.assertEq(received.bytes[2u] as uint, 2u)
+
+    let enlarged = new BlockSource()
+    enlarged.resize = true
+    let firstRead = copy(enlarged, received, new byte[](1u, 0))
+    t.assertTrue(firstRead is Result.Err && firstRead.error.kind == StreamFailure.InvalidReadCount
+                 && firstRead.error.count == 0u && firstRead.error.code == 0)
+    t.assertEq(received.calls, 3u)
 
     let badWriter = new Sink()
     badWriter.overreport = true
     badWriter.failAt = 4u
     let invalidWrite = copy(new ByteBuffer(payload), badWriter, scratch)
-    t.assertTrue(invalidWrite is Result.Err && invalidWrite.error.kind == StreamFailure.InvalidLength && invalidWrite.error.count == 4u)
+    t.assertTrue(invalidWrite is Result.Err && invalidWrite.error.kind == StreamFailure.InvalidWriteCount
+                 && invalidWrite.error.count == 4u && invalidWrite.error.code == 0)
     t.assertEq(badWriter.calls, 5u)
     t.assertEq(string(badWriter.bytes), string(payload.slice(0u, 4u)))
+
+    let firstWriter = new Sink()
+    firstWriter.overreport = true
+    firstWriter.failAt = 0u
+    let firstWrite = copy(new ByteBuffer(payload), firstWriter)
+    t.assertTrue(firstWrite is Result.Err && firstWrite.error.kind == StreamFailure.InvalidWriteCount
+                 && firstWrite.error.count == 0u && firstWrite.error.code == 0)
+    t.assertEq(firstWriter.calls, 1u)
 
     let large = new byte[](32769u, 65)
     large[16384u] = 0

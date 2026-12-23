@@ -18,7 +18,9 @@ type StreamFailure = enum {
     Truncated,
     Read,
     Write,
-    NoProgress
+    NoProgress,
+    InvalidReadCount,
+    InvalidWriteCount
 }
 
 /**
@@ -138,6 +140,9 @@ fn writeAll(mut sink: Writer, buf: byte[], len: uint) -> Result<uint, StreamErro
  * @details Progress counts bytes accepted by sink. A failed write can leave
  * source ahead by the unread portion of the current chunk. Use independent
  * streams and scratch storage. Neither stream is flushed or closed.
+ * InvalidReadCount means the reader returned more than requested or more
+ * than scratch holds. InvalidWriteCount means the writer reported more
+ * than it was offered. InvalidLength covers an empty buffer or total overflow.
  * @param source The input stream.
  * @param sink The output stream.
  * @param scratch Storage overwritten on each read.
@@ -149,19 +154,24 @@ fn copy(mut source: Reader, mut sink: Writer, mut scratch: byte[]) -> Result<uin
         return Result.Err({kind: StreamFailure.InvalidLength, count: 0u, code: 0} as StreamError)
     }
     while true {
-        let part = source.read(scratch, scratch.length)
+        let requested = scratch.length
+        let part = source.read(scratch, requested)
         if part is Result.Err {
             return Result.Err({kind: StreamFailure.Read, count: total, code: part.error} as StreamError)
         }
         let n = part.value
         if n == 0u { return Result.Ok(total) }
+        if n > requested || n > scratch.length {
+            return Result.Err({kind: StreamFailure.InvalidReadCount, count: total, code: 0} as StreamError)
+        }
         if n > 18446744073709551615u - total {
             return Result.Err({kind: StreamFailure.InvalidLength, count: total, code: 0} as StreamError)
         }
         let sent = writeAll(sink, scratch, n)
         if sent is Result.Err {
             let e = sent.error
-            return Result.Err({kind: e.kind, count: total + e.count, code: e.code} as StreamError)
+            let kind = if e.kind == StreamFailure.InvalidLength => StreamFailure.InvalidWriteCount else e.kind
+            return Result.Err({kind: kind, count: total + e.count, code: e.code} as StreamError)
         }
         total = total + n
     }
@@ -169,6 +179,7 @@ fn copy(mut source: Reader, mut sink: Writer, mut scratch: byte[]) -> Result<uin
 
 /**
  * @brief Copy until EOF with a 16 KiB buffer.
+ * @details InvalidReadCount and InvalidWriteCount identify which stream overreported.
  * @param source The input stream.
  * @param sink The output stream.
  * @return Bytes delivered or the failing stage and cumulative progress.

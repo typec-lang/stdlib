@@ -341,16 +341,19 @@ extern socket from "stdsocket" = {
     /**
      * @brief Transfer a file directly to a socket (kernel zero-copy; sendfile(2)).
      *
-     * @details Runs on a pool thread and waits there until every byte is sent or the file
-     * ends. Not available on Windows.
+     * @details On macOS and Linux the pool takes close-on-exec copies of both descriptors
+     * before it queues the transfer. Closing the socket stops retries. Reusing its number
+     * cannot redirect a pending send. The copies need two spare file descriptors.
+     * With no pool, one nonblocking attempt sends up to 1 MiB and may return
+     * a short count or a would-block error.
      *
      * @param sockfd Connected socket file descriptor.
      * @param filefd Open source file descriptor.
      * @param offset Starting byte offset in the file.
      * @param count Bytes to send (0 = until EOF).
-     * @return Total bytes sent (0 past the end of the file; fewer than asked when the file
-     *         ends or an error follows some progress), -EINVAL when offset or count is above
-     *         the int64 maximum, -ENOTSUP on Windows, or another negative errno.
+     * @return Bytes sent, including a partial count on close or error and 0 past EOF.
+     *         Before progress, errors include -EBADF on socket close, -EINVAL for an offset
+     *         or count above the int64 maximum and -ENOTSUP on Windows.
      */
     fn socket_sendfile(sockfd: int, filefd: int, offset: uint, count: uint) -> int
 

@@ -12,7 +12,7 @@ from std._ffi.stdsocket import socket
 from std._ffi.stdfile import file
 from std.sys import sys
 from std.fs.fs import fs, writeBytes
-from std.common import isFailed, isOk, unwrapOpt
+from std.common import isFailed, isOk, isNone, unwrapOpt
 from std.concurrent.primitives import ProcessStatus
 from std.time import time, fromMillis, fromSecs
 from std.timer import timeout
@@ -309,6 +309,8 @@ fn vectored(mut t: TestUnit) {
     closePair(p)
 }
 
+local fn hasSendfile() -> bool = sys.platform() == "darwin" || sys.platform() == "linux"
+
 fn sendfile(mut t: TestUnit) {
     let path = scratch("f")
     let data = new byte[](1000u, 0)
@@ -317,7 +319,7 @@ fn sendfile(mut t: TestUnit) {
     let fd = file.file_open(path, 0, 0)
     t.assertTrue(fd >= 0)
     let p = pair()
-    if sys.platform() == "windows" {
+    if !hasSendfile() {
         t.assertTrue(socket.socket_sendfile(p.client, fd, 0u, 0u) < 0)
     } else {
         t.assertEq(socket.socket_sendfile(p.client, fd, 10u, 100u), 100)
@@ -338,6 +340,61 @@ fn sendfile(mut t: TestUnit) {
     closePair(p)
     let _ = file.file_close(fd)
     let _ = fs.remove(path)
+}
+
+local fn fileSender(sock: int, source: int) -> int {
+    return socket.socket_sendfile(sock, source, 0u, 0u)
+}
+
+local fn interruptedSendfile(mut t: TestUnit) {
+    let path = scratch("sendfile-close")
+    let size = 16777216u
+    if isFailed(writeBytes(path, new byte[](size, 17))) { throw "test file write failed" }
+    let source = file.file_open(path, 0, 0)
+    if source < 0 { throw "test file open failed" }
+    let p = pair()
+    let senderTask = spawn fileSender(p.client, source)
+    let first = timeout(fromSecs(3u), fn() -> Tally {
+        let buffer = new byte[](1u, 0)
+        let n = socket.socket_read(p.server, buffer, 1u)
+        return {count: n as uint, sum: buffer[0] as uint}
+    })
+    if isNone(first) {
+        closePair(p)
+        let _ = file.file_close(source)
+        let _ = fs.remove(path)
+        t.fail("no first byte from sendfile")
+        return
+    }
+    t.assertEq(unwrapOpt(first).count, 1u)
+    t.assertEq(unwrapOpt(first).sum, 17u)
+    time.sleep(fromMillis(30u))
+    let (_, active) = senderTask.tryAwait()
+    t.assertTrue(active == ProcessStatus.Running)
+    t.assertEq(socket.socket_close(p.client), 0)
+    let result = timeout(fromSecs(3u), fn() -> int {
+        let (sent, status) = senderTask.await()
+        if status != ProcessStatus.Ok { throw "file send failed" }
+        return sent
+    })
+    let observed = timeout(fromSecs(3u), fn() -> int {
+        let buffer = new byte[](65536u, 0)
+        let total = 1
+        let n = socket.socket_read(p.server, buffer, buffer.length)
+        while n > 0 {
+            total = total + n
+            n = socket.socket_read(p.server, buffer, buffer.length)
+        }
+        return if n < 0 => n else total
+    })
+    let _ = socket.socket_close(p.server)
+    let _ = socket.socket_close(p.listener)
+    let _ = file.file_close(source)
+    let _ = fs.remove(path)
+    let count = unwrapOpt(result)
+    t.assertTrue(count > 0 && count < size as int)
+    t.assertTrue(!isNone(observed))
+    t.assertEq(count, unwrapOpt(observed))
 }
 
 fn framing(mut t: TestUnit) {
@@ -386,5 +443,8 @@ fn main() -> uint {
     let unit8 = new TestUnit("readShutdown", "Local EOF skips linked replies and preserves the write side", readShutdown)
     let unit9 = new TestUnit("cancelled", "Closing a TCP socket wakes a pending read or accept", cancelled)
     let suite = new UnitSet("std._ffi.stdsocket", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6, unit7, unit8, unit9])
+    if hasSendfile() {
+        suite.addUnit(new TestUnit("interruptedSendfile", "Close ends a blocked file transfer with its original count", interruptedSendfile))
+    }
     return suite.run()
 }

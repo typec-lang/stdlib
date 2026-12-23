@@ -397,6 +397,39 @@ local fn interruptedSendfile(mut t: TestUnit) {
     t.assertEq(count, unwrapOpt(observed))
 }
 
+local fn queuedSendfile(mut t: TestUnit) {
+    let path = scratch("sendfile-queue")
+    if isFailed(writeBytes(path, new byte[](16777216u, 17))) { throw "test file write failed" }
+    let source = file.file_open(path, 0, 0)
+    if source < 0 { throw "test file open failed" }
+    let held = [pair(), pair(), pair(), pair()]
+    foreach _, h in held { let _ = spawn fileSender(h.client, source) }
+    time.sleep(fromMillis(100u))
+    let p = pair()
+    let senderTask = spawn fileSender(p.client, source)
+    time.sleep(fromMillis(50u))
+    let (_, queued) = senderTask.tryAwait()
+    t.assertTrue(queued == ProcessStatus.Running)
+    t.assertEq(socket.socket_close(p.client), 0)
+    let ended = timeout(fromSecs(2u), fn() -> int = socket.socket_read(p.server, new byte[](1u, 0), 1u))
+    let result = timeout(fromSecs(2u), fn() -> int {
+        let (sent, status) = senderTask.await()
+        if status != ProcessStatus.Ok { throw "file send failed" }
+        return sent
+    })
+    foreach _, h in held { closePair(h) }
+    let _ = socket.socket_close(p.server)
+    let _ = socket.socket_close(p.listener)
+    let _ = file.file_close(source)
+    let _ = fs.remove(path)
+    if isNone(ended) || isNone(result) {
+        t.fail("the queued file send kept the closed socket open")
+        return
+    }
+    t.assertEq(unwrapOpt(ended), 0)
+    t.assertEq(unwrapOpt(result), -9)
+}
+
 fn framing(mut t: TestUnit) {
     let reqs = "GET / HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\n\r\nGET".bytes()
     t.assertEq(socket.count_http_terminators(reqs, reqs.length), 2u)
@@ -445,6 +478,7 @@ fn main() -> uint {
     let suite = new UnitSet("std._ffi.stdsocket", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6, unit7, unit8, unit9])
     if hasSendfile() {
         suite.addUnit(new TestUnit("interruptedSendfile", "Close ends a blocked file transfer with its original count", interruptedSendfile))
+        suite.addUnit(new TestUnit("queuedSendfile", "Close ends a file transfer that waits for a pool thread", queuedSendfile))
     }
     return suite.run()
 }

@@ -10,8 +10,9 @@ from std.testing.test import TestUnit, UnitSet
 from std.os import os, env
 from std.io import println
 from std.sys import sys
-from std.fs.fs import fs
-from std.common import unwrapOpt, isNone, isDone, isFailed, expectDone, Status
+from std.fs.fs import fs, readText, writeText
+from std.subprocess.subprocess import Command
+from std.common import unwrap, unwrapOpt, isNone, isDone, isFailed, expectDone, Status
 from std.concurrent.primitives import ProcessStatus
 
 fn host(mut t: TestUnit) {
@@ -274,11 +275,35 @@ fn processState(mut t: TestUnit) {
 }
 
 fn main() -> uint {
+local fn unicodeHost(mut t: TestUnit) {
+    if sys.platform() != "windows" { return }
+    let before = env.getOr("TMP", "")
+    let dir = sys.tempDir() + "\\typec-José-日本-" + sys.pid()
+    expectDone(fs.mkdir(dir))
+    expectDone(env.set("TMP", dir))
+    t.assertEq(sys.tempDir(), dir)
+    expectDone(env.set("TMP", before))
+    let path = dir + "\\é日本.txt"
+    expectDone(writeText(path, "name"))
+    t.assertEq(unwrap(readText(path)), "name")
+    let names = unwrap(fs.listDir(dir))
+    t.assertEq(names.length, 1u)
+    t.assertTrue(names[0].endsWith("é日本.txt"))
+    let key = "TYPEC_TEST_CHILD_" + sys.pid()
+    expectDone(env.set(key, "é"))
+    let child = unwrap(new Command("cmd").args(["/d", "/c", "if %" + key + "%==é exit 7"]).run())
+    t.assertEq(child.code, 7)
+    expectDone(env.unset(key))
+    expectDone(fs.remove(path))
+    expectDone(fs.remove(dir))
+}
+
     let unit0 = new TestUnit("host", "System information", host)
     let unit1 = new TestUnit("environment", "Environment lifetime", environment)
     let unit2 = new TestUnit("concurrent", "Lookups during environment changes", concurrentEnvironment)
     let unit3 = new TestUnit("userRoots", "Configuration and cache roots from the environment", userRoots)
     let unit4 = new TestUnit("processState", "Child exit codes, the shared working directory, args and env values", processState)
-    let suite = new UnitSet("std.system", "", [unit0, unit1, unit2, unit3, unit4])
+    let unit5 = new TestUnit("unicodeHost", "Windows paths and environment values outside the ANSI code page", unicodeHost)
+    let suite = new UnitSet("std.system", "", [unit0, unit1, unit2, unit3, unit4, unit5])
     os.exit(suite.run())
 }

@@ -335,6 +335,7 @@ fn sendfile(mut t: TestUnit) {
         t.assertEq(socket.socket_sendfile(p.client, fd, 5000u, 10u), 0)
         t.assertEq(socket.socket_sendfile(p.client, fd, BAD, 1u), -22)
         t.assertEq(socket.socket_sendfile(p.client, fd, 0u, BAD), -22)
+        t.assertEq(socket.socket_sendfile(-1, fd, BAD, 1u), -22)
         t.assertTrue(socket.socket_sendfile(p.client, -1, 0u, 1u) < 0)
     }
     closePair(p)

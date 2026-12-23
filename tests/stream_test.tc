@@ -96,6 +96,8 @@ type Sink = class {
     let calls: uint = 0u
     let offered: uint = 0u
     let limit: uint = 1u
+    let alternate: bool = true
+    let overreport: bool = false
     let failAt: uint = 99999u
     let error: int = 0
     let bytes: byte[] = []
@@ -106,10 +108,11 @@ type Sink = class {
         this.calls = this.calls + 1u
         this.offered = this.offered + len
         if this.calls > this.failAt {
+            if this.overreport { return Result.Ok(len + 1u) }
             if this.error == 0 { return Result.Ok(0u) }
             return Result.Err(this.error)
         }
-        let max = if this.calls % 2u == 0u => this.limit else 1u
+        let max = if this.alternate && this.calls % 2u != 0u => 1u else this.limit
         let n = if len < max => len else max
         foreach i in 0u, n { this.bytes.push(buf[i]) }
         return Result.Ok(n)
@@ -139,6 +142,13 @@ fn writes(mut t: TestUnit) {
         let zero = writeAll(stalled, data, 5u)
         t.assertTrue(zero is Result.Err && zero.error.kind == StreamFailure.NoProgress && zero.error.count == point)
         t.assertEq(stalled.calls, point + 1u)
+        let bad = new Sink()
+        bad.failAt = point
+        bad.overreport = true
+        let invalid = writeAll(bad, data, 5u)
+        t.assertTrue(invalid is Result.Err && invalid.error.kind == StreamFailure.InvalidLength && invalid.error.count == point)
+        t.assertEq(bad.calls, point + 1u)
+        t.assertEq(string(bad.bytes), string(data.slice(0u, point)))
         let broken = new Sink()
         broken.failAt = point
         broken.error = -32
@@ -147,6 +157,17 @@ fn writes(mut t: TestUnit) {
         t.assertEq(string(broken.bytes), string(data.slice(0u, point)))
         t.assertFalse(broken.closed || broken.flushed)
     }
+    let blocks = new Sink()
+    blocks.alternate = false
+    blocks.limit = 16384u
+    let size = 32773u
+    let payload = new byte[](size + 2u, 255)
+    foreach i in 0u, size { payload[i] = (i % 127u) as byte }
+    t.assertEq(unwrap(writeAll(blocks, payload, size)), size)
+    t.assertEq(blocks.calls, 3u)
+    t.assertEq(blocks.bytes.length, size)
+    t.assertEq(string(blocks.bytes), string(payload.slice(0u, size)))
+    t.assertEq(payload[size] as uint, 255u)
     let mem = new ByteBuffer(0u)
     t.assertEq(unwrap(writeAll(mem, data, 3u)), 3u)
     t.assertEq(string(mem.toBytes()), string(data.slice(0u, 3u)))
@@ -183,12 +204,37 @@ fn transfers(mut t: TestUnit) {
     t.assertEq(string(partial.bytes), string(payload.slice(0u, 5u)))
     t.assertFalse(partial.closed || partial.flushed)
 
+    let badReader = new BlockSource()
+    badReader.invalid = true
+    let received = new Sink()
+    let invalidRead = copy(badReader, received, scratch)
+    t.assertTrue(invalidRead is Result.Err && invalidRead.error.kind == StreamFailure.InvalidLength && invalidRead.error.count == 3u)
+    t.assertEq(received.calls, 3u)
+    t.assertEq(received.bytes.length, 3u)
+    t.assertEq(received.bytes[2u] as uint, 2u)
+
+    let badWriter = new Sink()
+    badWriter.overreport = true
+    badWriter.failAt = 4u
+    let invalidWrite = copy(new ByteBuffer(payload), badWriter, scratch)
+    t.assertTrue(invalidWrite is Result.Err && invalidWrite.error.kind == StreamFailure.InvalidLength && invalidWrite.error.count == 4u)
+    t.assertEq(badWriter.calls, 5u)
+    t.assertEq(string(badWriter.bytes), string(payload.slice(0u, 4u)))
+
     let large = new byte[](32769u, 65)
     large[16384u] = 0
     large[32768u] = 66
     let dst = new ByteBuffer()
     t.assertEq(unwrap(copy(new ByteBuffer(large), dst)), large.length)
     t.assertEq(string(dst.toBytes()), string(large))
+    let slow = new Sink()
+    slow.alternate = false
+    slow.limit = 4096u
+    t.assertEq(unwrap(copy(new ByteBuffer(large), slow)), large.length)
+    t.assertEq(slow.calls, 9u)
+    t.assertTrue(slow.offered <= 3u * large.length)
+    t.assertEq(string(slow.bytes), string(large))
+    t.assertFalse(slow.flushed || slow.closed)
 }
 
 fn main() -> uint {

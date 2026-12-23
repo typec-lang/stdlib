@@ -125,7 +125,8 @@ local fn cancelReceive(mut t: TestUnit, v6: bool) {
         throw "UDP bind failed"
     }
     let task = spawn closeAfter(fd)
-    let code = unwrapOpt(timeout(fromSecs(5u), fn() -> int {
+    let start = time.monotonic().nanos
+    let result = timeout(fromSecs(5u), fn() -> int {
         let data = new byte[](3u, 0)
         if v6 {
             let (n, hi, lo, port, scope) = socket.socket_recvfrom6(fd, data, 3u)
@@ -133,11 +134,22 @@ local fn cancelReceive(mut t: TestUnit, v6: bool) {
         }
         let (n, ip, port) = socket.socket_recvfrom(fd, data, 3u)
         return if ip == 0u && port == 0u => n else 0
-    }))
-    let (rc, status) = task.await()
-    if status != ProcessStatus.Ok { throw "UDP close failed" }
-    t.assertEq(rc, 0)
-    t.assertEq(code, -9)
+    })
+    let elapsed = time.monotonic().nanos - start
+    match result {
+        Option.Some(code) {
+            let (rc, status) = task.await()
+            if status != ProcessStatus.Ok { throw "UDP close failed" }
+            t.assertEq(rc, 0)
+            t.assertEq(code, -9)
+        }
+        Option.None() {
+            let (_, status) = task.tryAwait()
+            let family = if v6 => "IPv6" else "IPv4"
+            let closer = if status == ProcessStatus.Running => "running" else "finished"
+            t.fail(family + " UDP close timed out after " + elapsed + " ns with a 5 s budget, closer " + closer)
+        }
+    }
 }
 
 fn cancelled(mut t: TestUnit) {

@@ -154,14 +154,20 @@ fn every(*d: Duration, *f: fn() -> void) -> Timer {
 /**
  * @brief Deliver a single tick after a delay.
  *
- * @details A successful receive returns TICK. If the timer cannot start or its
- * process fails, the channel closes and recv() reports ChannelStatus.Closed.
+ * @details A successful receive returns TICK. For a zero duration the tick is
+ * already buffered when this call returns. Positive delays use time.sleep.
+ * If the timer cannot start or its process fails, the channel closes and
+ * recv() reports ChannelStatus.Closed.
  *
  * @param d The duration.
  * @return The receiving end of the timer channel.
  */
 fn afterChan(*d: Duration) -> receiver<uint> {
     let ch = channel<uint>(1u)
+    if d.totalNanos == 0u {
+        ch.send(TICK)
+        return ch.getReceiver()
+    }
     let producer = spawn runAfterChan(d, ch.getSender())
     return timerReceiver(ch, producer)
 }

@@ -20,7 +20,20 @@ local fn blocked() -> int {
     return 42
 }
 
+local fn expectImmediate(mut t: TestUnit) {
+    let ready = afterChan(fromMillis(0u))
+    let (value, status) = ready.tryRecv()
+    if status == ChannelStatus.Ok {
+        t.assertEq(value, TICK)
+    } else {
+        t.fail("zero-delay tick was not ready")
+    }
+    let (_, next) = ready.tryRecv()
+    t.assertTrue(next == ChannelStatus.Empty)
+}
+
 local fn expectClosed(mut t: TestUnit) {
+    expectImmediate(t)
     let (_, once) = afterChan(fromSecs(61u)).recv()
     t.assertTrue(once == ChannelStatus.Closed)
     let (_, repeated) = tickChan(fromSecs(61u)).recv()
@@ -41,6 +54,7 @@ fn clock(mut t: TestUnit) {
         first.kill(0u)
         return
     }
+    expectImmediate(t)
     t.assertTrue(isNone(timeout(fromMillis(0u), blocked)))
     if mode == "epoll" || mode == "crash" {
         let held: int[] = []
@@ -79,10 +93,12 @@ fn clock(mut t: TestUnit) {
         }
     }
     t.assertTrue(isNone(timeout(fromMillis(2u), blocked)))
-    let once = afterChan(fromMillis(1u))
+    let start = time.monotonic()
+    let once = afterChan({totalNanos: 1u})
     let (value, status) = once.recv()
     if status != ChannelStatus.Ok { throw "missing one-shot tick" }
     t.assertEq(value, TICK)
+    t.assertTrue(time.monotonic().nanos - start.nanos >= 1000000u)
     let (_, next) = once.tryRecv()
     t.assertTrue(next == ChannelStatus.Empty)
     let ticks = tickChan(fromMillis(1u))

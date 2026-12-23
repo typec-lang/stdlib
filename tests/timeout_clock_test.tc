@@ -110,8 +110,24 @@ fn clock(mut t: TestUnit) {
     ticks.close()
 }
 
+local fn cancelledClocks(mut t: TestUnit) {
+    foreach i in 0u, 32u {
+        let value = timeout(fromSecs(60u), fn() -> uint {
+            time.sleep(fromMillis(1u))
+            return i
+        })
+        t.assertEq(unwrapOpt(value), i)
+    }
+    let start = time.monotonic()
+    t.assertTrue(isNone(timeout(fromMillis(5u), blocked)))
+    t.assertTrue(time.monotonic().nanos - start.nanos >= 5000000u)
+}
+
 fn main() -> uint {
     let unit = new TestUnit("clock", "Deadlines and timer channels after success or failure", clock)
     let suite = new UnitSet("std.timer", "", [unit])
+    if env.getOr("TYPEC_TEST_CLOCK", "") == "" {
+        suite.addUnit(new TestUnit("cancelledClocks", "A fresh deadline survives repeated clock cancellation", cancelledClocks))
+    }
     return suite.run()
 }

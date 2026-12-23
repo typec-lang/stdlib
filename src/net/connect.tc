@@ -7,16 +7,18 @@
  * @brief TCP connections with one deadline for lookup and connection attempts.
  */
 
-from std._ffi.stdsocket import socket
+from std._ffi.stdsocket import socket, ConnectHandle
 from std.common import Result
 from std.net.net import TcpConn
 from std.net.resolve import Address, resolveHost, ResolveError
-from std.time import Deadline, time, fromMillis
+from std.time import Deadline, time, NANOS_PER_MILLI
+from std.concurrent.primitives import ProcessStatus
 
 /**
  * @brief A failed connection attempt.
  * @details Lookup retains the resolver failure. Connect reports the final
- * socket error after every address failed. Timeout covers either stage.
+ * socket error after every address failed. A clock or worker failure
+ * during the wait reports an I/O error (-5). Timeout covers either stage.
  */
 type ConnectError = variant {
     InvalidPort(),
@@ -25,33 +27,117 @@ type ConnectError = variant {
     Timeout()
 }
 
+local fn waitForExpiry(end: uint) {
+    let now = time.monotonic().nanos
+    let finish = 10u * NANOS_PER_MILLI
+    if now < end && end - now > finish {
+        time.sleep({totalNanos: end - now - finish})
+        now = time.monotonic().nanos
+    }
+    if now < end { time.sleep({totalNanos: end - now}) }
+}
+
+local fn waitForConnection(job: ConnectHandle, end: uint) -> int {
+    if time.monotonic().nanos >= end { return -16 }
+    return socket.connect_wait(job)
+}
+
+local fn watchConnection(*job: ConnectHandle, end: uint,
+                         ready: sender<uint>, claimed: receiver<uint>) -> int {
+    let connected = channel<uint>(1u)
+    let expired = channel<uint>(1u)
+    let task = spawn waitForConnection(job, end)
+    let clock = spawn waitForExpiry(end)
+    let _ = task.notify(connected)
+    let _ = clock.notify(expired)
+    let interrupted = false
+    select {
+        done << connected { }
+        alarm << expired {
+            interrupted = true
+            let _ = socket.connect_interrupt(job)
+        }
+    }
+    let (rc, status) = task.await()
+    if interrupted || status != ProcessStatus.Ok {
+        clock.kill(0u)
+        let _ = socket.connect_cancel(job)
+        return -5
+    }
+    if rc < 0 || time.monotonic().nanos >= end {
+        clock.kill(0u)
+        let _ = socket.connect_cancel(job)
+        return if rc < 0 => rc else -9
+    }
+    ready.send(1u)
+    select {
+        ack << claimed { clock.kill(0u) return 0 }
+        alarm << expired { let _ = socket.connect_cancel(job) }
+    }
+    return -5
+}
+
+local fn claim(mut job: ConnectHandle) -> int {
+    let (fd, pending) = socket.connect_check(job, false)
+    if !pending { return fd }
+    let _ = socket.connect_cancel(job)
+    return -5
+}
+
+local fn waitForSocket(mut *job: ConnectHandle, deadline: Deadline) -> int {
+    let now = time.monotonic()
+    let end = now.nanos + deadline.remaining(now).totalNanos
+    let ready = channel<uint>(1u)
+    let claimed = channel<uint>(1u)
+    let stopped = channel<uint>(1u)
+    let watcher = spawn watchConnection(job, end, ready.getSender(), claimed.getReceiver())
+    let _ = watcher.notify(stopped)
+    select {
+        signal << ready {
+            let fd = claim(job)
+            claimed.send(1u)
+            if fd < 0 {
+                let (outcome, state) = watcher.await()
+                if state != ProcessStatus.Ok { return -5 }
+                if outcome < 0 { return outcome }
+            }
+            return fd
+        }
+        done << stopped { }
+    }
+    let (rc, status) = watcher.await()
+    if status != ProcessStatus.Ok {
+        let _ = socket.connect_cancel(job)
+        return -5
+    }
+    return rc
+}
+
 local fn attempt(family: uint, hi: uint, lo: uint, port: uint, scope: uint,
                  deadline: Deadline) -> Result<TcpConn, ConnectError> {
     if deadline.expired() { return Result.Err(ConnectError.Timeout()) }
-    let (job, code) = socket.connect_start(family, hi, lo, port, scope)
-    if job == null { return Result.Err(ConnectError.Connect(code)) }
-    let tick = fromMillis(1u)
-    while !deadline.expired() {
-        let (fd, pending) = socket.connect_check(job, false)
-        if pending {
-            time.sleep(tick)
-            continue
-        }
-        if fd < 0 { return Result.Err(ConnectError.Connect(fd)) }
-        if deadline.expired() {
-            socket.socket_close(fd)
-            return Result.Err(ConnectError.Timeout())
-        }
-        return Result.Ok(new TcpConn(fd))
+    if family == 6u && scope == 0u && hi == 0u && (lo >> 32u) == 0xffffu {
+        return attempt(4u, 0u, lo & 0xffffffffu, port, 0u, deadline)
     }
-    let (_, _) = socket.connect_check(job, true)
-    return Result.Err(ConnectError.Timeout())
+    let (job, code) = socket.connect_prepare(family, hi, lo, port, scope)
+    if job == null { return Result.Err(ConnectError.Connect(code)) }
+    let fd = if code == 0 => waitForSocket(job, deadline) else claim(job)
+    if fd < 0 {
+        if deadline.expired() { return Result.Err(ConnectError.Timeout()) }
+        return Result.Err(ConnectError.Connect(fd))
+    }
+    if deadline.expired() {
+        socket.socket_close(fd)
+        return Result.Err(ConnectError.Timeout())
+    }
+    return Result.Ok(new TcpConn(fd))
 }
 
 /**
  * @brief Try addresses in order until one connects or the budget expires.
  * @details Attempts are sequential. A slow address may consume the entire
  * budget. Each unsuccessful attempt releases its socket before the next one.
+ * An unscoped IPv4-mapped IPv6 address connects through its IPv4 address.
  * @param addresses Numeric addresses, normally from resolveHost.
  * @param port Destination port, 1 to 65535.
  * @param deadline Shared absolute expiry, including any previous lookup.
@@ -77,7 +163,7 @@ fn connectAddresses(addresses: Address[], port: uint, deadline: Deadline) -> Res
  * @brief Connect to a hostname or numeric literal under one monotonic deadline.
  * @details Resolution and all connection attempts consume the same budget.
  * A pending OS lookup can finish after timeout. Socket attempts are closed
- * on timeout. Both waits use millisecond scheduler ticks.
+ * on timeout. A pending socket waits for completion or the remaining deadline.
  * @param host An ASCII hostname or numeric IP literal without a port.
  * @param port Destination port, 1 to 65535.
  * @param deadline Shared expiry, for example new Deadline(fromSecs(5u)).

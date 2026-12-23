@@ -7,7 +7,7 @@ from std.net.net import listenTcp, endpoint
 from std.net.ipv6 import endpoint6, listenTcp6, localAddr6, peer6
 from std.net.resolve import Address, ResolveError
 from std.net.connect import ConnectError, connectHost, connectAddresses
-from std.time import Deadline, fromMillis, fromSecs
+from std.time import Deadline, fromMillis, fromSecs, time
 from std.testing.test import TestUnit, UnitSet
 from std.stream import readFull, writeAll
 from std._ffi.stdsocket import socket
@@ -38,7 +38,7 @@ fn failures(mut t: TestUnit) {
 fn loopback(mut t: TestUnit) {
     let listener = unwrap(listenTcp(unwrapOpt(endpoint("127.0.0.1", 0u)), 4u))
     let dst = unwrapOpt(listener.localAddr())
-    foreach host in ["localhost", "127.0.0.1"] {
+    foreach host in ["localhost", "127.0.0.1", "::ffff:127.0.0.1", "::ffff:7f00:1"] {
         let client = unwrap(connectHost(host, dst.port, budget()))
         let remote = unwrapOpt(client.peer())
         if remote.ip != dst.ip { throw "unexpected loopback listener" }
@@ -60,6 +60,55 @@ fn loopback(mut t: TestUnit) {
     listener.close()
     let refused = connectAddresses(ordered, dst.port, budget())
     t.assertTrue(refused is Result.Err && refused.error is ConnectError.Connect && refused.error.code < 0)
+}
+
+fn prepared(mut t: TestUnit) {
+    let listener = unwrap(listenTcp(unwrapOpt(endpoint("127.0.0.1", 0u)), 4u))
+    let dst = unwrapOpt(listener.localAddr())
+    let (job, rc) = socket.connect_prepare(4u, 0u, dst.ip, dst.port, 0u)
+    if job == null { throw "prepare failed " + rc }
+    t.assertTrue(rc == 0 || rc == 1)
+    if rc == 0 {
+        time.sleep(fromMillis(20u))
+        let (unclaimed, needed) = socket.connect_check(job, false)
+        t.assertEq(unclaimed, 0)
+        t.assertTrue(needed)
+    }
+    t.assertTrue(socket.connect_wait(job) >= 0)
+    t.assertTrue(socket.connect_wait(job) < 0)
+    let (fd, pending) = socket.connect_check(job, false)
+    t.assertFalse(pending)
+    if fd < 0 { throw "claim failed " + fd }
+    let peer = unwrap(listener.accept())
+    t.assertEq(socket.connect_wait(job), -9)
+    let (consumed, again) = socket.connect_check(job, true)
+    t.assertEq(consumed, -9)
+    t.assertFalse(again)
+    t.assertEq(socket.socket_close(fd), 0)
+    peer.close()
+
+    let (cancel, started) = socket.connect_prepare(4u, 0u, dst.ip, dst.port, 0u)
+    if cancel == null { throw "prepare failed " + started }
+    let (closed, waiting) = socket.connect_check(cancel, true)
+    t.assertEq(closed, 0)
+    t.assertFalse(waiting)
+    t.assertEq(socket.connect_wait(cancel), -9)
+
+    let (early, outcome) = socket.connect_prepare(4u, 0u, dst.ip, dst.port, 0u)
+    if early == null { throw "prepare failed " + outcome }
+    t.assertEq(socket.connect_interrupt(early), 0)
+    t.assertEq(socket.connect_interrupt(early), -9)
+    t.assertEq(socket.connect_wait(early), -9)
+    t.assertEq(socket.connect_cancel(early), 0)
+    t.assertEq(socket.connect_cancel(early), -9)
+
+    let (legacy, code) = socket.connect_start(4u, 0u, dst.ip, dst.port, 0u)
+    if legacy == null { throw "start failed " + code }
+    t.assertEq(socket.connect_interrupt(legacy), -9)
+    t.assertEq(socket.connect_wait(legacy), -9)
+    let (cancelled, _) = socket.connect_check(legacy, true)
+    t.assertEq(cancelled, 0)
+    listener.close()
 }
 
 fn ipv6(mut t: TestUnit) {
@@ -84,7 +133,8 @@ fn ipv6(mut t: TestUnit) {
 fn main() -> uint {
     let a = new TestUnit("failures", "Lookup, port, address and timeout errors", failures)
     let b = new TestUnit("loopback", "Hostname, numeric, refusal and ordered fallback", loopback)
-    let suite = new UnitSet("std.net.connect", "", [a, b])
+    let c = new TestUnit("prepared", "Claim and cancellation consume an attempt once", prepared)
+    let suite = new UnitSet("std.net.connect", "", [a, b, c])
     if hasIPv6Loopback() {
         suite.addUnit(new TestUnit("ipv6", "IPv6 ownership and cancellation", ipv6))
     }

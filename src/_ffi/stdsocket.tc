@@ -521,9 +521,47 @@ extern socket from "stdsocket" = {
 
     /**
      * @brief Poll or cancel an attempt without blocking.
-     * @param attempt The pending connection.
+     * @param attempt A pending connection. A prepared attempt that required
+     * a wait stays pending until connect_wait starts. After starting that
+     * wait, join its process before polling or cancelling the attempt.
      * @param cancel Close the pending descriptor instead of claiming it.
      * @return Descriptor or negative error, and a pending flag. Cancellation returns zero.
      */
     fn connect_check(mut attempt: ConnectHandle, cancel: bool) -> (int, bool)
+
+    /**
+     * @brief Prepare an owned TCP attempt for a single socket wait.
+     * @param family Address family, 4 or 6.
+     * @param hi High address word, zero for IPv4.
+     * @param lo Low address word, at most 32 bits for IPv4.
+     * @param port Destination port, 1 to 65535.
+     * @param scope Numeric interface index, zero for IPv4.
+     * @return An attempt and zero if it needs a wait, one if it is ready,
+     * or null with a negative error on failure.
+     */
+    fn connect_prepare(family: uint, hi: uint, lo: uint, port: uint, scope: uint) -> (ConnectHandle?, int)
+
+    /**
+     * @brief Suspend once for a prepared connection to complete.
+     * @param attempt Handle returned by connect_prepare. The owner must wait
+     * for this call to end before using connect_check to transfer or cancel it.
+     * @return A nonnegative readiness result or a negative socket error.
+     */
+    fn connect_wait(attempt: ConnectHandle) -> int
+
+    /**
+     * @brief Interrupt a prepared wait without transferring its socket.
+     * @details The owner can signal a wait before or during submission.
+     * Join the waiter before cancelling the handle with connect_check.
+     * @param attempt A prepared connection.
+     * @return Zero for the first interruption or a negative error.
+     */
+    fn connect_interrupt(attempt: ConnectHandle) -> int
+
+    /**
+     * @brief Discard an attempt after its waiter finishes.
+     * @param attempt A connection that will never be transferred.
+     * @return Zero after closing or a negative error for a consumed handle.
+     */
+    fn connect_cancel(attempt: ConnectHandle) -> int
 }

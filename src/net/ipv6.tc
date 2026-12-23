@@ -25,6 +25,8 @@ type Datagram6 = struct { source: Endpoint6, len: uint }
 
 /**
  * @brief Parse a numeric IPv6 literal without brackets, port or zone suffix.
+ * @details Each hexadecimal group has at most four digits. In a dotted
+ * IPv4 suffix, only the number zero may start with a zero.
  * @param text The address, for example "::1".
  * @return The address or None for malformed input.
  */
@@ -113,6 +115,8 @@ local fn bind6(addr: Endpoint6, udp: bool) -> int {
 
 /**
  * @brief Listen for IPv6 connections.
+ * @details The same address and port reuse options as listenTcp allow
+ * a server to restart while previously accepted connections wind down.
  * @param addr Local endpoint.
  * @param backlog Pending connection limit, capped at 65535.
  * @return The listener or a negative error.

@@ -1,0 +1,29 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+from std._ffi.stdsocket import socket
+from std.io import println
+from std.sys import sys
+
+local fn unavailable(rc: int) -> bool {
+    // EAFNOSUPPORT, EPROTONOSUPPORT and EADDRNOTAVAIL.
+    let platform = sys.platform()
+    if platform == "linux" { return rc == -97 || rc == -93 || rc == -99 }
+    if platform == "windows" { return rc == -102 || rc == -135 || rc == -101 }
+    // macOS, FreeBSD and OpenBSD share these values.
+    return rc == -47 || rc == -43 || rc == -49
+}
+
+fn hasIPv6Loopback() -> bool {
+    let fd = socket.socket_ipv6(true)
+    let rc = fd
+    if fd >= 0 {
+        rc = socket.socket_bind6(fd, 0u, 1u, 0u, 0u)
+        if socket.socket_close(fd) != 0 { throw "IPv6 probe close failed" }
+    }
+    if rc == 0 { return true }
+    if !unavailable(rc) { throw "IPv6 probe failed with " + rc }
+    println("SKIP IPv6 loopback unavailable (" + rc + ")")
+    return false
+}

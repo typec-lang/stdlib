@@ -16,6 +16,7 @@ from std.sys import sys
 from std.os import env
 from std._ffi.stdsocket import socket
 from std.concurrent.primitives import ProcessStatus
+from net_loopback import hasIPv6Loopback
 
 local type Packet = struct { len: uint, ip: uint, port: uint, data: string }
 
@@ -155,7 +156,7 @@ local fn cancelReceive(mut t: TestUnit, v6: bool) {
 fn cancelled(mut t: TestUnit) {
     if sys.platform() == "linux" && env.getOr("TYPEC_TEST_EPOLL", "") != "1" { return }
     cancelReceive(t, false)
-    cancelReceive(t, true)
+    if hasIPv6Loopback() { cancelReceive(t, true) }
 }
 
 fn sendErrors(mut t: TestUnit) {

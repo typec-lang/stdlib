@@ -410,7 +410,7 @@ extern socket from "stdsocket" = {
 
     /**
      * @brief Parse a numeric IPv6 address into a validity flag and two words.
-     * @param text Unbracketed IPv6 literal.
+     * @param text Unbracketed IPv6 literal with at most four hex digits per group and no padded decimal octets.
      * @return Validity flag followed by the high and low words.
      */
     fn parse_ipv6(text: string) -> (bool, uint, uint)
@@ -424,7 +424,7 @@ extern socket from "stdsocket" = {
     fn format_ipv6(hi: uint, lo: uint) -> string
 
     /**
-     * @brief Create an IPv6-only socket for UDP or TCP.
+     * @brief Create an IPv6-only socket. TCP uses the same address and port reuse options as IPv4.
      * @param udp Select UDP when true and TCP otherwise.
      * @return The descriptor or a negative error.
      */

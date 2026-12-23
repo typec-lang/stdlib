@@ -11,11 +11,13 @@ from std.testing.test import TestUnit, UnitSet
 from std.time import time, fromMillis, fromSecs
 from std.timer import timeout
 from std.sys import sys
+from net_loopback import hasIPv6Loopback
 
 fn loopback(port: uint) -> Endpoint6 = unwrapOpt(endpoint6("::1", port))
 
 fn addresses(mut t: TestUnit) {
-    foreach s in ["::", "::1", "2001:db8::abcd:1234", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "::ffff:192.0.2.1"] {
+    foreach s in ["::", "::1", "2001:db8::abcd:1234", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "::ffff:192.0.2.1",
+                  "0000:abcd::0001", "2001:db8:0:1:0:2:192.0.2.1", "::ffff:0.0.0.0"] {
         let ip = unwrapOpt(parseIPv6(s))
         let round = unwrapOpt(parseIPv6(ipv6ToString(ip)))
         t.assertEq(round.hi, ip.hi)
@@ -25,7 +27,9 @@ fn addresses(mut t: TestUnit) {
     t.assertEq(full.hi, 0x20010db800000001u)
     t.assertEq(full.lo, 16u)
     t.assertEq(ipv6ToString(full), "2001:db8:0:1::10")
-    foreach s in ["", "127.0.0.1", "localhost", "::1%2", "[::1]", "1::2::3", ":::1", "::1\u{0}x", "1:2:3:4:5:6:7:8:9"] {
+    foreach s in ["", "127.0.0.1", "localhost", "::1%2", "[::1]", "1::2::3", ":::1", "::1\u{0}x", "1:2:3:4:5:6:7:8:9",
+                  "00001::", "::00000", "1:0000a::2", "::ffff:127.0.0.010", "::ffff:01.0.0.1",
+                  "2001:db8::192.00.2.1", "::ffff:0.0.00.0", "::ffff:1.2.3.256"] {
         t.assertTrue(isNone(parseIPv6(s)))
     }
     t.assertTrue(isNone(endpoint6("::", 65536u)))
@@ -96,6 +100,26 @@ fn tcp(mut t: TestUnit) {
     t.assertTrue(isNone(peer6(client)))
 }
 
+fn restart(mut t: TestUnit) {
+    let listener = unwrap(listenTcp6(loopback(0u), 2u))
+    let dst = unwrapOpt(localAddr6(listener))
+    let client = unwrap(connectTcp6(dst))
+    let server = unwrap(listener.accept())
+    server.close()
+    let buf = new byte[](1u, 0)
+    t.assertEq(unwrap(client.read(buf, 1u)), 0u)
+    client.close()
+    listener.close()
+    let next = listenTcp6(dst, 2u)
+    if next is Result.Err {
+        t.fail("IPv6 listener restart returned " + next.error)
+        return
+    }
+    let bound = unwrapOpt(localAddr6(next.value))
+    t.assertEq(bound.port, dst.port)
+    next.value.close()
+}
+
 fn delayed(port: uint, count: uint) -> uint {
     time.sleep(fromMillis(20u))
     let tx = unwrap(bindUdp6(loopback(0u)))
@@ -146,7 +170,11 @@ fn udp(mut t: TestUnit) {
 
 fn main() -> uint {
     let a = new TestUnit("addresses", "IPv6 parsing, formatting and scope", addresses)
-    let b = new TestUnit("tcp", "IPv6 TCP endpoints and binary streams", tcp)
-    let c = new TestUnit("udp", "IPv6 UDP sender, delayed and empty packets", udp)
-    return new UnitSet("std.net.ipv6", "", [a, b, c]).run()
+    let suite = new UnitSet("std.net.ipv6", "", [a])
+    if hasIPv6Loopback() {
+        suite.addUnit(new TestUnit("tcp", "IPv6 TCP endpoints and binary streams", tcp))
+        suite.addUnit(new TestUnit("restart", "Listen again after the server closed first", restart))
+        suite.addUnit(new TestUnit("udp", "IPv6 UDP sender, delayed and empty packets", udp))
+    }
+    return suite.run()
 }

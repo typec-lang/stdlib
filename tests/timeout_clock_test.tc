@@ -8,7 +8,7 @@
  */
 from std._ffi.stdsocket import socket
 from std.common import isNone, unwrapOpt
-from std.concurrent.primitives import ChannelStatus
+from std.concurrent.primitives import ChannelStatus, ProcessStatus
 from std.os import env
 from std.testing.test import TestUnit, UnitSet
 from std.time import time, fromMillis, fromSecs
@@ -123,10 +123,42 @@ local fn cancelledClocks(mut t: TestUnit) {
     t.assertTrue(time.monotonic().nanos - start.nanos >= 5000000u)
 }
 
+local fn sleeper(started: channel<uint>, seconds: uint) {
+    started.send(seconds)
+    time.sleep(fromSecs(seconds))
+}
+
+local fn mixedDeadlines(mut t: TestUnit) {
+    let started = channel<uint>(16u)
+    let sleepers: process<void>[] = []
+    foreach i in 0u, 16u {
+        sleepers.push(spawn sleeper(started, 60u + i))
+    }
+    foreach _ in sleepers {
+        let (_, status) = started.recv()
+        if status != ChannelStatus.Ok { throw "missing sleeper" }
+    }
+    let start = time.monotonic()
+    let once = afterChan(fromMillis(5u))
+    foreach i in 0u, 8u { sleepers[i * 2u].kill(19u) }
+    let (value, received) = once.recv()
+    if received != ChannelStatus.Ok { throw "lost live timer" }
+    t.assertEq(value, TICK)
+    t.assertTrue(time.monotonic().nanos - start.nanos >= 5000000u)
+    foreach i in 0u, 8u { sleepers[i * 2u + 1u].kill(19u) }
+    foreach p in sleepers {
+        let (_, status) = p.await()
+        t.assertTrue(status == ProcessStatus.Crashed)
+    }
+    let (_, fresh) = afterChan(fromMillis(1u)).recv()
+    t.assertTrue(fresh == ChannelStatus.Ok)
+}
+
 fn main() -> uint {
     let unit = new TestUnit("clock", "Deadlines and timer channels after success or failure", clock)
     let suite = new UnitSet("std.timer", "", [unit])
     if env.getOr("TYPEC_TEST_CLOCK", "") == "" {
+        suite.addUnit(new TestUnit("mixedDeadlines", "A live tick and its successor survive two waves of cancelled sleeps", mixedDeadlines))
         suite.addUnit(new TestUnit("cancelledClocks", "A fresh deadline survives repeated clock cancellation", cancelledClocks))
     }
     return suite.run()

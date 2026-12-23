@@ -45,6 +45,35 @@ fn closePair(p: Pair) {
     let _ = socket.socket_close(p.listener)
 }
 
+local fn delayedClose(fd: int) -> int {
+    time.sleep(fromMillis(100u))
+    return socket.socket_close(fd)
+}
+
+local fn cancelTcp(mut t: TestUnit, accept: bool) {
+    let p = pair()
+    let fd = if accept => p.listener else p.server
+    let closer = spawn delayedClose(fd)
+    let result = timeout(fromSecs(5u), fn() -> int {
+        if accept { return socket.socket_accept(fd) }
+        let buf = new byte[](1u, 0)
+        return socket.socket_read(fd, buf, 1u)
+    })
+    let (rc, status) = closer.await()
+    if status != ProcessStatus.Ok { throw "TCP close failed" }
+    t.assertEq(rc, 0)
+    t.assertEq(unwrapOpt(result), -9)
+    let _ = socket.socket_close(p.client)
+    let other = if accept => p.server else p.listener
+    let _ = socket.socket_close(other)
+}
+
+fn cancelled(mut t: TestUnit) {
+    if sys.platform() == "windows" { return }
+    cancelTcp(t, false)
+    cancelTcp(t, true)
+}
+
 fn readExact(fd: int, n: uint) -> byte[] {
     let out = new byte[](n, 0)
     let got = 0u
@@ -355,6 +384,7 @@ fn main() -> uint {
     let unit6 = new TestUnit("framing", "Terminator counts, WebSocket accept, head scan and chunked decode", framing)
     let unit7 = new TestUnit("closedStreams", "Closed socket errors and an empty stream buffer", closedStreams)
     let unit8 = new TestUnit("readShutdown", "Local EOF skips linked replies and preserves the write side", readShutdown)
-    let suite = new UnitSet("std._ffi.stdsocket", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6, unit7, unit8])
+    let unit9 = new TestUnit("cancelled", "Closing a TCP socket wakes a pending read or accept", cancelled)
+    let suite = new UnitSet("std._ffi.stdsocket", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6, unit7, unit8, unit9])
     return suite.run()
 }

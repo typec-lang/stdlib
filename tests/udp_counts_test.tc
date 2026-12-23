@@ -154,7 +154,6 @@ local fn cancelReceive(mut t: TestUnit, v6: bool) {
 }
 
 fn cancelled(mut t: TestUnit) {
-    if sys.platform() == "linux" && env.getOr("TYPEC_TEST_EPOLL", "") != "1" { return }
     cancelReceive(t, false)
     if hasIPv6Loopback() { cancelReceive(t, true) }
 }
@@ -215,7 +214,6 @@ local fn competingCloses() -> bool {
 
 fn closing(mut t: TestUnit) {
     if sys.platform() == "windows" { return }
-    if sys.platform() == "linux" && env.getOr("TYPEC_TEST_EPOLL", "") != "1" { return }
     let owner = timeout(fromSecs(5u), competingCloses)
     match owner {
         Option.Some(ok) { t.assertTrue(ok) }

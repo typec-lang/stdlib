@@ -189,9 +189,9 @@ extern socket from "stdsocket" = {
      * and the rest is lost. A receive with a length of 0 also waits for a datagram and
      * consumes it whole.
      *
-     * On io_uring, readiness returns -4 (EINTR) with ip=0 and port=0.
-     * std.net.UdpSocket.recvFrom retries that result. A refused wait returns
-     * -EBUSY. On Windows a pending receive delivers the packet and sender together.
+     * A pending receive on io_uring or Windows delivers the packet and sender
+     * together. A refused wait returns -EBUSY. Closing a pending receiver
+     * returns -EBADF and clears the sender.
      *
      * @param fd UDP socket file descriptor (must be bound).
      * @param buf Buffer to receive into.
@@ -251,7 +251,8 @@ extern socket from "stdsocket" = {
      *
      * Readiness backends retry on readable data. The completion port receives
      * asynchronously. Both attempt the reply once. When io_uring handles a
-     * pending receive, the VM can queue the rest of a short reply.
+     * pending receive, the VM queues its own copy of any unsent bytes.
+     * The caller may reuse the response buffer after the call returns.
      *
      * @param fd Connected socket fd.
      * @param buf Buffer to read into.
@@ -475,8 +476,9 @@ extern socket from "stdsocket" = {
 
     /**
      * @brief Return byte count or error followed by the sender address words, port and scope.
-     * @details Retry -4 (EINTR) after io_uring reports readiness. A refused
-     * wait returns -EBUSY. Windows delivers the packet and sender together.
+     * @details A refused wait returns -EBUSY. A pending receive on io_uring
+     * or Windows delivers the packet and sender together. An error clears
+     * all four sender fields.
      * @param fd Open socket descriptor.
      * @param buf Datagram buffer.
      * @param len Byte limit, clamped to the buffer and INT32_MAX.

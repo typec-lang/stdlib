@@ -343,7 +343,8 @@ extern socket from "stdsocket" = {
      *
      * @details On macOS and Linux the pool takes close-on-exec copies of both descriptors
      * before it queues the transfer. Closing the socket stops retries. Reusing its number
-     * cannot redirect a pending send. The copies need two spare file descriptors.
+     * cannot redirect a pending send. Killing the calling process also stops the transfer.
+     * The copies need two spare file descriptors.
      * With no pool, one nonblocking attempt sends up to 1 MiB and may return
      * a short count or a would-block error.
      *

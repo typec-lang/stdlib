@@ -11,7 +11,7 @@ from std.testing.test import TestUnit, UnitSet
 from std._ffi.stdsocket import socket
 from std._ffi.stdfile import file
 from std.sys import sys
-from std.fs.fs import fs, writeBytes
+from std.fs.fs import fs, readBytes, writeBytes
 from std.common import isFailed, isOk, isNone, unwrapOpt
 from std.concurrent.primitives import ProcessStatus
 from std.time import time, fromMillis, fromSecs
@@ -430,6 +430,76 @@ local fn queuedSendfile(mut t: TestUnit) {
     t.assertEq(unwrapOpt(result), -9)
 }
 
+// The client is closed only after its sender ended, so its number is never reused.
+local fn endedAfter(*p: Pair) -> int {
+    let _ = socket.socket_close(p.client)
+    let seen = timeout(fromSecs(2u), fn() -> int = drain(p.server, 33554432u).count as int)
+    let _ = socket.socket_close(p.server)
+    let _ = socket.socket_close(p.listener)
+    return if isNone(seen) => -1 else unwrapOpt(seen)
+}
+
+local fn killedInTime(*task: process<int>) -> bool {
+    task.kill(7u)
+    let state = timeout(fromSecs(2u), fn() -> ProcessStatus {
+        let (_, status) = task.await()
+        return status
+    })
+    return !isNone(state) && unwrapOpt(state) == ProcessStatus.Crashed
+}
+
+local fn killedSendfile(mut t: TestUnit) {
+    let path = scratch("sendfile-kill")
+    let size = 16777216u
+    if isFailed(writeBytes(path, new byte[](size, 17))) { throw "test file write failed" }
+    let source = file.file_open(path, 0, 0)
+    if source < 0 { throw "test file open failed" }
+    let held = [pair(), pair(), pair(), pair()]
+    let first = spawn fileSender(held[0].client, source)
+    foreach i in 1u, 4u { let _ = spawn fileSender(held[i].client, source) }
+    let started = 0u
+    foreach _, h in held { started = started + drain(h.server, 1u).count }
+    t.assertTrue(started >= 4u)
+    time.sleep(fromMillis(50u))
+    let waiting = pair()
+    let queued = spawn fileSender(waiting.client, source)
+    time.sleep(fromMillis(50u))
+    let queuedEnded = killedInTime(queued)
+    let firstEnded = killedInTime(first)
+    foreach i in 1u, 4u { let _ = socket.socket_shutdown(held[i].server, 2) }
+    t.assertTrue(queuedEnded)
+    t.assertTrue(firstEnded)
+    t.assertEq(endedAfter(waiting), 0)
+    foreach _, h in held {
+        let more = endedAfter(h)
+        t.assertTrue(more >= 0 && more < size as int)
+    }
+
+    let late = [pair(), pair(), pair(), pair()]
+    foreach _, h in late {
+        let got = timeout(fromMillis(50u), fn() -> int = socket.socket_sendfile(h.client, source, 0u, 0u))
+        t.assertTrue(isNone(got))
+    }
+    let fresh = pair()
+    let other = timeout(fromSecs(2u), fn() -> int = socket.socket_sendfile(fresh.client, source, 0u, 100u))
+    let copy = timeout(fromSecs(2u), fn() -> bool {
+        let same = scratch("sendfile-after")
+        let ok = !isFailed(writeBytes(same, new byte[](1000u, 5)))
+        let data = readBytes(same)
+        let _ = fs.remove(same)
+        return ok && isOk(data)
+    })
+    t.assertTrue(!isNone(other) && unwrapOpt(other) == 100)
+    t.assertTrue(!isNone(copy) && unwrapOpt(copy))
+    t.assertEq(endedAfter(fresh), 100)
+    foreach _, h in late {
+        let got = endedAfter(h)
+        t.assertTrue(got > 0 && got < size as int)
+    }
+    let _ = file.file_close(source)
+    let _ = fs.remove(path)
+}
+
 fn framing(mut t: TestUnit) {
     let reqs = "GET / HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\n\r\nGET".bytes()
     t.assertEq(socket.count_http_terminators(reqs, reqs.length), 2u)
@@ -479,6 +549,7 @@ fn main() -> uint {
     if hasSendfile() {
         suite.addUnit(new TestUnit("interruptedSendfile", "Close ends a blocked file transfer with its original count", interruptedSendfile))
         suite.addUnit(new TestUnit("queuedSendfile", "Close ends a file transfer that waits for a pool thread", queuedSendfile))
+        suite.addUnit(new TestUnit("killedSendfile", "Kill or timeout ends a file transfer and frees its pool thread", killedSendfile))
     }
     return suite.run()
 }

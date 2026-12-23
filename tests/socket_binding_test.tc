@@ -69,7 +69,6 @@ local fn cancelTcp(mut t: TestUnit, accept: bool) {
 }
 
 fn cancelled(mut t: TestUnit) {
-    if sys.platform() == "windows" { return }
     cancelTcp(t, false)
     cancelTcp(t, true)
 }
@@ -251,6 +250,7 @@ fn readShutdown(mut t: TestUnit) {
     t.assertEq(string(readExact(q.client, 1u)), "w")
     closePair(q)
 }
+
 local fn writeAll(fd: int, n: uint) -> uint {
     let data = new byte[](1048576u, 7)
     let sent = 0u
@@ -285,7 +285,6 @@ fn shutdownKeepsWrite(mut t: TestUnit) {
     t.assertTrue(sent >= 33554432u && got >= 33554432u)
     closePair(p)
 }
-
 
 fn stream(mut t: TestUnit) {
     let p = pair()
@@ -579,10 +578,10 @@ fn main() -> uint {
     let unit5 = new TestUnit("sendfile", "Offsets, counts to and past the end, bounds above int64 and bad descriptors", sendfile)
     let unit6 = new TestUnit("framing", "Terminator counts, WebSocket accept, head scan and chunked decode", framing)
     let unit7 = new TestUnit("closedStreams", "Closed socket errors and an empty stream buffer", closedStreams)
-    let unit10 = new TestUnit("shutdownKeepsWrite", "Local EOF ends a waiting read and leaves a waiting write alone", shutdownKeepsWrite)
     let unit8 = new TestUnit("readShutdown", "Local EOF skips linked replies and preserves the write side", readShutdown)
+    let unit10 = new TestUnit("shutdownKeepsWrite", "Local EOF ends a waiting read and leaves a waiting write alone", shutdownKeepsWrite)
     let unit9 = new TestUnit("cancelled", "Closing a TCP socket wakes a pending read or accept", cancelled)
-    let suite = new UnitSet("std._ffi.stdsocket", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6, unit7, unit8, unit9])
+    let suite = new UnitSet("std._ffi.stdsocket", "", [unit0, unit1, unit2, unit3, unit4, unit5, unit6, unit7, unit8, unit9, unit10])
     if hasSendfile() {
         suite.addUnit(new TestUnit("interruptedSendfile", "Close ends a blocked file transfer with its original count", interruptedSendfile))
         suite.addUnit(new TestUnit("queuedSendfile", "Close ends a file transfer that waits for a pool thread", queuedSendfile))

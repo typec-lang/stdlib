@@ -245,13 +245,14 @@ fn processState(mut t: TestUnit) {
     t.assertEq(code2, 7u)
     let start = os.cwd()
     let dir = sys.tempDir() + "/typec-os-cwd-" + sys.pid()
+    let leaf = (if sys.platform() == "windows" => "\\" else "/") + "typec-os-cwd-" + sys.pid()
     t.assertTrue(isDone(fs.mkdir(dir)))
     let mover = spawn moveTo(dir)
     let (moved, moveStatus) = mover.await()
     if moveStatus == ProcessStatus.Ok { t.assertEq(moved, 0) } else { t.fail("the chdir process did not finish") }
-    t.assertTrue(os.cwd().endsWith("/typec-os-cwd-" + sys.pid()))
+    t.assertTrue(os.cwd().endsWith(leaf))
     t.assertEq(statusCode(os.chdir(dir + "/none")), -2)
-    t.assertTrue(os.cwd().endsWith("/typec-os-cwd-" + sys.pid()))
+    t.assertTrue(os.cwd().endsWith(leaf))
     t.assertTrue(isDone(os.chdir(start)))
     t.assertEq(os.cwd(), start)
     t.assertTrue(isDone(fs.remove(dir)))
@@ -274,7 +275,6 @@ fn processState(mut t: TestUnit) {
     t.assertEq(statusCode(env.unset("A=B")), -22)
 }
 
-fn main() -> uint {
 local fn unicodeHost(mut t: TestUnit) {
     if sys.platform() != "windows" { return }
     let before = env.getOr("TMP", "")
@@ -298,6 +298,7 @@ local fn unicodeHost(mut t: TestUnit) {
     expectDone(fs.remove(dir))
 }
 
+fn main() -> uint {
     let unit0 = new TestUnit("host", "System information", host)
     let unit1 = new TestUnit("environment", "Environment lifetime", environment)
     let unit2 = new TestUnit("concurrent", "Lookups during environment changes", concurrentEnvironment)

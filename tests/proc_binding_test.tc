@@ -70,7 +70,7 @@ fn programAndArgs(mut t: TestUnit) {
     if win {
         let vars = ["PATH=C:\\typec-missing", "SystemRoot=" + root, "TYPEC_TEST=child"]
         let args = ["typec-alias", "/d", "/e:on", "/c", "echo", "%TYPEC_TEST%:%CD%"]
-        t.assertEq(capture(t, "cmd", args, vars, root).trim(), "child:" + root)
+        t.assertEq(capture(t, "cmd", args, vars, root).trim().toLowerCase(), "child:" + root.toLowerCase())
         t.assertEq(args[0u], "typec-alias")
         t.assertFalse(capture(t, root + "\\System32\\hostname.exe", none, [], "").trim().isEmpty())
         let (invalid, err) = proc.proc_spawn(program, ["bad\"alias", "/d", "/c", "exit"], [], "", 0)

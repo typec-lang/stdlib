@@ -131,11 +131,12 @@ fn lexical(mut t: TestUnit) {
     t.assertTrue(sep == 47u || sep == 92u)
     if sys.platform() != "windows" { t.assertEq(sep, 47u) }
     t.assertEq(f.fs_path_join("a", "../b"), "b")
-    t.assertEq(f.fs_path_join("/a/", "b"), "/a/b")
+    let win = sys.platform() == "windows"
+    t.assertEq(f.fs_path_join("/a/", "b"), if win => "\\a\\b" else "/a/b")
     t.assertEq(f.fs_path_join("", "x"), "x")
-    t.assertEq(f.fs_path_normalize("a/./b/../c"), "a/c")
-    t.assertEq(f.fs_path_normalize("../a"), "../a")
-    t.assertEq(f.fs_path_normalize("//a//b//"), "/a/b")
+    t.assertEq(f.fs_path_normalize("a/./b/../c"), if win => "a\\c" else "a/c")
+    t.assertEq(f.fs_path_normalize("../a"), if win => "..\\a" else "../a")
+    if win { t.assertEq(f.fs_path_normalize("/a//b//"), "\\a\\b") } else { t.assertEq(f.fs_path_normalize("//a//b//"), "/a/b") }
     t.assertEq(f.fs_path_normalize(""), "")
     t.assertEq(f.fs_path_dirname("a/b/"), "a")
     t.assertEq(f.fs_path_dirname("/a"), "/")

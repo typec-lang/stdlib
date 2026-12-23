@@ -159,6 +159,54 @@ fn cancelled(mut t: TestUnit) {
     if hasIPv6Loopback() { cancelReceive(t, true) }
 }
 
+local fn receiveOnce(fd: int) -> int {
+    let buf = new byte[](1u, 0)
+    let (rc, ip, port) = socket.socket_recvfrom(fd, buf, 1u)
+    return if ip == 0u && port == 0u => rc else 0
+}
+
+local fn closeImmediately(rounds: uint) -> bool {
+    let i = 0u
+    while i < rounds {
+        let fd = socket.socket_udp()
+        if fd < 0 { return false }
+        if socket.socket_bind(fd, 0x7f000001u, 0u) != 0 {
+            socket.socket_close(fd)
+            return false
+        }
+        let reader = spawn receiveOnce(fd)
+        if socket.socket_close(fd) != 0 { return false }
+        let (rc, status) = reader.await()
+        if status != ProcessStatus.Ok || rc != -9 { return false }
+        i = i + 1u
+    }
+    return true
+}
+
+local fn raceClose(rounds: uint) -> bool {
+    let a = spawn closeImmediately(rounds)
+    let b = spawn closeImmediately(rounds)
+    let c = spawn closeImmediately(rounds)
+    let d = spawn closeImmediately(rounds)
+    let (one, sa) = a.await()
+    let (two, sb) = b.await()
+    let (three, sc) = c.await()
+    let (four, sd) = d.await()
+    if sa != ProcessStatus.Ok || sb != ProcessStatus.Ok || sc != ProcessStatus.Ok || sd != ProcessStatus.Ok { return false }
+    return one && two && three && four
+}
+
+fn closing(mut t: TestUnit) {
+    if sys.platform() == "windows" { return }
+    if sys.platform() == "linux" && env.getOr("TYPEC_TEST_EPOLL", "") != "1" { return }
+    let rounds = if env.getOr("TYPEC_TEST_CLOSE_RACE", "") == "1" => 5000u else 16u
+    let completed = timeout(fromSecs(15u), fn() -> bool = raceClose(rounds))
+    match completed {
+        Option.Some(ok) { t.assertTrue(ok) }
+        Option.None() { t.fail("Closing UDP sockets while readers start timed out") }
+    }
+}
+
 fn sendErrors(mut t: TestUnit) {
     let loopback: Endpoint = {ip: 0x7f000001u, port: 0u}
     let src = unwrap(bindUdp(loopback))
@@ -189,6 +237,7 @@ fn main() -> uint {
     let errors = new TestUnit("sendErrors", "Closed socket and oversized datagram keep distinct errors", sendErrors)
     let waits = new TestUnit("zeroLength", "A zero-length receive consumes one queued datagram or waits for the next", zeroLength)
     let cancel = new TestUnit("cancelled", "Closing a pending socket clears the sender and ends the wait", cancelled)
-    let suite = new UnitSet("std.net.udpCounts", "", [normal, wide, errors, waits, cancel])
+    let race = new TestUnit("closing", "An immediate close cannot strand a new receiver", closing)
+    let suite = new UnitSet("std.net.udpCounts", "", [normal, wide, errors, waits, cancel, race])
     return suite.run()
 }

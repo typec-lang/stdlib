@@ -1,0 +1,50 @@
+// Type-C Standard Library
+// Copyright (C) 2026 Soulaymen Chouri. See Copyright Notice in LICENSE.md
+// Licensed under LGPL-2.1-or-later with the linking exception.
+
+/**
+ * @file timeout_clock_test.tc
+ * @brief Distinguish a deadline from a clock that failed while the task was blocked.
+ */
+from std._ffi.stdsocket import socket
+from std.common import isNone
+from std.os import env
+from std.testing.test import TestUnit, UnitSet
+from std.time import fromMillis, fromSecs
+from std.timer import timeout
+
+local fn blocked() -> int {
+    let gate = channel<int>(1u)
+    let (_, _) = gate.recv()
+    return 42
+}
+
+fn clock(mut t: TestUnit) {
+    t.assertTrue(isNone(timeout(fromMillis(0u), blocked)))
+    let mode = env.getOr("TYPEC_TEST_CLOCK", "")
+    if mode == "epoll" || mode == "crash" {
+        let held: int[] = []
+        if mode == "epoll" {
+            let fd = socket.socket_tcp()
+            while fd >= 0 && held.length < 128u {
+                held.push(fd)
+                fd = socket.socket_tcp()
+            }
+            if fd >= 0 { socket.socket_close(fd) }
+            let emfile = 24
+            t.assertEq(fd, -emfile)
+        }
+        t.assertThrows(fn () {
+            let r = timeout(fromSecs(61u), blocked)
+            if isNone(r) { }
+        }, "timeout: the timer failed")
+        foreach fd in held { socket.socket_close(fd) }
+    }
+    t.assertTrue(isNone(timeout(fromMillis(2u), blocked)))
+}
+
+fn main() -> uint {
+    let unit = new TestUnit("clock", "Expiry and failed timer setup with a blocked task", clock)
+    let suite = new UnitSet("std.timer.timeout", "", [unit])
+    return suite.run()
+}

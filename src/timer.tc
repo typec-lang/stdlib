@@ -187,14 +187,17 @@ local fn runTimeoutBody<R>(f: fn() -> R, out: sender<R>) -> void {
  * @param f The operation to run.
  * @return The result in `Some` or `None()` when the deadline passed first.
  * @throws "timeout: the task failed" when @p f fails before the deadline.
+ * @throws "timeout: the timer failed" when the clock fails while the result is pending.
+ * In this case the task is asked to stop.
  */
 fn timeout<R>(*d: Duration, *f: fn() -> R) -> Option<R> {
     let resultCh = channel<R>(1u)
-    let tickCh = channel<uint>(1u)
-    let exits = channel<uint>(1u)
+    let clockExit = channel<uint>(1u)
+    let taskExit = channel<uint>(1u)
     let task = spawn runTimeoutBody<R>(f, resultCh.getSender())
-    let clock = spawn runAfterChan(d, tickCh.getSender())
-    let _ = task.notify(exits)
+    let clock = spawn time.sleep(d)
+    let _ = task.notify(taskExit)
+    let _ = clock.notify(clockExit)
     let rx: receiver<R> = resultCh.getReceiver()
     while true {
         select {
@@ -202,11 +205,12 @@ fn timeout<R>(*d: Duration, *f: fn() -> R) -> Option<R> {
                 clock.kill(0u)
                 return Option.Some(v)
             }
-            t << tickCh {
+            t << clockExit {
                 task.kill(0u)
+                if exitOf(t).crashed { throw "timeout: the timer failed" }
                 return Option.None()
             }
-            e << exits {
+            e << taskExit {
                 if exitOf(e).crashed {
                     clock.kill(0u)
                     throw "timeout: the task failed"

@@ -168,6 +168,9 @@ namespace time {
      * next whole millisecond: sleeping 1 microsecond waits at least 1 millisecond. A zero
      * duration returns at once. Other processes keep running meanwhile.
      *
+     * @warning If the runtime cannot register a timer, the sleeping process
+     * ends with a foreign call error.
+     *
      * @param d The duration.
      */
     fn sleep(d: Duration) -> void {

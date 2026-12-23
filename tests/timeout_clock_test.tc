@@ -4,14 +4,15 @@
 
 /**
  * @file timeout_clock_test.tc
- * @brief Distinguish a deadline from a clock that failed while the task was blocked.
+ * @brief Check expiry, timer channel delivery and observable clock failures.
  */
 from std._ffi.stdsocket import socket
 from std.common import isNone, unwrapOpt
+from std.concurrent.primitives import ChannelStatus
 from std.os import env
 from std.testing.test import TestUnit, UnitSet
 from std.time import time, fromMillis, fromSecs
-from std.timer import timeout
+from std.timer import timeout, afterChan, tickChan, TICK
 
 local fn blocked() -> int {
     let gate = channel<int>(1u)
@@ -19,9 +20,28 @@ local fn blocked() -> int {
     return 42
 }
 
+local fn expectClosed(mut t: TestUnit) {
+    let (_, once) = afterChan(fromSecs(61u)).recv()
+    t.assertTrue(once == ChannelStatus.Closed)
+    let (_, repeated) = tickChan(fromSecs(61u)).recv()
+    t.assertTrue(repeated == ChannelStatus.Closed)
+}
+
 fn clock(mut t: TestUnit) {
-    t.assertTrue(isNone(timeout(fromMillis(0u), blocked)))
     let mode = env.getOr("TYPEC_TEST_CLOCK", "")
+    if mode == "full" || mode == "one-free" {
+        let first = spawn blocked()
+        if mode == "full" {
+            let second = spawn blocked()
+            expectClosed(t)
+            second.kill(0u)
+        } else {
+            expectClosed(t)
+        }
+        first.kill(0u)
+        return
+    }
+    t.assertTrue(isNone(timeout(fromMillis(0u), blocked)))
     if mode == "epoll" || mode == "crash" {
         let held: int[] = []
         if mode == "epoll" {
@@ -38,7 +58,16 @@ fn clock(mut t: TestUnit) {
             let r = timeout(fromSecs(61u), blocked)
             if isNone(r) { }
         }, "timeout: the timer failed")
+        expectClosed(t)
         foreach fd in held { socket.socket_close(fd) }
+        if mode == "crash" {
+            let partial = tickChan(fromMillis(3u))
+            let (n, initial) = partial.recv()
+            if initial != ChannelStatus.Ok { throw "missing tick before failure" }
+            t.assertEq(n, 1u)
+            let (_, finalStatus) = partial.recv()
+            t.assertTrue(finalStatus == ChannelStatus.Closed)
+        }
         if mode == "epoll" {
             foreach _ in 0u, 96u {
                 let value = timeout(fromSecs(60u), fn() -> int {
@@ -50,10 +79,23 @@ fn clock(mut t: TestUnit) {
         }
     }
     t.assertTrue(isNone(timeout(fromMillis(2u), blocked)))
+    let once = afterChan(fromMillis(1u))
+    let (value, status) = once.recv()
+    if status != ChannelStatus.Ok { throw "missing one-shot tick" }
+    t.assertEq(value, TICK)
+    let (_, next) = once.tryRecv()
+    t.assertTrue(next == ChannelStatus.Empty)
+    let ticks = tickChan(fromMillis(1u))
+    foreach expected in 1u, 3u {
+        let (n, received) = ticks.recv()
+        if received != ChannelStatus.Ok { throw "missing repeated tick" }
+        t.assertEq(n, expected)
+    }
+    ticks.close()
 }
 
 fn main() -> uint {
-    let unit = new TestUnit("clock", "Expiry and failed timer setup with a blocked task", clock)
-    let suite = new UnitSet("std.timer.timeout", "", [unit])
+    let unit = new TestUnit("clock", "Deadlines and timer channels after success or failure", clock)
+    let suite = new UnitSet("std.timer", "", [unit])
     return suite.run()
 }

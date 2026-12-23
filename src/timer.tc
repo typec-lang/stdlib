@@ -66,6 +66,20 @@ local fn runTickChan(d: Duration, out: sender<uint>) -> void {
     }
 }
 
+local fn closeOnFailure(producer: process<void>, out: sender<uint>) -> void {
+    let (_, status) = producer.await()
+    if status == ProcessStatus.Crashed { out.close() }
+}
+
+local fn timerReceiver(*ch: channel<uint>, *producer: process<void>) -> receiver<uint> {
+    let watcher = spawn closeOnFailure(producer, ch.getSender())
+    if watcher.pid() == 0u {
+        producer.kill(0u)
+        ch.close()
+    }
+    return ch.getReceiver()
+}
+
 /**
  * @brief A cancellation handle for a scheduled callback.
  *
@@ -140,21 +154,25 @@ fn every(*d: Duration, *f: fn() -> void) -> Timer {
 /**
  * @brief Deliver a single tick after a delay.
  *
+ * @details A successful receive returns TICK. If the timer cannot start or its
+ * process fails, the channel closes and recv() reports ChannelStatus.Closed.
+ *
  * @param d The duration.
  * @return The receiving end of the timer channel.
  */
 fn afterChan(*d: Duration) -> receiver<uint> {
     let ch = channel<uint>(1u)
-    spawn runAfterChan(d, ch.getSender())
-    return ch.getReceiver()
+    let producer = spawn runAfterChan(d, ch.getSender())
+    return timerReceiver(ch, producer)
 }
 
 /**
  * @brief Deliver ticks at repeated intervals.
  *
- * @details Ticks carry their count from 1. The channel holds one tick: a slow reader delays
- * later ticks rather than losing them. Closing the receiver stops the ticker at its next
- * tick.
+ * @details Ticks count up from 1. The channel holds one tick, so a slow reader
+ * delays subsequent ticks. Closing the receiver stops the ticker at its next tick.
+ * If the timer cannot start or its process fails, the channel closes. Any buffered
+ * tick arrives before recv() reports ChannelStatus.Closed.
  *
  * @param d The duration; must be positive.
  * @return The receiving end of the tick channel.
@@ -163,8 +181,8 @@ fn afterChan(*d: Duration) -> receiver<uint> {
 fn tickChan(*d: Duration) -> receiver<uint> {
     requirePositive(d, "tickChan")
     let ch = channel<uint>(1u)
-    spawn runTickChan(d, ch.getSender())
-    return ch.getReceiver()
+    let producer = spawn runTickChan(d, ch.getSender())
+    return timerReceiver(ch, producer)
 }
 
 local fn runTimeoutBody<R>(f: fn() -> R, out: sender<R>) -> void {

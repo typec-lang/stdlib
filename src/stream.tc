@@ -8,6 +8,7 @@
  */
 
 from std.common import Result
+from std._ffi.string import __str
 from std.fs.fs import Reader, Writer
 
 /** @brief The reason a transfer stopped before completion. */
@@ -67,7 +68,11 @@ fn readFull(mut source: Reader, mut buf: byte[], len: uint) -> Result<uint, Stre
             return Result.Err({kind: why, count: done, code: 0} as StreamError)
         }
         if done != 0u {
-            foreach i in 0u, n { buf[done + i] = target[i] }
+            if n == 1u {
+                buf[done] = target[0u]
+            } else if __str.copy_into(buf, done, target, n) == 0u {
+                return Result.Err({kind: StreamFailure.InvalidLength, count: done, code: 0} as StreamError)
+            }
         } else if n < len {
             target = new byte[](if len - n < CHUNK => len - n else CHUNK, 0)
         }

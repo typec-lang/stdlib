@@ -55,6 +55,43 @@ fn records(mut t: TestUnit) {
     t.assertFalse(broken.closed)
 }
 
+type BlockSource = class {
+    let offset: uint = 0u
+    let invalid: bool = false
+
+    mut fn read(mut buf: byte[], len: uint) -> Result<uint, int> {
+        if this.invalid && this.offset > 0u { return Result.Ok(len + 1u) }
+        let limit = if this.offset == 0u => 3u else 4096u
+        let n = if len < limit => len else limit
+        foreach i in 0u, n { buf[i] = ((this.offset + i) % 127u) as byte }
+        this.offset = this.offset + n
+        return Result.Ok(n)
+    }
+
+    mut fn close() -> void { throw "unexpected close" }
+}
+
+fn blockReads(mut t: TestUnit) {
+    let size = 32773u
+    let src = new BlockSource()
+    let buf = new byte[](size + 2u, 255)
+    t.assertEq(unwrap(readFull(src, buf, size)), size)
+    t.assertEq(src.offset, size)
+    foreach i in 0u, size {
+        if buf[i] as uint != i % 127u { throw "wrong byte at " + i }
+    }
+    t.assertEq(buf[size] as uint, 255u)
+    t.assertEq(buf[size + 1u] as uint, 255u)
+
+    let bad = new BlockSource()
+    bad.invalid = true
+    let small = new byte[](8u, 255)
+    let result = readFull(bad, small, 6u)
+    t.assertTrue(result is Result.Err && result.error.kind == StreamFailure.InvalidLength && result.error.count == 3u)
+    t.assertEq(small[2u] as uint, 2u)
+    t.assertEq(small[3u] as uint, 255u)
+}
+
 type Sink = class {
     let calls: uint = 0u
     let offered: uint = 0u
@@ -158,5 +195,6 @@ fn main() -> uint {
     let read = new TestUnit("records", "Exact reads and partial failures", records)
     let write = new TestUnit("writes", "Full writes and partial failures", writes)
     let transfer = new TestUnit("transfers", "Bounded copies and delivery counts", transfers)
-    return new UnitSet("std.stream", "", [read, write, transfer]).run()
+    let blocks = new TestUnit("blockReads", "Staged short reads, a short tail and invalid progress", blockReads)
+    return new UnitSet("std.stream", "", [read, blocks, write, transfer]).run()
 }

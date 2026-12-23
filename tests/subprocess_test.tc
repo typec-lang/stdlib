@@ -61,6 +61,12 @@ fn errorCode<T>(r: Result<T, int>) -> int = match r {
 }
 
 fn outputStatus(mut t: TestUnit) {
+    let child = if sys.platform() == "windows"
+        => new Command("cmd.exe").args(["/d", "/c", "exit", "127"])
+        else new Command("/bin/sh").args(["-c", "exit 127"])
+    let exited = unwrap(child.output())
+    t.assertEq(exited.status.code, 127)
+    t.assertFalse(exited.status.signaled)
     match new Command("./missing-output-child-8351.exe").output() {
         Result.Err(e) {
             t.assertTrue(e.stage == OutputStage.Spawn)

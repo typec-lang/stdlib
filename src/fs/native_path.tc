@@ -46,7 +46,10 @@ local fn parse(p: string, win: bool) -> PathParts {
         return {root: prefix, parts: path.split(s.substring(2u, s.length())), absolute: rooted}
     }
     let parts = path.split(s)
-    if s.startsWith("//") && !s.startsWith("///") && parts.length >= 2u {
+    if s.startsWith("//") && !s.startsWith("///") {
+        if parts.length < 2u {
+            return {root: "\\\\", parts: parts, absolute: false}
+        }
         let share = "\\\\" + parts[0u] + "\\" + parts[1u] + "\\"
         return {root: share, parts: parts.slice(2u, parts.length), absolute: true}
     }
@@ -110,6 +113,8 @@ namespace nativePath {
     /**
      * @brief Remove repeated separators and resolve dot components lexically.
      * @details Relative parents are retained. A parent cannot escape a root or UNC share.
+     * On Windows an incomplete UNC prefix keeps its two leading separators.
+     * A relative result that looks like a drive path keeps a leading ".\\".
      * Normalization can change the meaning of a path containing a symbolic link.
      * @param p The path.
      * @param style The host convention by default.
@@ -132,6 +137,8 @@ namespace nativePath {
             out.push(part)
         }
         if out.length == 0u && !rooted { return parsed.root + "." }
-        return parsed.root + "\\".join(out)
+        let suffix = "\\".join(out)
+        if parsed.root.isEmpty() && drive(suffix) { return ".\\" + suffix }
+        return parsed.root + suffix
     }
 }
